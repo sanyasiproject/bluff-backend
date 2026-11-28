@@ -1,6 +1,6 @@
-import { secureRandom, type RandomInt } from '../../cards.js';
-import { GameError } from '../../game.js';
-import type { BetResult, GameEvent, GomokuEvent, PlayerStats, TableGame } from '../../models.js';
+import { secureRandom, type RandomInt } from '../../rand.js';
+import { GameError } from '../../errors.js';
+import type { BetResult, GameEvent, GomokuEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { GOMOKU_WIN, gomokuCentre, gomokuSizeOf, type Card, type GameConfig, type GomokuView } from '../../types.js';
 import { DIRS, longestAt, runThrough, threatAt } from './shape.js';
 

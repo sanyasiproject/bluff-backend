@@ -1,7 +1,7 @@
-import { secureRandom, type RandomInt } from '../../cards.js';
+import { secureRandom, type RandomInt } from '../../rand.js';
 import { aimOf, CARROM_SIDES, launchOf, nearestFit, simulate, startCoins, strikerFits, type CarromCoin, type CarromSide } from '../../carrom/index.js';
-import { GameError } from '../../game.js';
-import type { BetResult, CarromGameEvent, GameEvent, PlayerStats, TableGame } from '../../models.js';
+import { GameError } from '../../errors.js';
+import type { BetResult, CarromGameEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { CARROM_RULES, CARROM_TURN_MS, gameOpt, type CarromLength, type CarromMode, type CarromShotView, type CarromView, type Card, type GameConfig } from '../../types.js';
 import { boardPoints, resolveShot, type QueenState } from './rules.js';
 

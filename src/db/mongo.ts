@@ -1,6 +1,6 @@
 import { MongoClient } from 'mongodb';
 import { CHESS_PERFS } from '../types.js';
-import type { AuditDoc, ChessGameDoc, ChessRatingDoc, Collections, DbNames, FriendDoc, GameDoc, MessageDoc, PushSubscriptionDoc, RivalTallyDoc, SeasonDoc, SessionDoc, SettingsDoc, UserDoc } from './documents.js';
+import type { AuditDoc, ChessGameDoc, ChessRatingDoc, Collections, DbNames, FriendDoc, GameDoc, MessageDoc, PushSubscriptionDoc, RivalTallyDoc, SeasonDoc, SessionDoc, SettingsDoc, UserDoc, PresetDoc } from './documents.js';
 
 export interface MongoConnection {
   client: MongoClient;
@@ -24,6 +24,7 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     rivals: db.collection<RivalTallyDoc>(names.rivals ?? 'rival_tallies'),
     chessRatings: db.collection<ChessRatingDoc>(names.chessRatings ?? 'chess_ratings'),
     chessGames: db.collection<ChessGameDoc>(names.chessGames ?? 'chess_games'),
+    presets: db.collection<PresetDoc>(names.presets ?? 'room_presets'),
   };
   await Promise.all([
     cols.users.createIndex({ username: 1 }, { unique: true }),
@@ -56,6 +57,8 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     // a pair's thread by time, and unread counts
     cols.messages.createIndex({ pair: 1, at: -1 }),
     cols.messages.createIndex({ to: 1, read: 1 }),
+    // each account's presets per game, one per name
+    cols.presets.createIndex({ userId: 1, game: 1, key: 1 }, { unique: true }),
     // each account's chess games, newest first
     cols.chessGames.createIndex({ userIds: 1, endedAt: -1 }),
     // the chess leaderboard: one index per perf, best first

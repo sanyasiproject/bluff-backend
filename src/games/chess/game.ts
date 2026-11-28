@@ -1,9 +1,9 @@
-import { secureRandom, type RandomInt } from '../../cards.js';
+import { secureRandom, type RandomInt } from '../../rand.js';
 import { ChessGame as History } from '../../chess/game.js';
 import { openingOf } from '../../chess/openings.js';
 import { Position } from '../../chess/position.js';
-import { GameError } from '../../game.js';
-import type { BetResult, ChessEvent, GameEvent, PlayerStats, TableGame } from '../../models.js';
+import { GameError } from '../../errors.js';
+import type { BetResult, ChessEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
   chessClockOf,
   chessPerfOf,

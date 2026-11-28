@@ -10,6 +10,7 @@ import { MessageService } from './messages.js';
 import { RankedService } from './ranked.js';
 import { RivalService } from './rivals.js';
 import { SeasonPassService } from './seasonPass.js';
+import { PresetService } from './presets.js';
 import { PushService, type PushOptions } from './push.js';
 import { SettingsService } from './settings.js';
 import { ShopService } from './shop.js';
@@ -32,6 +33,8 @@ export interface Store {
   spin: SpinService;
   pass: SeasonPassService;
   push: PushService;
+  /** saved room settings per account */
+  presets: PresetService;
   /** chess ratings, leaderboard and saved chess games */
   chess: ChessService;
   /** live rooms saved for restarts (src/persist) */
@@ -73,6 +76,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     spin: new SpinService(cols),
     pass,
     push: new PushService(cols, opts.push ?? null),
+    presets: new PresetService(cols),
     chess: new ChessService(cols, client),
     liveRooms,
     adminStats: new AdminStatsService(cols, liveRooms),

@@ -18,6 +18,8 @@ import type { AccountInfo, GameEvent, GameRecord, Member, MemberAccount, PlayerL
 import { RTC_ICE_SERVERS } from './config.js';
 import { Presence } from './presence.js';
 import { freshRoom, roomChanged } from './persist/index.js';
+import { PinGuard } from './pinGuard.js';
+import { banKeys, parseJoinPin, parsePin } from './removeVote.js';
 import { botStakeText, type Room, type RoomManager } from './rooms.js';
 import {
   BOT_LEVEL_NAMES,
@@ -45,6 +47,9 @@ import {
   STRICT_STOP_TEXT,
   type ForfeitReason,
   type ServerRestarting,
+  REMOVE_VOTE,
+  VOTE_TEXT,
+  type VoteOutcome,
 } from './types.js';
 import {
   asPayload,
@@ -130,6 +135,8 @@ export function registerHandlers(
   alertTimes: Partial<OnlineAlertTimes> = {},
   /** how long an offline seat is held mid-game; tests use small numbers */
   seatGrace?: SeatGrace,
+  /** how long a remove vote stays open; tests use small numbers */
+  voteMs: number = REMOVE_VOTE.ms,
 ): {
   stop: () => void;
   lookChanged: (userId: string, look: PlayerLook) => void;
@@ -173,6 +180,56 @@ export function registerHandlers(
   const publish = (room: Room, notes: Announcement[]) => {
     broadcast(room);
     for (const note of notes) io.to(room.code).emit('announce', note);
+  };
+
+  /** wrong room PINs per network */
+  const pins = new PinGuard();
+  /** each room's running remove vote deadline */
+  const voteTimers = new Map<Room, ReturnType<typeof setTimeout>>();
+  const clearVoteTimer = (room: Room) => {
+    const t = voteTimers.get(room);
+    if (t) clearTimeout(t);
+    voteTimers.delete(room);
+  };
+
+  const voteNote = (room: Room, outcome: VoteOutcome, target: Member, byName: string): Announcement => ({
+    ...room.note('room', VOTE_TEXT[outcome].en(target.name, byName)),
+    vote: { outcome, target: target.id, targetName: target.name, byName },
+  });
+
+  /** ends a vote that passed or failed; passed: the target is kept out a while and removed (mid-game a forfeit, like leaving) */
+  const settleVote = (room: Room): boolean => {
+    const res = room.settleVote();
+    if (!res) return false;
+    clearVoteTimer(room);
+    const { outcome, target } = res;
+    const byName = room.members.find((m) => m.id === res.by)?.name ?? 'Someone';
+    if (outcome === 'failed') {
+      publish(room, [voteNote(room, 'failed', target, byName)]);
+      return true;
+    }
+    const sock = target.socketId ? io.sockets.sockets.get(target.socketId) : undefined;
+    room.banFor(banKeys(target.userId, (sock?.data.ip as string | undefined) ?? '', target.name));
+    const inGame = room.phase === 'playing' && !!room.table?.order.includes(target.id) && room.inPlay(target.id);
+    const events = room.removeMember(target.id);
+    sock?.leave(room.code);
+    sock?.emit('room:kicked', { code: room.code, vote: true });
+    const notes = [voteNote(room, 'passed', target, byName)];
+    if (inGame) notes.push(forfeitNote(room, target.id, target.name, 'removed'));
+    afterExit(room, events, notes);
+    return true;
+  };
+
+  /** the vote fails (or passes on the last count) when its time is up */
+  const armVote = (room: Room) => {
+    clearVoteTimer(room);
+    if (!room.vote) return;
+    const timer = setTimeout(() => {
+      voteTimers.delete(room);
+      if (rooms.isOpen(room)) safe(room, 'remove vote', () => void settleVote(room));
+    }, Math.max(0, room.vote.endsAt - Date.now()));
+    timer.unref?.();
+    voteTimers.set(room, timer);
   };
 
   /** saves and settlements still running; a shutdown waits for them */
@@ -746,13 +803,23 @@ export function registerHandlers(
       return { code: next.room.code, token: next.member.token };
     };
 
+    /** voted out of this room lately: kept out; a locked room needs its PIN (not for an account already in it) */
+    const assertMayEnter = (room: Room, name: string, pin: unknown, checkPin: boolean) => {
+      const left = room.bannedMs(banKeys(user?.id ?? null, ip, name));
+      if (left > 0) throw new GameError(`You were voted out of this room. Try again in ${Math.ceil(left / 60_000)} min`);
+      if (!checkPin || !room.pin || (user && room.members.some((m) => m.userId === user.id))) return;
+      pins.check(ip, parseJoinPin(pin), room.pin);
+    };
+
     on('room:join', async (p) => {
       assertMayPlay();
       const code = parseCode(p.code);
       const name = nameFrom(p);
       // after a restart the room may still be only in the database
       await freshRoom(code);
-      return joinRoom(rooms.get(code), name, watchFlag(p));
+      const room = rooms.get(code);
+      assertMayEnter(room, name, p.pin, true);
+      return joinRoom(room, name, watchFlag(p));
     });
 
     // straight from the Friends list: join or watch their room in the lobby, ask the host once a game is on
@@ -767,6 +834,8 @@ export function registerHandlers(
       // never straight in: the friend gets a card and says yes or no (lobby or game)
       const friend = room.members.find((m) => m.userId === friendId);
       if (!friend) throw new GameError('Your friend is not in a room right now');
+      // the friend says yes or no, so no PIN; a vote ban still holds
+      assertMayEnter(room, user.displayName, undefined, false);
       releaseOthers(room);
       room.requestWatch(user.displayName, await accountOf(user), socket.id, requestKey(user.displayName), { askedOf: friend.id, watch });
       pendingIn = room;
@@ -963,6 +1032,31 @@ export function registerHandlers(
       broadcast(room);
     });
 
+    // host locks the room with a 4-digit PIN, changes it, or unlocks it (pin null)
+    on('room:pin', (p) => {
+      const { room, member } = current();
+      const pin = parsePin(p.pin);
+      const was = room.pin;
+      room.setPin(member.id, pin);
+      if (was === pin) return broadcast(room);
+      const text = pin ? (was ? `🔒 ${member.name} changed the room PIN` : `🔒 ${member.name} locked the room with a PIN`) : `🔓 ${member.name} unlocked the room`;
+      publish(room, [room.note('room', text)]);
+    });
+
+    // a seated player starts a vote to remove someone; their own yes counts
+    on('room:voteRemove', (p) => {
+      const { room, member } = current();
+      const target = room.startVote(member.id, parseMemberId(p.target), Date.now(), voteMs);
+      armVote(room);
+      publish(room, [voteNote(room, 'started', target, member.name)]);
+    });
+
+    on('room:vote', (p) => {
+      const { room, member } = current();
+      room.castVote(member.id, parseFlag(p.yes, 'Vote'));
+      if (!settleVote(room)) broadcast(room);
+    });
+
     on('room:kick', (p) => {
       const { room, member } = current();
       const { kicked, events } = room.kick(member.id, parseMemberId(p.memberId));
@@ -975,7 +1069,7 @@ export function registerHandlers(
     });
 
     on('friend:invite', async (p) => {
-      const { room } = current();
+      const { room, member } = current();
       if (!user) throw new GameError('Log in to invite friends');
       const friendId = parseUserId(p.userId);
       if (!hooks.areFriends || !(await hooks.areFriends(user.id, friendId))) throw new GameError('You can only invite friends');
@@ -990,7 +1084,9 @@ export function registerHandlers(
       const invite: InviteEvent = { fromId: user.id, fromName: user.displayName, code: room.code };
       const sockets = presence.socketsOf(friendId);
       if (sockets.length > 0) {
-        for (const id of sockets) io.to(id).emit('invite', invite);
+        // the host's invite to a locked room carries the PIN (never in a push notification)
+        const withPin: InviteEvent = room.pin && member.id === room.hostId ? { ...invite, pin: room.pin } : invite;
+        for (const id of sockets) io.to(id).emit('invite', withPin);
         invitedAt.set(pair, now);
         return;
       }
@@ -1222,6 +1318,7 @@ export function registerHandlers(
     plugged.prune();
     clock.prune();
     guard.prune();
+    pins.sweep();
   };
   timer.unref();
   return {
@@ -1236,6 +1333,8 @@ export function registerHandlers(
       plugged.stop();
       for (const t of livePush.values()) clearTimeout(t);
       livePush.clear();
+      for (const t of voteTimers.values()) clearTimeout(t);
+      voteTimers.clear();
       clock.stop();
       guard.stop();
       unhook();

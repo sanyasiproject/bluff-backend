@@ -1,6 +1,5 @@
 // Every class a live room can hold, so the codec can rebuild it after a restart.
 import { secureRandom } from '../cards.js';
-import { ChessGame } from '../chess/game.js';
 import { Position } from '../chess/position.js';
 import { Board } from '../chess/core/board.js';
 import { CarromSim } from '../carrom/physics.js';
@@ -28,22 +27,8 @@ import { RangGame } from '../rang/game.js';
 import { ReplayRecorder } from '../replay.js';
 import { Room } from '../rooms.js';
 import { Codec, type ClassSpec } from './codec.js';
+import { chessHistory, plain } from './specs.js';
 
-/** chess history: the start and the moves (UCI), replayed on restore */
-const chessHistory: ClassSpec = {
-  name: 'ChessGame',
-  ctor: ChessGame,
-  encode: (o) => {
-    const g = o as unknown as { variant: ChessGame['variant']; startFen: string; ucis: string[] };
-    return { variant: g.variant, startFen: g.startFen, ucis: [...g.ucis] };
-  },
-  decode: (d) => {
-    const x = d as { variant: ChessGame['variant']; startFen: string; ucis: string[] };
-    return ChessGame.fromUci(x.variant, x.startFen, x.ucis);
-  },
-};
-
-const plain = (name: string, ctor: ClassSpec['ctor']): ClassSpec => ({ name, ctor });
 
 export const ROOM_CLASSES: ClassSpec[] = [
   plain('Room', Room),

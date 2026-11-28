@@ -1,6 +1,6 @@
-import { secureRandom, type RandomInt } from '../../cards.js';
-import { GameError } from '../../game.js';
-import type { BetResult, GameEvent, PlayerStats, TableGame, UtttEvent } from '../../models.js';
+import { secureRandom, type RandomInt } from '../../rand.js';
+import { GameError } from '../../errors.js';
+import type { BetResult, GameEvent, PlayerStats, TableGame, UtttEvent } from '../../tableTypes.js';
 import type { Card, GameConfig, UtttBoardState, UtttMark, UtttView } from '../../types.js';
 import { UtttCore, type Side } from './core.js';
 
@@ -142,7 +142,7 @@ export class UtttGame implements TableGame<Card> {
   }
 
   // with 2 players any walk-out ends it: a kick leaves no fair winner, a walk-out hands it to the other
-  private drop(id: string, kicked: boolean): GameEvent[] {
+  private drop(_id: string, kicked: boolean): GameEvent[] {
     this.stepSeq++;
     const still = this.order.filter((p) => !this.isOut(p));
     this.aborted = kicked || still.length === 0;

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { GameError } from './errors.js';
 import { buildDeck, secureRandom, shuffle, sortHand, type RandomInt } from './cards.js';
 import { lastPlaced, standingsOf } from './standings.js';
 import { emptyHabits, noteBotCall, noteBotPlay, notePass, notePlay } from './habits.js';
@@ -8,8 +9,8 @@ import { backsClaim, claimsAllowed, handValue, MAX_BLUFF_CALLS_IN_A_ROW, RANKS, 
 /** how many uncaught lies the game-over reveal lists */
 const LIE_RECAP_MAX = 6;
 
-/** Errors safe to show to the player */
-export class GameError extends Error {}
+/** Errors safe to show to the player (pure: lives in errors.ts so the apps' offline rules can share it) */
+export { GameError };
 
 /** Pure game rules; knows nothing about sockets or rooms */
 export class Game {

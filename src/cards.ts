@@ -1,7 +1,9 @@
 import { randomInt } from 'node:crypto';
+import type { RandomInt } from './rand.js';
 import { RANKS, SUITS, type Card, type Rank, type Suit } from './types.js';
 
-export type RandomInt = (max: number) => number;
+export type { RandomInt } from './rand.js';
+export { ordinal } from './rand.js';
 
 export const secureRandom: RandomInt = (max) => randomInt(max);
 
@@ -62,8 +64,4 @@ export const rankPlural = (rank: Rank): string => RANK_NAMES[rank][1];
 
 export function cardName(card: Card): string {
   return `${RANK_NAMES[card.rank][0]} of ${SUIT_NAMES[card.suit]}`;
-}
-
-export function ordinal(n: number): string {
-  return ['', '1st', '2nd', '3rd', '4th', '5th'][n] ?? `${n}th`;
 }

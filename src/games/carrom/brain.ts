@@ -148,6 +148,12 @@ function fit(s: CarromSeat, m: CarromMoveInput): CarromMoveInput {
   return strikerFits(s.coins, s.side, m.x) ? m : { ...m, x: nearestFit(s.coins, s.side, m.x) ?? m.x };
 }
 
+/** lets other work run: setImmediate on Node, a 0 ms timer in browsers */
+const yieldNow = (): Promise<void> => {
+  const immediate = (globalThis as { setImmediate?: (f: () => void) => unknown }).setImmediate;
+  return new Promise<void>((r) => (immediate ? immediate(r) : setTimeout(r, 0)));
+};
+
 /** the full think, in short slices so the event loop stays free; stops early past `budgetMs` */
 export async function decide(s: CarromSeat, level: BotLevel, rand: () => number, budgetMs = 400): Promise<CarromMoveInput> {
   const cands = candidates(s, level, rand);
@@ -158,7 +164,7 @@ export async function decide(s: CarromSeat, level: BotLevel, rand: () => number,
     scored.push({ m, score: scoreShot(s, m) });
     if (Date.now() - t0 > budgetMs) break;
     if (Date.now() - slice > 8) {
-      await new Promise<void>((r) => setImmediate(r));
+      await yieldNow();
       slice = Date.now();
     }
   }

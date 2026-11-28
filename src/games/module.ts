@@ -1,6 +1,5 @@
-import type { RandomInt } from '../cards.js';
-import type { GameEvent, TableGame } from '../models.js';
-import type { MissionCounts } from '../services/missions.js';
+import type { RandomInt } from '../rand.js';
+import type { GameEvent, MissionCounts, TableGame } from '../tableTypes.js';
 import type { AnnounceKind, BotLevel, Card, GameConfig, PluggedKind, PluggedView } from '../types.js';
 
 /** a registry game's table: a TableGame with no cards (hands empty, pile []) */

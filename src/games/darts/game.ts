@@ -1,6 +1,6 @@
-import { secureRandom, type RandomInt } from '../../cards.js';
-import { GameError } from '../../game.js';
-import type { BetResult, DartsEvent, GameEvent, PlayerStats, TableGame } from '../../models.js';
+import { secureRandom, type RandomInt } from '../../rand.js';
+import { GameError } from '../../errors.js';
+import type { BetResult, DartsEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { standingsOf } from '../../standings.js';
 import { dartScore, DARTS_PER_TURN, gameOpt, PARTY_COLORS, type Card, type DartThrow, type DartsView, type GameConfig } from '../../types.js';
 

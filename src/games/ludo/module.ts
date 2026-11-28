@@ -1,6 +1,6 @@
-import { ordinal } from '../../cards.js';
-import { GameError } from '../../game.js';
-import type { GameEvent } from '../../models.js';
+import { ordinal } from '../../rand.js';
+import { GameError } from '../../errors.js';
+import type { GameEvent } from '../../tableTypes.js';
 import { LUDO_TOKENS, type AnnounceKind, type LudoMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';

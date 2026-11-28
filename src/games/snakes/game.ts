@@ -1,6 +1,6 @@
-import { secureRandom, type RandomInt } from '../../cards.js';
-import { GameError } from '../../game.js';
-import type { BetResult, GameEvent, PlayerStats, SnakesEvent, TableGame } from '../../models.js';
+import { secureRandom, type RandomInt } from '../../rand.js';
+import { GameError } from '../../errors.js';
+import type { BetResult, GameEvent, PlayerStats, SnakesEvent, TableGame } from '../../tableTypes.js';
 import { standingsOf } from '../../standings.js';
 import { gameOpt, LADDERS, SNAKES, SNAKES_BITE_BACK, SNAKES_COLORS, SNAKES_GOAL, type Card, type GameConfig, type SnakesLastMove, type SnakesSeat, type SnakesView } from '../../types.js';
 

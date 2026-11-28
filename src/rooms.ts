@@ -11,6 +11,7 @@ import { Game, GameError } from './game.js';
 import type { GameEvent, GameRecord, Member, MemberAccount, TableGame, WatchRequest } from './models.js';
 import { dealSecrets, secretView } from './secrets.js';
 import { ReplayRecorder } from './replay.js';
+import { assertCanStartVote, dropExpired, voteResult, voteView, type RemoveVote } from './removeVote.js';
 import {
   BOT_LEVEL_NAMES,
   botStakeCap,
@@ -45,6 +46,7 @@ import {
   handValue,
   DEFAULT_LUDO_LOOK,
   NUDGE_COOLDOWN_MS,
+  REMOVE_VOTE,
 } from './types.js';
 
 /** why a stake is too high for the bots at the table, for players to read */
@@ -144,6 +146,14 @@ export class Room {
   turnMisses = new Map<string, number>();
   /** offline seats held mid-game: member id to when the seat forfeits (SeatGuard sets it) */
   seatHeld = new Map<string, number>();
+  /** host-set 4-digit PIN for room:join; only the host's view carries it */
+  pin: string | null = null;
+  /** the remove vote running now */
+  vote: RemoveVote | null = null;
+  /** member id to when they may be voted on again */
+  voteCooldown = new Map<string, number>();
+  /** removed by a vote: account or guest key (banKeys) to when they may join again */
+  voteBans = new Map<string, number>();
   /** the room's chat list, oldest first; gone with the room */
   messages: RoomMessage[] = [];
   private messageSeq = 0;
@@ -242,6 +252,7 @@ export class Room {
   /** leaves the room; a player seated in a running game forfeits it. Returns any game events */
   removeMember(id: string): GameEvent[] {
     const leaving = this.member(id);
+    if (this.vote?.target === id) this.vote = null;
     this.live.delete(id);
     this.mics.delete(id);
     let events: GameEvent[] = [];
@@ -380,6 +391,7 @@ export class Room {
     this.assertHost(by);
     if (targetId === by) throw new GameError("You can't remove yourself");
     const target = this.member(targetId);
+    if (this.vote?.target === targetId) this.vote = null;
     let events: GameEvent[] = [];
     if (this.table?.order.includes(targetId)) {
       // kept so the saved game and the game-over screen still have their name
@@ -1029,7 +1041,58 @@ export class Room {
       // only my own card while the game runs; everyone's once it's over
       secret: this.secretOf(meId),
       secrets: this.revealedSecrets(),
+      locked: this.pin !== null,
+      pin: meId === this.hostId ? this.pin : null,
+      vote: voteView(this.vote, this.members, meId),
     };
+  }
+
+  /** host locks the room with a 4-digit PIN, changes it, or unlocks it (null) */
+  setPin(by: string, pin: string | null): void {
+    this.assertHost(by);
+    this.pin = pin;
+  }
+
+  /** a seated person starts a vote to remove someone; their own yes counts */
+  startVote(by: string, targetId: string, now = Date.now(), ms: number = REMOVE_VOTE.ms): Member {
+    dropExpired(this.voteCooldown, now);
+    const target = assertCanStartVote(this.members, this.vote, this.voteCooldown, by, targetId, now);
+    this.vote = { target: targetId, by, votes: new Map([[by, true]]), endsAt: now + ms };
+    return target;
+  }
+
+  /** a vote from someone who may vote; changing your mind is allowed */
+  castVote(by: string, yes: boolean): void {
+    const v = this.vote;
+    if (!v) throw new GameError('No vote is running');
+    if (by === v.target) throw new GameError("You can't vote on your own removal");
+    const m = this.member(by);
+    if (m.bot || !m.socketId) throw new GameError("You can't vote");
+    v.votes.set(by, yes);
+  }
+
+  /** ends the vote once it passed or failed; a failed target gets the cooldown */
+  settleVote(now = Date.now()): { outcome: 'passed' | 'failed'; target: Member; by: string } | null {
+    const v = this.vote;
+    if (!v) return null;
+    const outcome = voteResult(v, this.members, now);
+    if (!outcome) return null;
+    this.vote = null;
+    const target = this.members.find((m) => m.id === v.target);
+    if (!target) return null;
+    if (outcome === 'failed') this.voteCooldown.set(v.target, now + REMOVE_VOTE.cooldownMs);
+    return { outcome, target, by: v.by };
+  }
+
+  /** keeps a removed player out for REMOVE_VOTE.banMs */
+  banFor(keys: string[], now = Date.now()): void {
+    for (const k of keys) this.voteBans.set(k, now + REMOVE_VOTE.banMs);
+  }
+
+  /** ms left on a vote ban for any of these keys; 0 when none */
+  bannedMs(keys: string[], now = Date.now()): number {
+    dropExpired(this.voteBans, now);
+    return Math.max(0, ...keys.map((k) => (this.voteBans.get(k) ?? now) - now));
   }
 
   /** Saza is played: switched on, and the game is Bluff */

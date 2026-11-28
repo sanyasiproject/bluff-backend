@@ -1,3 +1,18 @@
+import type { ChessVariant } from '../../types.js';
+
+/** one bot think: the game so far, the level and its time budget */
+export interface ThinkJob {
+  variant: ChessVariant;
+  initialFen: string;
+  /** UCI moves so far */
+  moves: string[];
+  level: number;
+  /** the most this think may take */
+  maxMs: number;
+  /** seeds the bot's random choices */
+  seed: number;
+}
+
 /** a level's own think time when the clock allows it (ms) */
 const LEVEL_MS = [60, 100, 150, 250, 400, 600, 1000, 1600];
 

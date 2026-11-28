@@ -3,6 +3,7 @@ import type { Filter, ObjectId, UpdateFilter } from 'mongodb';
 import { istDay, istWeek, nextIstDay, nextIstWeek } from '../days.js';
 import type { Collections, MissionDoc, MissionsDoc, UserDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
+import type { MissionCounts } from '../tableTypes.js';
 import {
   MISSIONS,
   MISSIONS_PER_SET,
@@ -16,8 +17,8 @@ import {
 /** a write that lost to another one is tried again, up to this many tries in all */
 const MAX_TRIES = 5;
 
-/** one game's numbers for the mission counters */
-export type MissionCounts = Partial<Record<MissionCounter, number>>;
+/** one game's numbers for the mission counters (defined in tableTypes.ts) */
+export type { MissionCounts };
 
 /** a mission a game finished, with what it paid */
 export interface MissionDone {

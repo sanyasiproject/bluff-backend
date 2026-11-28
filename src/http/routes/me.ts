@@ -19,6 +19,7 @@ import {
 import { asPayload, parseName, parseQueryInt } from '../../validate.js';
 import { ApiError } from '../errors.js';
 import { ah, currentUser, requireUser } from '../middleware.js';
+import { addPresetRoutes } from './presets.js';
 
 export function meRoutes(store: Store, onLookChanged: (userId: string, look: PlayerLook) => void): Router {
   const r = Router();
@@ -26,6 +27,7 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
   const lookChanged = (user: PublicUser) =>
     onLookChanged(user.id, { avatar: user.avatar, back: user.cardBack ?? DEFAULT_CARD_BACK, table: user.tableTheme ?? DEFAULT_TABLE_THEME });
   r.use(requireUser(store));
+  addPresetRoutes(r, store);
 
   // opening the app counts as the day's login, so the daily bonus is paid here too
   r.get(

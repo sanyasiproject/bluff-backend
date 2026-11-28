@@ -39,6 +39,8 @@ export interface ServerDeps {
   onlineAlerts?: Partial<OnlineAlertTimes>;
   /** how long an offline seat is held mid-game; defaults suit production */
   seatGrace?: SeatGrace;
+  /** how long a remove vote stays open; defaults to REMOVE_VOTE.ms */
+  voteMs?: number;
   /** save live rooms to the database so they survive a restart (needs a store; tests may shorten the timings) */
   persistRooms?: boolean | Partial<PersistTimes>;
 }
@@ -176,6 +178,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
     deps.botSpeed,
     deps.onlineAlerts,
     deps.seatGrace,
+    deps.voteMs,
   );
 
   lookChanged = handlers.lookChanged;

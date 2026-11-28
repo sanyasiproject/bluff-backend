@@ -1,6 +1,6 @@
-import { secureRandom, type RandomInt } from '../../cards.js';
-import { GameError } from '../../game.js';
-import type { BetResult, ColorWarEvent, GameEvent, PlayerStats, TableGame } from '../../models.js';
+import { secureRandom, type RandomInt } from '../../rand.js';
+import { GameError } from '../../errors.js';
+import type { BetResult, ColorWarEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { gameOpt, PARTY_COLORS, type Card, type ColorWarCell, type ColorWarView, type GameConfig } from '../../types.js';
 import { applyTap } from './board.js';
 

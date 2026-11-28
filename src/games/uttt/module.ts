@@ -1,5 +1,5 @@
-import { GameError } from '../../game.js';
-import type { GameEvent } from '../../models.js';
+import { GameError } from '../../errors.js';
+import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, UtttMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';

@@ -1,6 +1,6 @@
-import { ordinal } from '../../cards.js';
-import { GameError } from '../../game.js';
-import type { GameEvent } from '../../models.js';
+import { ordinal } from '../../rand.js';
+import { GameError } from '../../errors.js';
+import type { GameEvent } from '../../tableTypes.js';
 import { SNAKES_BITE_BACK, type AnnounceKind, type SnakesMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { SnakesGame, type SnakesTally } from './game.js';

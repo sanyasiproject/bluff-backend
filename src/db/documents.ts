@@ -23,6 +23,8 @@ export interface DbNames {
   chessRatings?: string;
   /** finished chess games (PGN, players, ratings); chess_games by default */
   chessGames?: string;
+  /** saved room settings, one document per preset; room_presets by default */
+  presets?: string;
 }
 
 export interface UserDoc {
@@ -292,6 +294,20 @@ export interface Collections {
   rivals: Collection<RivalTallyDoc>;
   chessRatings: Collection<ChessRatingDoc>;
   chessGames: Collection<ChessGameDoc>;
+  presets: Collection<PresetDoc>;
+}
+
+/** one saved set of lobby settings (RoomPreset); names are unique per account and game, case-insensitively */
+export interface PresetDoc {
+  _id: ObjectId;
+  userId: ObjectId;
+  game: GameKind;
+  name: string;
+  /** lower-case name, for the unique index */
+  key: string;
+  config: GameConfig;
+  bots: number;
+  updatedAt: Date;
 }
 
 /** one private message between two friends; the newest DM_KEEP per pair are kept */
