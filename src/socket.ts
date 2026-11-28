@@ -12,6 +12,7 @@ import { RangClock } from './rang/clock.js';
 import { PluggedDriver } from './games/driver.js';
 import { moduleOf } from './games/registry.js';
 import { applySettlement, chessFinishOf, chessOf, loadChessBadges } from './games/chess/settle.js';
+import { warmDictionary } from './games/wordhunt/dictionary.js';
 import { rankPlural } from './cards.js';
 import { GameError } from './game.js';
 import type { AccountInfo, GameEvent, GameRecord, Member, MemberAccount, PlayerLook, SocketHooks, SocketUser, WatchRequest } from './models.js';
@@ -774,6 +775,7 @@ export function registerHandlers(
       // the game tapped on the home grid; older apps don't send it
       const game = (p as { game?: unknown } | undefined)?.game;
       if (typeof game === 'string' && GAME_CATALOG.some((g) => g.kind === game)) next.room.config = { ...next.room.config, game: game as GameKind };
+      if (next.room.config.game === 'wordhunt') warmDictionary();
       attach(next);
       // nobody else is in a new room yet, so there is nothing to announce
       publish(next.room, []);
@@ -885,6 +887,7 @@ export function registerHandlers(
       const { room, member } = current();
       const wasRanked = room.isRanked;
       const { stakeLowered, readyAgain } = room.setConfig(member.id, parseConfig(p));
+      if (room.config.game === 'wordhunt') warmDictionary();
       const notes = stakeLowered ? [room.note('room', stakeLoweredText(room))] : [];
       // everyone hears when the table turns ranked or casual
       if (room.isRanked !== wasRanked) notes.push(room.note('room', room.isRanked ? `🏅 ${member.name} made this a ranked game` : `🎮 ${member.name} made this a casual game`));

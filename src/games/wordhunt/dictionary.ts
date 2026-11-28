@@ -2,10 +2,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { isBlocked } from './blocklist.js';
+import { DICT_FILE, dictFingerprint, readDictFile } from './dictFile.js';
 
 /**
  * The English word list: SCOWL (Kevin Atkinson, permissive licence; levels 10–70) via the npm package
- * wordlist-english 1.2.1 (MIT). Lowercase a–z, 3–16 letters, blocklist removed; server only.
+ * wordlist-english 1.2.1 (MIT). Lowercase a–z, 3–16 letters, blocklist removed; server only. The built server reads it from a prebuilt file.
  */
 // Source: SCOWL levels 10–70 via wordlist-english@1.2.1 (MIT; SCOWL permissive licence)
 /** SCOWL levels: lower is more common; a word's tier is its level's place here + 1 */
@@ -82,14 +83,22 @@ export function buildDict(list: Map<string, number>): Omit<Dict, 'loadMs' | 'hea
   return d;
 }
 
-/** the dictionary, loaded on first use and kept */
+/** the dictionary, loaded on first use and kept: the prebuilt file when there is one, else built from the package */
 export function dictionary(): Dict {
   if (loaded) return loaded;
   const t0 = performance.now();
   const h0 = process.memoryUsage().heapUsed;
-  const built = buildDict(readWordList());
+  const filed = readDictFile(DICT_FILE, dictFingerprint(DICT_LEVELS));
+  const built = filed ? { ...filed, bytes: filed.letter.byteLength + filed.firstChild.byteLength + filed.nextSibling.byteLength + filed.tier.byteLength } : buildDict(readWordList());
   loaded = { ...built, loadMs: Math.round(performance.now() - t0), heapMb: Math.round(((process.memoryUsage().heapUsed - h0) / 1048576) * 10) / 10 };
+  const from = filed ? 'from the prebuilt file' : 'built from wordlist-english (no prebuilt file)';
+  console.log(`Word list: ${loaded.words} words, ${loaded.nodes} trie nodes (${Math.round(loaded.bytes / 1024)} KB) in ${loaded.loadMs} ms, ${from}`);
   return loaded;
+}
+
+/** loads the dictionary soon (off the current event), so a new Word Grid Hunt room's first grid doesn't wait */
+export function warmDictionary(): void {
+  if (!loaded) setTimeout(() => dictionary(), 0).unref();
 }
 
 /** the child of node by letter code, or -1 */

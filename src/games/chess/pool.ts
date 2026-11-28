@@ -13,12 +13,16 @@ interface Slot {
   worker: Worker;
   busy: Pending | null;
   timer: ReturnType<typeof setTimeout> | null;
+  /** stops this worker once it has had no think for the idle time */
+  idle: ReturnType<typeof setTimeout> | null;
 }
 
 /** a think may overrun its own limit by this much before its worker is replaced */
 const OVERRUN_MS = 5_000;
 /** each bot worker's heap cap */
 const WORKER_HEAP_MB = 96;
+/** an idle worker stops after this long without a think (CHESS_BOT_IDLE_MS) and starts again on the next one */
+const IDLE_MS = Number(process.env.CHESS_BOT_IDLE_MS) > 0 ? Number(process.env.CHESS_BOT_IDLE_MS) : 120_000;
 
 // under tsx/vitest the source is TypeScript: a small .mjs loads tsx in the worker first; the built server runs botWorker.js
 const WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './botWorker.dev.mjs' : './botWorker.js', import.meta.url);
@@ -35,7 +39,15 @@ export class ChessBotPool {
   private closed = false;
 
   // one worker by default: the free plan has 512 MB; CHESS_BOT_WORKERS raises it (at most the cores, and 4)
-  constructor(private readonly size = Math.max(1, Math.min(4, availableParallelism(), Number(process.env.CHESS_BOT_WORKERS) || 1))) {}
+  constructor(
+    private readonly size = Math.max(1, Math.min(4, availableParallelism(), Number(process.env.CHESS_BOT_WORKERS) || 1)),
+    private readonly idleMs = IDLE_MS,
+  ) {}
+
+  /** workers running now (tests) */
+  get workers(): number {
+    return this.slots.length;
+  }
 
   /** the bot's move in UCI */
   think(job: ThinkJob): Promise<string> {
@@ -56,6 +68,7 @@ export class ChessBotPool {
     this.slots = [];
     for (const s of slots) {
       if (s.timer) clearTimeout(s.timer);
+      if (s.idle) clearTimeout(s.idle);
       s.busy?.reject(new Error('chess bots stopped'));
     }
     await Promise.all(slots.map((s) => s.worker.terminate()));
@@ -68,6 +81,8 @@ export class ChessBotPool {
       if (!slot) return;
       const p = this.queue.shift()!;
       slot.busy = p;
+      if (slot.idle) clearTimeout(slot.idle);
+      slot.idle = null;
       slot.worker.ref();
       slot.timer = setTimeout(() => this.replace(slot!, new Error('chess bot took too long')), (p.job.maxMs ?? 2_000) + OVERRUN_MS);
       slot.worker.postMessage({ id: p.id, job: p.job });
@@ -87,7 +102,7 @@ export class ChessBotPool {
       for (const p of waiting) this.think(p.job).then(p.resolve, p.reject);
       return null;
     }
-    const slot: Slot = { worker, busy: null, timer: null };
+    const slot: Slot = { worker, busy: null, timer: null, idle: null };
     worker.on('message', (msg: { id: number; uci?: string; error?: string }) => {
       const p = slot.busy;
       if (!p || p.id !== msg.id) return;
@@ -98,6 +113,7 @@ export class ChessBotPool {
       if (msg.uci) p.resolve(msg.uci);
       else p.reject(new Error(msg.error ?? 'no move'));
       this.pump();
+      if (!slot.busy) this.idleLater(slot);
     });
     worker.on('error', (err) => this.replace(slot, err));
     worker.on('exit', () => {
@@ -108,8 +124,21 @@ export class ChessBotPool {
     return slot;
   }
 
+  /** arms the idle stop: the slot leaves the pool first, so a new think spawns a fresh worker and none is lost */
+  private idleLater(slot: Slot): void {
+    if (slot.idle) clearTimeout(slot.idle);
+    slot.idle = setTimeout(() => {
+      slot.idle = null;
+      if (slot.busy || !this.slots.includes(slot)) return;
+      this.slots = this.slots.filter((s) => s !== slot);
+      void slot.worker.terminate();
+    }, this.idleMs);
+    slot.idle.unref();
+  }
+
   private replace(slot: Slot, err: Error): void {
     if (slot.timer) clearTimeout(slot.timer);
+    if (slot.idle) clearTimeout(slot.idle);
     this.slots = this.slots.filter((s) => s !== slot);
     slot.busy?.reject(err);
     slot.busy = null;

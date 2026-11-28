@@ -123,17 +123,20 @@ describe('Bomb Pass over sockets', () => {
     expect(raw).not.toContain('fuse');
     expect(raw).not.toContain('answer');
     let passes = 0;
-    for (let i = 0; i < 40 && passes < 3 && people[0].state!.phase === 'playing'; i++) {
+    // keep trying for a while: a task can change just as we answer, and booms add a short break
+    const deadline = Date.now() + 25_000;
+    while (passes < 3 && Date.now() < deadline && people[0].state!.phase === 'playing') {
       const holder = people.find((p) => bombOf(p).holder === me(p));
       const v = holder && bombOf(holder);
-      if (!holder || !v?.task || v.shakeUntil > v.now) {
+      if (!holder || v?.phase !== 'play' || !v.task || v.shakeUntil > v.now) {
         await wait(20);
         continue;
       }
       const res = await send(holder, 'game:move', { kind: 'bomb', move: { type: 'answer', task: v.task.id, choice: solve(v.task) } });
       expect(res).toEqual({ ok: true });
       await until(() => bombOf(holder).task?.id !== v.task!.id || bombOf(holder).phase !== 'play');
-      if (bombOf(holder).lastPass?.from === me(holder)) passes++;
+      const last = bombOf(holder).lastPass;
+      if (last?.from === me(holder)) passes++;
     }
     expect(passes).toBeGreaterThan(0);
   }, 60_000);

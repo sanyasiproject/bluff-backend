@@ -29,6 +29,7 @@ When several people test locally at once, give each backend its own database (`M
 1. Push this folder to its own GitHub repo.
 2. Render → **New → Web Service** → connect the repo, then set:
    - Runtime **Node**, Build `npm ci --include=dev && npm run build`, Start `npm start`, Instance **Free**
+   - The build also writes Word Grid Hunt's prebuilt word list (`dist/wordhunt-dict.bin`); `npm start` runs Node with a 256 MB old-space cap and 8 MB semi-spaces for the 512 MB plan. A custom Start command must keep `npm start`.
    - Health check path `/health`
    - (Or **New → Blueprint**; `render.yaml` fills these in.)
 3. Environment variables: see the table below. `CLIENT_ORIGIN` = your Vercel URL.
@@ -47,6 +48,7 @@ When several people test locally at once, give each backend its own database (`M
 | `RTC_TURN_USERNAME` / `RTC_TURN_CREDENTIAL` | from the TURN provider (secret) | only with `RTC_TURN_URLS` |
 | `VAPID_SUBJECT` | `mailto:you@example.com` or `https://bluff-frontend.vercel.app` | how push services can reach you; defaults to the first `CLIENT_ORIGIN` |
 | `CHESS_BOT_WORKERS` | `1` | chess bot worker threads (default 1, at most 4; each capped at a 96 MB heap) |
+| `CHESS_BOT_IDLE_MS` | `120000` | a chess bot worker with no think for this long stops (frees its memory) and starts again on the next think |
 
 Everything else has a built-in default: database `bluff`; collections `users`, `sessions`, `games`, `audit_log`, `friends`, `settings`, `push_subscriptions` (created with their indexes on first start); 1000 starting coins; logins last 30 days. Stopped games are deleted after 30 days and the rest after 180 (daily, never chess games or games the head-to-head totals haven't counted yet). Every 5 minutes one `[health]` line logs memory, rooms and sockets.
 
@@ -461,7 +463,7 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 |---|---|
 | `src/game.ts` | Game rules: deal, play, pass, bluff (both rules), finishing order, per-player stats |
 | `src/crazy7/` | Crazy 7: `game.ts` (rules), bots (`driver.ts`, `brain.ts`, `memory.ts`) |
-| `src/games/` | The game registry: `module.ts` (`GameModule`), `registry.ts` (`MODULES`), `driver.ts` (automatic steps, bots, game time for every registry game); `ludo/` (`game.ts` rules, `brain.ts` bots, `module.ts`); `snakes/` and `rmcs/` (`game.ts` rules, `module.ts` with bots and timed steps); `darts/`, `dots/`, `colorwar/` (`game.ts` rules, `brain.ts` bots, `module.ts`; Colour Wars' burst chain in `board.ts`); `fruit/` and `spikes/` (real-time: `game.ts` rules and timeline, Spikes' `brain.ts`, `module.ts`); `carrom/` (`rules.ts`, `game.ts`, `brain.ts` sim-searching bots), `bomb/` (`tasks.ts`, real-time `game.ts`), `seabattle/` (`game.ts`, `view.ts` hidden fleets, `brain.ts`); `gomoku/` (`shape.ts` lines and threats, `game.ts`, `brain.ts` threat bots), `uttt/` (`core.ts` fast rules shared with the bots, `game.ts`, `brain.ts` alpha-beta), `wordhunt/` (`dictionary.ts` SCOWL trie, `blocklist.ts`, `grid.ts` dice and solver, real-time `game.ts`, `brain.ts`) |
+| `src/games/` | The game registry: `module.ts` (`GameModule`), `registry.ts` (`MODULES`), `driver.ts` (automatic steps, bots, game time for every registry game); `ludo/` (`game.ts` rules, `brain.ts` bots, `module.ts`); `snakes/` and `rmcs/` (`game.ts` rules, `module.ts` with bots and timed steps); `darts/`, `dots/`, `colorwar/` (`game.ts` rules, `brain.ts` bots, `module.ts`; Colour Wars' burst chain in `board.ts`); `fruit/` and `spikes/` (real-time: `game.ts` rules and timeline, Spikes' `brain.ts`, `module.ts`); `carrom/` (`rules.ts`, `game.ts`, `brain.ts` sim-searching bots), `bomb/` (`tasks.ts`, real-time `game.ts`), `seabattle/` (`game.ts`, `view.ts` hidden fleets, `brain.ts`); `gomoku/` (`shape.ts` lines and threats, `game.ts`, `brain.ts` threat bots), `uttt/` (`core.ts` fast rules shared with the bots, `game.ts`, `brain.ts` alpha-beta), `wordhunt/` (`dictionary.ts` SCOWL trie, `dictFile.ts` its prebuilt file from `tools/build-dict.mjs`, `blocklist.ts`, `grid.ts` dice and solver, real-time `game.ts`, `brain.ts`) |
 | `src/bots/` | Bluff bots: `personality.ts` (styles, names), `levels.ts` (Normal / Hard / Expert), `memory.ts` (what a bot saw), `profile.ts` (how a player tends to play), `detector.ts` (how many fakes a play likely holds, and where), `brain.ts` (calls, peeks, its own plays), `driver.ts` (timers, the 2 s call window, moves through the same rules) |
 | `src/habits.ts` | Counts each player's true plays for the bots' saved habits |
 | `src/rooms.ts` | Rooms, seats and watchers, host, lobby settings, chat throttle, game snapshots, spoken announcements |
