@@ -1,4 +1,5 @@
 import type { BotStyle, Personality, Rand } from './models.js';
+import { clamp } from './odds.js';
 
 /** bot names; a room never has two of the same */
 export const BOT_NAMES = ['Raju', 'Pinky', 'Bunty', 'Chintu', 'Golu', 'Munni', 'Tinku', 'Pappu', 'Dolly', 'Bablu', 'Guddu', 'Isha', 'Vihu', 'Ningu'] as const;
@@ -43,7 +44,6 @@ const STYLES: Record<BotStyle, Recipe> = {
 export const BOT_STYLES = Object.keys(STYLES) as BotStyle[];
 
 const draw = (rand: Rand, [lo, hi]: Range) => lo + rand() * (hi - lo);
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 export function makePersonality(style: BotStyle, rand: Rand): Personality {
   const r = STYLES[style];

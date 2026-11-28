@@ -7,7 +7,7 @@ import { isBlocked } from './blocklist.js';
  * The English word list: SCOWL (Kevin Atkinson, permissive licence; levels 10–70) via the npm package
  * wordlist-english 1.2.1 (MIT). Lowercase a–z, 3–16 letters, blocklist removed; server only.
  */
-export const DICT_SOURCE = 'SCOWL levels 10–70 via wordlist-english@1.2.1 (MIT; SCOWL permissive licence)';
+// Source: SCOWL levels 10–70 via wordlist-english@1.2.1 (MIT; SCOWL permissive licence)
 /** SCOWL levels: lower is more common; a word's tier is its level's place here + 1 */
 export const DICT_LEVELS = [10, 20, 35, 40, 50, 55, 60, 70] as const;
 

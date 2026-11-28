@@ -132,6 +132,3 @@ export class ShopService {
     return { shop: shopResponseOf(saved, now), user: saved };
   }
 }
-
-/** every catalogue id, for validation */
-export const SHOP_IDS = new Set(SHOP_ITEMS.map((i) => i.id));

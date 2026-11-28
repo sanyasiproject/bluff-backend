@@ -1,12 +1,11 @@
 import type { GameEvent, Habits } from '../models.js';
 import { backsClaim, claimsAllowed, type Card, type LifetimeStats, type Rank, type RoomView } from '../types.js';
 import type { PileEntry, Plan, Read } from './models.js';
-import { convolve, copiesFor, holdChance, meanOf, realOdds, unseenOf, type Unseen } from './odds.js';
+import { clamp, convolve, copiesFor, holdChance, meanOf, realOdds, unseenOf, type Unseen } from './odds.js';
 
 type RankCounts = Map<Rank, number>;
 
 const bump = (m: RankCounts, rank: Rank, n: number) => m.set(rank, Math.max(0, (m.get(rank) ?? 0) + n));
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 /** chance of 0, 1, 2… real cards among the cards of a play this bot hasn't seen (seen real ones are counted for sure elsewhere) */
 export function hiddenReal(e: PileEntry, kismat: Rank | null): number[] {

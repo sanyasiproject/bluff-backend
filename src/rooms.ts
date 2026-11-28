@@ -43,7 +43,6 @@ import {
   TURN_TIMER,
   ROOM_CHAT_MAX,
   type RoomMessage,
-  handValue,
   DEFAULT_LUDO_LOOK,
   NUDGE_COOLDOWN_MS,
   REMOVE_VOTE,

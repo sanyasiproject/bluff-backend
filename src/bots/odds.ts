@@ -1,5 +1,8 @@
 import { backsClaim, type Card, type Rank } from '../types.js';
 
+/** v kept within lo..hi */
+export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
 /** the cards a bot can't see, and how many of them are the rank in question */
 export interface Unseen {
   cards: number;

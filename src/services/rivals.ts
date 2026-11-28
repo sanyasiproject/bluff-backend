@@ -1,10 +1,10 @@
 import type { AnyBulkWriteOperation, ObjectId } from 'mongodb';
 import type { Collections, GameDoc, GamePlayerDoc, RivalTallyDoc, UserDoc } from '../db/documents.js';
 import { levelOf, MIN_REWARD_GAME_SEC, RIVAL_MIN_GAMES, type RivalRecord, type RivalsResponse } from '../types.js';
+import { pairOf } from './friends.js';
 import { avatarOf, statsOf } from './users.js';
 
 /** a friendship's key: both user ids sorted and joined, as in services/friends.ts */
-const pairOf = (a: ObjectId, b: ObjectId) => [a.toHexString(), b.toHexString()].sort().join('_');
 
 /** my games together with one opponent, from the running totals */
 interface Tally {

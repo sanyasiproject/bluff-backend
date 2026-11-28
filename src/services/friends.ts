@@ -6,7 +6,8 @@ import { levelOf, type FriendView, type PlayerSearchResult, type PublicProfile }
 import { rankBadgeOf, seasonsPlayed } from './ranked.js';
 import { avatarOf, escapeRegex, lastSeenOf, statsOf } from './users.js';
 
-const pairOf = (a: ObjectId, b: ObjectId) => [a.toHexString(), b.toHexString()].sort().join('_');
+/** one key for a pair of accounts, the same either way round */
+export const pairOf = (a: ObjectId, b: ObjectId) => [a.toHexString(), b.toHexString()].sort().join('_');
 
 /** friend requests and friendships; one document per pair of users */
 export class FriendService {

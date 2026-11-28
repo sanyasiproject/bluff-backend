@@ -3,7 +3,7 @@ import { GameError } from '../../game.js';
 import type { BetResult, GameEvent, PlayerStats, TableGame, WordHuntEvent } from '../../models.js';
 import { standingsOf } from '../../standings.js';
 import {
-  gameOpt, WORDHUNT_COUNTDOWN_MS, WORDHUNT_LONG, WORDHUNT_RATE, WORDHUNT_REVEAL_MS, WORDHUNT_ROUNDS, wordHuntMinLen, wordHuntPoints, wordHuntTouches,
+  gameOpt, WORDHUNT_COUNTDOWN_MS, WORDHUNT_LONG, WORDHUNT_RATE, WORDHUNT_REVEAL_MS, WORDHUNT_ROUNDS, WORDHUNT_SIZES, WORDHUNT_TIMES, wordHuntMinLen, wordHuntPoints, wordHuntTouches,
   wordHuntWordOf, type BotLevel, type Card, type GameConfig, type WordHuntReveal, type WordHuntTry, type WordHuntVerdict, type WordHuntView,
 } from '../../types.js';
 import { botGap, botWords } from './brain.js';
@@ -77,10 +77,11 @@ export class WordHuntGame implements TableGame<Card> {
   ) {
     if (order.length < 2 || order.length > 4) throw new GameError('Word Grid Hunt needs 2 to 4 players');
     this.bots = new Set(botIds);
-    this.size = gameOpt<number>(config, 'grid') === 5 ? 5 : 4;
+    const g = gameOpt<(typeof WORDHUNT_SIZES)[number]>(config, 'grid');
+    this.size = (WORDHUNT_SIZES as readonly number[]).includes(g) ? g : 4;
     this.minLen = wordHuntMinLen(this.size);
     const t = gameOpt<number>(config, 'time');
-    this.timeMs = ([90, 120, 180].includes(t) ? t : 120) * 1000;
+    this.timeMs = ((WORDHUNT_TIMES as readonly number[]).includes(t) ? t : 120) * 1000;
     this.dict = dict ?? dictionary();
     for (const id of order) {
       this.stats.set(id, emptyStats());

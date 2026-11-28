@@ -23,7 +23,6 @@ import { banKeys, parseJoinPin, parsePin } from './removeVote.js';
 import { botStakeText, type Room, type RoomManager } from './rooms.js';
 import {
   BOT_LEVEL_NAMES,
-  QUICK_MESSAGES,
   botStakeCap,
   DEFAULT_CARD_BACK,
   DEFAULT_TABLE_THEME,

@@ -2,6 +2,7 @@ import { RANG_COLORS, type RangCard, type RangColor, type RangValue, type RoomVi
 import type { OpponentRead, Rand, RangAction, RangPersonality, RangSeatView, RangStyle } from './bot-models.js';
 import { buildRangDeck, isWild, RangGame, type RangState } from './game.js';
 import { breaksRead, type RangMemory } from './memory.js';
+import { choose, mulberry32 } from '../rand.js';
 
 type Range = [number, number];
 type Recipe = Record<Exclude<keyof RangPersonality, 'style'>, Range>;
@@ -35,16 +36,7 @@ export function pickStyle(taken: RangStyle[], rand: Rand): RangStyle {
 }
 
 /** small fast seeded random numbers, so every option is played out on the same luck */
-export function seededRand(seed: number): Rand {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+export const seededRand: (seed: number) => Rand = mulberry32;
 
 /** the Rang table from a seat's room view; null outside Rang */
 export function seatView(view: RoomView): RangSeatView | null {
@@ -569,18 +561,6 @@ function lean(v: RangSeatView, me: RangPersonality, a: RangAction): number {
   if (isWild(card)) b += me.wilds * 0.02;
   if (top && !isWild(card) && card.value === top.value && card.color !== v.rang.color) b += me.switching * 0.02;
   return b;
-}
-
-/** picks one option, better ones far more often; tau says how loose */
-function choose<T>(options: T[], values: number[], tau: number, rand: Rand): T {
-  const top = Math.max(...values);
-  const weights = values.map((x) => Math.exp((x - top) / tau));
-  let r = rand() * weights.reduce((a, b) => a + b, 0);
-  for (let i = 0; i < options.length; i++) {
-    r -= weights[i];
-    if (r <= 0) return options[i];
-  }
-  return options[options.length - 1];
 }
 
 export interface Thinking {

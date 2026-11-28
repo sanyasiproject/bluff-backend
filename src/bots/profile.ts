@@ -3,6 +3,7 @@ import { PLUGGED_GAMES, type LifetimeStats } from '../types.js';
 import { skillOf } from './levels.js';
 import type { BotMemory } from './memory.js';
 import type { Policy, Read } from './models.js';
+import { clamp } from './odds.js';
 
 /** how an average person plays, before knowing anything about them */
 export const PRIOR: Omit<Policy, 'known'> = {
@@ -24,7 +25,6 @@ const PRIOR_LIES = 0.22;
 /** a lifetime of habits counts as at most this many turns, so a player who changes is noticed */
 const CAP = 150;
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 type Evidence = [hits: number, tries: number, weight: number];
 

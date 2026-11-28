@@ -3,6 +3,7 @@ import { SUITS, type Card, type RoomView, type Suit } from '../types.js';
 import type { Crazy7Action, Crazy7Personality, Crazy7Style, OpponentRead, Rand, SeatView } from './bot-models.js';
 import { Crazy7Game, type Crazy7State } from './game.js';
 import { breaksRead, type Crazy7Memory } from './memory.js';
+import { choose, mulberry32 } from '../rand.js';
 
 type Range = [number, number];
 type Recipe = Record<Exclude<keyof Crazy7Personality, 'style'>, Range>;
@@ -36,16 +37,7 @@ export function pickStyle(taken: Crazy7Style[], rand: Rand): Crazy7Style {
 }
 
 /** small fast seeded random numbers, so every option is played out on the same luck */
-export function seededRand(seed: number): Rand {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+export const seededRand: (seed: number) => Rand = mulberry32;
 
 /** the Crazy 7 table from a seat's room view; null outside Crazy 7 */
 export function seatView(view: RoomView): SeatView | null {
@@ -353,18 +345,6 @@ function lean(v: SeatView, me: Crazy7Personality, a: Crazy7Action): number {
   if (card.rank === '7' && v.c7.penalty === 0) b += me.sevens * 0.03;
   if (top && card.rank === top.rank && card.suit !== top.suit) b += me.switching * 0.02;
   return b;
-}
-
-/** picks one option, better ones far more often; tau says how loose */
-function choose<T>(options: T[], values: number[], tau: number, rand: Rand): T {
-  const top = Math.max(...values);
-  const weights = values.map((x) => Math.exp((x - top) / tau));
-  let r = rand() * weights.reduce((a, b) => a + b, 0);
-  for (let i = 0; i < options.length; i++) {
-    r -= weights[i];
-    if (r <= 0) return options[i];
-  }
-  return options[options.length - 1];
 }
 
 export interface Thinking {

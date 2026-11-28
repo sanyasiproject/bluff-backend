@@ -3,7 +3,7 @@ import { copiesOf, likeliestFake, readPlay, realIn, seenReal, spotWeights, sureC
 import { skillOf, type Skill } from './levels.js';
 import { partnerIn, type BotMemory } from './memory.js';
 import type { BotMove, BotStyle, Personality, Plan, PlanMode, Rand } from './models.js';
-import { holdChance, type Unseen } from './odds.js';
+import { clamp, holdChance, type Unseen } from './odds.js';
 import { botCallsOf, policyOf } from './profile.js';
 
 /** chance a player calls any one play, before knowing anything about them */
@@ -27,7 +27,6 @@ export interface Situation {
 /** shows one card of the last play to this bot only; null when the peek isn't allowed */
 export type Peek = (index: number) => Card | null;
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 /** bell-shaped noise around 0, spread about 1 */
 const noise = (rand: Rand) => (rand() + rand() + rand() - 1.5) * 2;
 const countIn = (cards: Card[], rank: Rank) => cards.filter((c) => c.rank === rank).length;

@@ -8,11 +8,11 @@ import {
   MISSIONS,
   MISSIONS_PER_SET,
   missionOf,
-  type MissionCounter,
   type MissionPeriod,
   type MissionsResponse,
   type MissionView,
 } from '../types.js';
+import { mulberry32 } from '../rand.js';
 
 /** a write that lost to another one is tried again, up to this many tries in all */
 const MAX_TRIES = 5;
@@ -27,17 +27,6 @@ export interface MissionDone {
   xp: number;
 }
 
-/** small seeded random numbers (mulberry32) */
-function seededRandom(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** n different items, picked at random */
 function pickSome<T>(items: readonly T[], n: number, rand: () => number): T[] {
@@ -49,7 +38,7 @@ function pickSome<T>(items: readonly T[], n: number, rand: () => number): T[] {
 
 /** an account's set for one IST day or week: one social mission plus others, the same every time for that day or week */
 export function dealMissions(userId: string, period: MissionPeriod, key: string): MissionDoc[] {
-  const rand = seededRandom(createHash('sha256').update(`${userId}:${period}:${key}`).digest().readUInt32LE(0));
+  const rand = mulberry32(createHash('sha256').update(`${userId}:${period}:${key}`).digest().readUInt32LE(0));
   const pool = MISSIONS.filter((m) => m.period === period);
   const social = pickSome(pool.filter((m) => m.social), 1, rand);
   const others = pickSome(pool.filter((m) => !m.social), MISSIONS_PER_SET - social.length, rand);

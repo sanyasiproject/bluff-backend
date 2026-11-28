@@ -1,4 +1,5 @@
 import { BOMB_ARROWS, BOMB_INKS, BOMB_TASK_KINDS, type BombTask, type BombTaskKind } from '../../types.js';
+import { mulberry32 } from '../../rand.js';
 
 /** a task with its answer (the answer never leaves the server) */
 export interface BombTaskFull {
@@ -7,16 +8,7 @@ export interface BombTaskFull {
 }
 
 /** a small seeded random (mulberry32), so a game's tasks come from its seed */
-export function seeded(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+export const seeded = mulberry32;
 
 const int = (r: () => number, lo: number, hi: number) => lo + Math.floor(r() * (hi - lo + 1));
 function shuffle<T>(r: () => number, a: T[]): T[] {
