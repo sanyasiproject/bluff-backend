@@ -3,6 +3,7 @@ import { Server } from 'socket.io';
 import * as ioParser from 'socket.io-parser';
 import { isAllowedOrigin } from './config.js';
 import { GameError } from './game.js';
+import { adminLiveOf } from './adminLive.js';
 import { createApi } from './http/app.js';
 import { stopChessBots } from './games/chess/pool.js';
 import { ApiError } from './http/errors.js';
@@ -69,6 +70,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
     onSettingsChanged: (settings) => settingsChanged(settings),
     onLookChanged: (userId, look) => lookChanged(userId, look),
     onSignOut: (userId, token) => signOut(userId, token),
+    adminLive: () =>
+      adminLiveOf({ io, rooms, presence, maxSocketsPerIp: () => handlers.maxSocketsPerIp(), roomsRestored: () => persist?.restoredCount ?? 0 }),
     // private messages reach every open app of both people
     onDirectMessage: (msg) => {
       for (const id of [...presence.socketsOf(msg.to), ...presence.socketsOf(msg.from)]) io.to(id).emit('dm', msg);

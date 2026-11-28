@@ -41,6 +41,10 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     // the daily sweep of old games, by status and age
     cols.games.createIndex({ status: 1, endedAt: 1 }),
     cols.games.createIndex({ 'players.userId': 1, endedAt: -1 }),
+    // admin Stats: accounts that opened the app today (accounts never seen are left out)
+    cols.users.createIndex({ lastSeenAt: -1 }, { sparse: true }),
+    // admin Stats: rated chess games over the last days
+    cols.chessGames.createIndex({ endedAt: -1 }),
     // old replays to clear, oldest first (only games still holding one)
     cols.games.createIndex({ endedAt: 1 }, { partialFilterExpression: { replay: { $exists: true } } }),
     cols.audit.createIndex({ targetUserId: 1, createdAt: -1 }),

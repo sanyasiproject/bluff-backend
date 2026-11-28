@@ -1,6 +1,7 @@
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express';
 import { isAllowedOrigin } from '../config.js';
 import { GameError } from '../game.js';
+import type { AdminLive } from '../adminLive.js';
 import type { Presence } from '../presence.js';
 import type { Store } from '../services/store.js';
 import type { PlayerLook } from '../models.js';
@@ -36,6 +37,8 @@ export interface ApiOptions {
   onDmRead?: DmRead;
   /** an account was blocked or logged out: its open apps (or only the one using that token) are disconnected */
   onSignOut?: (userId: string, token?: string) => void;
+  /** admin Stats from the server's memory */
+  adminLive?: () => AdminLive;
 }
 
 /** HTTP side of the server: health check and the /api routes */
@@ -69,7 +72,7 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     app.use('/api/players', playerRoutes(store, opts.presence, social));
     app.use('/api/push', pushRoutes(store, social));
     app.use('/api/chess', chessRoutes(store));
-    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut));
+    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut, opts.adminLive));
   } else {
     app.use('/api', (_req, _res, next) => next(new ApiError(503, 'Accounts are not set up on this server')));
   }

@@ -139,6 +139,8 @@ export function registerHandlers(
   pending: () => Promise<unknown>[];
   /** disconnects an account's open apps (blocked, logged out everywhere), or only those using one login token */
   signOut: (userId: string, token?: string) => void;
+  /** the most open connections from one network right now */
+  maxSocketsPerIp: () => number;
 } {
   const alerts = { ...ONLINE_ALERTS, ...alertTimes };
   const startedAt = Date.now();
@@ -1243,6 +1245,7 @@ export function registerHandlers(
       io.emit('server:restarting', msg);
     },
     pending: () => [...inFlight],
+    maxSocketsPerIp: () => Math.max(0, ...connections.values()),
     signOut: (userId: string, token?: string) => {
       for (const id of presence.socketsOf(userId)) {
         const s = io.sockets.sockets.get(id);

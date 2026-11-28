@@ -75,6 +75,8 @@ export class LivePersist {
   private loading = new Map<string, Promise<void>>();
   private sweepTimer: ReturnType<typeof setInterval>;
   private stopped = false;
+  /** rooms brought back from a save since start */
+  restoredCount = 0;
 
   constructor(
     private readonly manager: RoomManager,
@@ -195,6 +197,7 @@ export class LivePersist {
       this.rooms.set(room.code, room);
       this.saved.add(room.code);
       this.paused.set(room, { savedAt: doc.savedAt.getTime(), restoredAt: now });
+      this.restoredCount++;
       return true;
     } catch (err) {
       console.error(`[persist] dropped saved room ${doc._id}:`, (err as Error).message);

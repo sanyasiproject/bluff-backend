@@ -19,6 +19,11 @@ export class Presence {
     return this.sockets.has(userId);
   }
 
+  /** accounts with the app open */
+  get count(): number {
+    return this.sockets.size;
+  }
+
   socketsOf(userId: string): string[] {
     return [...(this.sockets.get(userId) ?? [])];
   }

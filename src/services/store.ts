@@ -1,5 +1,6 @@
 import type { DbNames } from '../db/documents.js';
 import { connectMongo } from '../db/mongo.js';
+import { AdminStatsService } from './adminStats.js';
 import { ChessService } from './chess.js';
 import { FriendService } from './friends.js';
 import { GameRecorder } from './games.js';
@@ -35,6 +36,8 @@ export interface Store {
   chess: ChessService;
   /** live rooms saved for restarts (src/persist) */
   liveRooms: LiveRoomsCollection;
+  /** counts for the admin Stats page, cached */
+  adminStats: AdminStatsService;
   close: () => Promise<void>;
 }
 
@@ -55,6 +58,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
   void users.backfillNameWords().catch((err: Error) => console.error('[users] name words backfill failed:', err.message));
   // games saved before the head-to-head totals existed are added once, in the background
   void rivals.backfillOnce().catch((err: Error) => console.error('[rivals] backfill failed:', err.message));
+  const liveRooms = client.db(names.db).collection('live_rooms') as unknown as LiveRoomsCollection;
   return {
     users,
     games: new GameRecorder(cols, missions, league, ranked, pass, rivals),
@@ -70,7 +74,8 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     pass,
     push: new PushService(cols, opts.push ?? null),
     chess: new ChessService(cols, client),
-    liveRooms: client.db(names.db).collection('live_rooms') as unknown as LiveRoomsCollection,
+    liveRooms,
+    adminStats: new AdminStatsService(cols, liveRooms),
     close: () => client.close(),
   };
 }

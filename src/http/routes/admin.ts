@@ -1,11 +1,12 @@
 import { Router, type Request, type Response } from 'express';
 import { ObjectId } from 'mongodb';
 import { sameSecret } from '../../auth/tokens.js';
+import type { AdminLive } from '../../adminLive.js';
 import type { Actor } from '../../db/documents.js';
 import type { Store } from '../../services/store.js';
 import type { SettingsChange } from '../../services/settings.js';
 import type { UserChanges } from '../../services/users.js';
-import type { AdminUserDetail, AppSettings } from '../../types.js';
+import type { AdminStats, AdminUserDetail, AppSettings } from '../../types.js';
 import {
   asPayload,
   parseCoinAmount,
@@ -29,6 +30,7 @@ export function adminRoutes(
   limited: ReturnType<typeof rateLimit>,
   onSettingsChanged: (settings: AppSettings) => void,
   signOut: (userId: string, token?: string) => void = () => {},
+  adminLive?: () => AdminLive,
 ): Router {
   const r = Router();
   const admin = requireAdmin(store);
@@ -59,6 +61,25 @@ export function adminRoutes(
       }
       onSettingsChanged(settings);
       res.json({ settings });
+    }),
+  );
+
+  // how the app is doing: counts only; the database part is cached for a minute
+  r.get(
+    '/stats',
+    ...admin,
+    ah(async (_req, res) => {
+      const live = adminLive?.() ?? null;
+      const db = await store.adminStats.get(live?.openCodes ?? []);
+      const { savedRoomsWaiting, ...rest } = db;
+      const stats: AdminStats = {
+        at: new Date().toISOString(),
+        ...rest,
+        now: { ...(live?.now ?? EMPTY_NOW), savedRoomsWaiting },
+        server: live?.server ?? emptyServer(),
+      };
+      res.set('Cache-Control', 'no-store');
+      res.json(stats);
     }),
   );
 
@@ -183,3 +204,19 @@ export function adminRoutes(
 
   return r;
 }
+
+/** without a live server (API only): nothing open */
+const EMPTY_NOW: AdminLive['now'] = { sockets: 0, users: 0, guests: 0, rooms: { total: 0, playing: 0, lobby: 0, byGame: [] }, players: 0, watchers: 0, bots: 0 };
+
+const emptyServer = (): AdminStats['server'] => ({
+  startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString(),
+  uptimeSec: Math.round(process.uptime()),
+  rssMb: 0,
+  heapUsedMb: 0,
+  heapTotalMb: 0,
+  node: process.version,
+  commit: null,
+  roomsRestored: 0,
+  caughtErrors: 0,
+  maxSocketsPerIp: 0,
+});

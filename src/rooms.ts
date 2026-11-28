@@ -1401,6 +1401,11 @@ export class RoomManager {
     return changed;
   }
 
+  /** every open room (admin Stats) */
+  all(): Room[] {
+    return [...this.rooms.values()];
+  }
+
   get size(): number {
     return this.rooms.size;
   }

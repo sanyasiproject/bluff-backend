@@ -22,6 +22,11 @@ export function istWeek(now = new Date()): string {
   return new Date(istWeekStart(now)).toISOString().slice(0, 10);
 }
 
+/** when today's IST day started, as a real time */
+export function istDayStartAt(now = new Date()): Date {
+  return new Date(istDayStart(now) - IST_OFFSET_MS);
+}
+
 /** when the next IST day starts */
 export function nextIstDay(now = new Date()): Date {
   return new Date(istDayStart(now) + DAY_MS - IST_OFFSET_MS);

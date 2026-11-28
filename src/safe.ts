@@ -9,6 +9,10 @@ export interface CrashHandler {
 
 const handlers = new Set<CrashHandler>();
 
+/** unexpected errors caught since start (admin Stats) */
+let caught = 0;
+export const caughtErrors = (): number => caught;
+
 export function onRoomCrash(handler: CrashHandler): () => void {
   handlers.add(handler);
   return () => void handlers.delete(handler);
@@ -27,6 +31,7 @@ export function safe(room: Room, where: string, fn: () => void): void {
   } catch (err) {
     // a rule refusal planned for a moment that passed is not a crash
     if (err instanceof GameError) return;
+    caught++;
     console.error(describe(room, err, where));
     try {
       for (const h of handlers) if (h.owns(room)) h.crash(room, err, where);
