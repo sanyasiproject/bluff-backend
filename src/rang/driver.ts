@@ -1,3 +1,4 @@
+import { safe } from '../safe.js';
 import { GameError } from '../game.js';
 import type { GameEvent } from '../models.js';
 import type { Room } from '../rooms.js';
@@ -86,7 +87,7 @@ export class RangBots {
   /** every bot at the table remembers what just happened */
   observe(room: Room, events: GameEvent[]): void {
     const g = room.rang;
-    if (g && room.config.turnTimer) for (const seat of this.standinsOf(room, g).values()) this.memoryOf(seat, g).observe(events);
+    if (g && (room.config.turnTimer || room.strict)) for (const seat of this.standinsOf(room, g).values()) this.memoryOf(seat, g).observe(events);
     const seats = this.seats(room);
     if (!g || events.length === 0 || seats.size === 0) return;
     for (const seat of seats.values()) if (g.order.includes(seat.id)) this.memoryOf(seat, g).observe(events);
@@ -98,7 +99,7 @@ export class RangBots {
     if (!this.isOpen(room)) return this.forget(room);
     const g = room.rang;
     // people's stand-ins start watching from the deal
-    if (g && !g.over && room.config.turnTimer) for (const seat of this.standinsOf(room, g).values()) this.memoryOf(seat, g).see(g.hand(seat.id));
+    if (g && !g.over && (room.config.turnTimer || room.strict)) for (const seat of this.standinsOf(room, g).values()) this.memoryOf(seat, g).see(g.hand(seat.id));
     const seats = this.seats(room);
     if (seats.size === 0) return;
     // bots wait while no person is connected, so nobody comes back to a game played without them
@@ -118,7 +119,7 @@ export class RangBots {
       if ((g.atRisk === seat.id || (g.hand(seat.id).length === 1 && g.canCall(seat.id))) && !seat.callTimer) {
         // a bot that forgot remembers a little late, so a quick player can catch it
         const late = seat.forgot && g.atRisk === seat.id ? 1500 + this.rand() * 3000 : 300 + this.rand() * 400;
-        seat.callTimer = setTimeout(() => this.sayLastCard(room, seat, g), late * this.speed);
+        seat.callTimer = setTimeout(() => safe(room, 'rang bot last card', () => this.sayLastCard(room, seat, g)), late * this.speed);
       }
       // not its turn, or the room is about to pick or pass for it (RangAuto)
       if (g.turnId !== seat.id || g.autoDue) {
@@ -128,7 +129,7 @@ export class RangBots {
       if (seat.key === key) continue;
       this.clearTurn(seat);
       seat.key = key;
-      seat.timer = setTimeout(() => this.turn(room, seat, g, key), this.thinkMs(seat, g, room));
+      seat.timer = setTimeout(() => safe(room, 'rang bot turn', () => this.turn(room, seat, g, key)), this.thinkMs(seat, g, room));
     }
   }
 

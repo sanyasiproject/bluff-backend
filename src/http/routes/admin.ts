@@ -28,6 +28,7 @@ export function adminRoutes(
   adminApiKey: string,
   limited: ReturnType<typeof rateLimit>,
   onSettingsChanged: (settings: AppSettings) => void,
+  signOut: (userId: string, token?: string) => void = () => {},
 ): Router {
   const r = Router();
   const admin = requireAdmin(store);
@@ -103,7 +104,10 @@ export function adminRoutes(
       if (b.role !== undefined) changes.role = parseRole(b.role);
       if (b.blocked !== undefined) changes.blocked = parseFlag(b.blocked, 'Blocked');
       if (Object.keys(changes).length === 0) throw new ApiError(400, 'Nothing to change');
-      res.json({ user: await store.users.update(String(req.params.id), changes, actorOf(res)) });
+      const user = await store.users.update(String(req.params.id), changes, actorOf(res));
+      // a blocked account's open apps are cut off at once
+      if (changes.blocked) signOut(String(req.params.id));
+      res.json({ user });
     }),
   );
 
@@ -136,6 +140,8 @@ export function adminRoutes(
     ...admin,
     ah(async (req, res) => {
       await store.users.setPassword(String(req.params.id), parsePassword(asPayload(req.body).password), actorOf(res));
+      // logged out everywhere, game connections too
+      signOut(String(req.params.id));
       res.status(204).end();
     }),
   );

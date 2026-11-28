@@ -14,6 +14,7 @@ import { SettingsService } from './settings.js';
 import { ShopService } from './shop.js';
 import { SpinService } from './spin.js';
 import { UserService, type UserServiceOptions } from './users.js';
+import type { LiveRoomsCollection } from '../persist/types.js';
 
 /** everything backed by MongoDB; null when the server runs guest-only */
 export interface Store {
@@ -32,6 +33,8 @@ export interface Store {
   push: PushService;
   /** chess ratings, leaderboard and saved chess games */
   chess: ChessService;
+  /** live rooms saved for restarts (src/persist) */
+  liveRooms: LiveRoomsCollection;
   close: () => Promise<void>;
 }
 
@@ -67,6 +70,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     pass,
     push: new PushService(cols, opts.push ?? null),
     chess: new ChessService(cols, client),
+    liveRooms: client.db(names.db).collection('live_rooms') as unknown as LiveRoomsCollection,
     close: () => client.close(),
   };
 }

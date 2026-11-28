@@ -1,3 +1,4 @@
+import { safe } from '../safe.js';
 import type { GameEvent } from '../models.js';
 import type { Room } from '../rooms.js';
 
@@ -42,8 +43,10 @@ export class RangAuto {
     const timer = setTimeout(() => {
       this.pending.delete(room);
       if (room.rang !== g || !g.autoDue || !this.isOpen(room)) return;
-      const events = g.stepAuto();
-      if (events.length > 0) this.onMove(room, events);
+      safe(room, 'rang auto step', () => {
+        const events = g.stepAuto();
+        if (events.length > 0) this.onMove(room, events);
+      });
     }, this.pause(g) * this.speed);
     this.pending.set(room, { timer, key });
   }

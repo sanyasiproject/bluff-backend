@@ -1,3 +1,4 @@
+import { safe } from '../safe.js';
 import { GameError, type Game } from '../game.js';
 import type { GameEvent, Member } from '../models.js';
 import type { Room } from '../rooms.js';
@@ -118,8 +119,8 @@ export class BotDriver {
   /** after any change: plan what each bot does next */
   wake(room: Room): void {
     // people's stand-ins start watching from the deal
-    if (room.config.turnTimer && room.game && !room.game.over) for (const seat of this.standinsOf(room).values()) this.memoryOf(room, seat);
-    const seats = this.tables.get(room);
+    if ((room.config.turnTimer || room.strict) && room.game && !room.game.over) for (const seat of this.standinsOf(room).values()) this.memoryOf(room, seat);
+    const seats = this.tables.get(room) ?? this.adoptBots(room);
     if (!seats) return;
     if (!this.isOpen(room)) return this.forget(room);
     for (const [id, seat] of seats) {
@@ -146,7 +147,7 @@ export class BotDriver {
           seat.turnKey = key;
           // never before people had their moment to call the last play
           const wait = Math.max(this.thinkMs(seat, g), this.callWindowLeft(room, g));
-          seat.turnTimer = setTimeout(() => this.turn(room, seat, g, key), wait);
+          seat.turnTimer = setTimeout(() => safe(room, 'bluff bot turn', () => this.turn(room, seat, g, key)), wait);
         }
         continue;
       }
@@ -156,7 +157,7 @@ export class BotDriver {
       if (play && !play.shielded && play.playerId !== seat.id && seat.considered !== play.id && g.bluffCallsLeft(seat.id) > 0 && g.partnerOf(seat.id) !== play.playerId) {
         seat.considered = play.id;
         this.clear(seat, 'call');
-        seat.callTimer = setTimeout(() => this.maybeCall(room, seat, g, play.id), this.reactMs(seat, g.hand(play.playerId).length === 0));
+        seat.callTimer = setTimeout(() => safe(room, 'bluff bot call', () => this.maybeCall(room, seat, g, play.id)), this.reactMs(seat, g.hand(play.playerId).length === 0));
       }
     }
   }
@@ -257,7 +258,7 @@ export class BotDriver {
 
   /** stand-ins remember the game like the bots do */
   private observeStandins(room: Room, events: GameEvent[]): void {
-    if (!room.config.turnTimer || !room.game) return;
+    if (!(room.config.turnTimer || room.strict) || !room.game) return;
     for (const seat of this.standinsOf(room).values()) {
       if (room.game.order.includes(seat.id)) this.memoryOf(room, seat).observe(events, room.view(seat.id), seat.today.tilt);
     }
@@ -376,6 +377,18 @@ export class BotDriver {
 
   private someoneHere(room: Room): boolean {
     return room.members.some((m) => !m.bot && m.socketId !== null);
+  }
+
+  /** a room restored after a restart (src/persist) brings its bots: each gets a fresh brain */
+  private adoptBots(room: Room): Map<string, Seat> | undefined {
+    const bots = room.members.filter((m) => m.bot);
+    if (bots.length === 0 || !this.isOpen(room)) return undefined;
+    const seats = this.seats(room);
+    for (const bot of bots) {
+      const me = makePersonality(pickStyle([...seats.values()].map((x) => x.me.style), this.rand), this.rand);
+      seats.set(bot.id, { id: bot.id, me, today: me, reads: new Map(), mem: null, game: null, turnTimer: null, turnKey: null, callTimer: null, considered: null });
+    }
+    return seats;
   }
 
   private seats(room: Room): Map<string, Seat> {

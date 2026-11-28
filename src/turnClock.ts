@@ -1,9 +1,10 @@
+import { safe } from './safe.js';
 import { fallback, seatView } from './crazy7/brain.js';
 import { maybeModule } from './games/registry.js';
 import { GameError } from './game.js';
 import type { GameEvent } from './models.js';
 import type { Room } from './rooms.js';
-import { claimsAllowed, RANG_COLORS, TURN_TIMER, type Announcement, type Card, type Rank } from './types.js';
+import { claimsAllowed, RANG_COLORS, STRICT_TURN_SEC, TURN_TIMER, type Announcement, type Card, type Rank } from './types.js';
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -14,7 +15,8 @@ const LATE_MS = 1_500;
 
 /** the turn the clock runs for: a person's turn in a game on, with someone connected; null otherwise */
 function dueTurn(room: Room): { key: string; playerId: string } | null {
-  if (!room.config.turnTimer) return null;
+  // staked and ranked tables always run it
+  if (!room.config.turnTimer && !room.strict) return null;
   const g = room.table;
   if (!g || g.over || !g.turnId || room.isBot(g.turnId)) return null;
   if (!room.members.some((m) => !m.bot && m.socketId !== null)) return null;
@@ -126,7 +128,8 @@ export class TurnClock {
     }
     if (room.turnClock?.key === due.key && this.timers.has(room)) return;
     this.clearTimer(room);
-    const sec = room.isAway(due.playerId) ? TURN_TIMER.awaySec : (room.config.turnSec ?? TURN_TIMER.turnSec);
+    const own = room.config.turnTimer ? (room.config.turnSec ?? TURN_TIMER.turnSec) : STRICT_TURN_SEC;
+    const sec = room.isAway(due.playerId) ? TURN_TIMER.awaySec : own;
     room.turnClock = { ...due, endsAt: Date.now() + sec * 1000 * this.speed };
     this.schedule(room, room.turnClock.endsAt + TURN_GRACE_MS * this.speed);
   }
@@ -145,7 +148,7 @@ export class TurnClock {
   }
 
   private schedule(room: Room, at: number): void {
-    this.timers.set(room, setTimeout(() => this.fire(room, at), Math.max(0, at - Date.now())));
+    this.timers.set(room, setTimeout(() => safe(room, 'turn timer', () => this.fire(room, at)), Math.max(0, at - Date.now())));
   }
 
   private clearTimer(room: Room): void {
@@ -171,7 +174,9 @@ export class TurnClock {
       if (events.length === 0 && room.plugged) return;
       if (events.length === 0) events = room.rang ? rangMove(room, id) : room.c7 ? crazy7Move(room, id) : bluffMove(room, id);
     } catch (err) {
-      console.error('[turn timer] auto move failed:', (err as Error).message);
+      // a refused move waits for the next change; anything else stops the game through safe
+      if (!(err instanceof GameError)) throw err;
+      console.error('[turn timer] auto move failed:', err.message);
       return;
     }
     const wasAway = room.isAway(id);

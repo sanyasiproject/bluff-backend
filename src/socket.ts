@@ -2,6 +2,9 @@ import type { Server, Socket } from 'socket.io';
 import { BotDriver } from './bots/driver.js';
 import { Crazy7Auto } from './crazy7/auto.js';
 import { TurnClock } from './turnClock.js';
+import { onRoomCrash, safe } from './safe.js';
+import { clientIpOf } from './clientIp.js';
+import { SeatGuard, type SeatGrace } from './seatGuard.js';
 import { Crazy7Bots } from './crazy7/driver.js';
 import { RangAuto } from './rang/auto.js';
 import { RangBots } from './rang/driver.js';
@@ -14,6 +17,7 @@ import { GameError } from './game.js';
 import type { AccountInfo, GameEvent, GameRecord, Member, MemberAccount, PlayerLook, SocketHooks, SocketUser, WatchRequest } from './models.js';
 import { RTC_ICE_SERVERS } from './config.js';
 import { Presence } from './presence.js';
+import { freshRoom, roomChanged } from './persist/index.js';
 import { botStakeText, type Room, type RoomManager } from './rooms.js';
 import {
   BOT_LEVEL_NAMES,
@@ -35,6 +39,12 @@ import {
   ludoLookOk,
   isPlugged,
   type GameKind,
+  FORFEIT_TEXT,
+  GAME_ERROR_TEXT,
+  SERVER_RESTART_TEXT,
+  STRICT_STOP_TEXT,
+  type ForfeitReason,
+  type ServerRestarting,
 } from './types.js';
 import {
   asPayload,
@@ -91,13 +101,9 @@ const ONLINE_ALERTS: OnlineAlertTimes = { awayMs: 15_000, quietMs: 2 * 60_000 };
 /** forget when someone went offline after this long (they count as long gone anyway) */
 const OFFLINE_MEMORY_MS = 24 * 60 * 60_000;
 
-/** the caller's network address: Cloudflare's header on Render, else the last proxy hop (earlier ones can be forged) */
+/** the caller's network address, the same way the HTTP rate limits read it */
 export function clientIp(socket: Socket): string {
-  const h = socket.handshake.headers;
-  const cf = h['cf-connecting-ip'];
-  if (typeof cf === 'string' && cf.trim()) return cf.trim();
-  const xff = Array.isArray(h['x-forwarded-for']) ? h['x-forwarded-for'].join(',') : (h['x-forwarded-for'] ?? '');
-  return xff.split(',').map((s) => s.trim()).filter(Boolean).pop() || socket.handshake.address;
+  return clientIpOf(socket.handshake.headers, socket.handshake.address);
 }
 
 type Reply = (res: object) => void;
@@ -122,7 +128,18 @@ export function registerHandlers(
   /** bots' thinking pace: 1 = human-like; tests use a small number */
   botSpeed = 1,
   alertTimes: Partial<OnlineAlertTimes> = {},
-): { stop: () => void; lookChanged: (userId: string, look: PlayerLook) => void } {
+  /** how long an offline seat is held mid-game; tests use small numbers */
+  seatGrace?: SeatGrace,
+): {
+  stop: () => void;
+  lookChanged: (userId: string, look: PlayerLook) => void;
+  /** tells every open app the server is about to restart */
+  restarting: () => void;
+  /** game saves and chess settlements still running, for a clean shutdown */
+  pending: () => Promise<unknown>[];
+  /** disconnects an account's open apps (blocked, logged out everywhere), or only those using one login token */
+  signOut: (userId: string, token?: string) => void;
+} {
   const alerts = { ...ONLINE_ALERTS, ...alertTimes };
   const startedAt = Date.now();
   /** when each account's last connection closed while this server ran */
@@ -132,8 +149,11 @@ export function registerHandlers(
   const lastPush = new WeakMap<Room, number>();
   const livePush = new Map<Room, ReturnType<typeof setTimeout>>();
   const broadcast = (room: Room) => {
-    // the turn clock first, so every view carries this turn's time left
+    // saved soon; a restored room resumes its clocks before anything reads them
+    roomChanged(room);
+    // the turn clock and held seats first, so every view carries their time left
     clock.wake(room);
+    guard.wake(room);
     lastPush.set(room, Date.now());
     const pending = livePush.get(room);
     if (pending) clearTimeout(pending);
@@ -153,14 +173,28 @@ export function registerHandlers(
     for (const note of notes) io.to(room.code).emit('announce', note);
   };
 
+  /** saves and settlements still running; a shutdown waits for them */
+  const inFlight = new Set<Promise<unknown>>();
+  const track = <T>(p: Promise<T>): Promise<T> => {
+    inFlight.add(p);
+    const done = () => void inFlight.delete(p);
+    p.then(done, done);
+    return p;
+  };
+
+  /** a seat forfeits mid-game but stays in the room: the note says who and why */
+  const forfeitNote = (room: Room, playerId: string, name: string, reason: ForfeitReason): Announcement => ({
+    ...room.note('room', FORFEIT_TEXT[reason].en(name)),
+    forfeit: { playerId, name, reason },
+  });
+
   /** saves in the background, then shows everyone the coin changes */
   const saveGame = (room: Room, record: GameRecord | null) => {
     settleChess(room);
     if (!record || !hooks.onGameEnd) return;
     const game = room.table;
     // a quick rematch waits for this, so coin balances are settled before they're checked
-    room.saving = hooks
-      .onGameEnd(record)
+    room.saving = track(hooks.onGameEnd(record))
       .then((results) => {
         for (const r of results) {
           const m = room.members.find((x) => x.id === r.playerId);
@@ -181,12 +215,13 @@ export function registerHandlers(
     const g = chessOf(room);
     if (!g || !g.over || g.settling || !hooks.onChessEnd) return;
     g.settling = true;
-    hooks
-      .onChessEnd(chessFinishOf(room, g))
-      .then((s) => {
-        applySettlement(g, s);
-        if (rooms.isOpen(room)) broadcast(room);
-      })
+    track(hooks.onChessEnd(chessFinishOf(room, g)))
+      .then((s) =>
+        safe(room, 'chess settle', () => {
+          applySettlement(g, s);
+          if (rooms.isOpen(room)) broadcast(room);
+        }),
+      )
       .catch((err: Error) => console.error('[chess] could not save game:', err.message));
   };
 
@@ -197,7 +232,7 @@ export function registerHandlers(
     const wait = Math.max(0, (lastPush.get(room) ?? 0) + ms - Date.now());
     const timer = setTimeout(() => {
       livePush.delete(room);
-      if (rooms.isOpen(room)) broadcast(room);
+      if (rooms.isOpen(room)) safe(room, 'live push', () => broadcast(room));
     }, wait);
     livePush.set(room, timer);
   };
@@ -241,8 +276,45 @@ export function registerHandlers(
     rangclock.forget(room);
     plugged.forget(room);
     clock.forget(room);
+    guard.forget(room);
     rooms.dropIfEmpty(room);
   };
+
+  /** every timer a room's game has running */
+  const forgetGame = (room: Room) => {
+    bots.forget(room);
+    c7bots.forget(room);
+    c7auto.forget(room);
+    rangbots.forget(room);
+    rangauto.forget(room);
+    rangclock.forget(room);
+    plugged.forget(room);
+    clock.forget(room);
+    guard.forget(room);
+  };
+
+  /** an unexpected error in a room's game: stop just that game, move no coins and tell the table */
+  const stopForError = (room: Room) => {
+    if (!rooms.isOpen(room)) return;
+    let record: GameRecord | null = null;
+    try {
+      if (room.phase === 'playing') record = room.snapshot('ended_early');
+    } catch {
+      // nothing worth saving
+    }
+    forgetGame(room);
+    room.backToLobby(room.hostId);
+    if (record) saveGame(room, record);
+    publish(room, [{ ...room.note('room', GAME_ERROR_TEXT.en), error: true }]);
+  };
+  const unhook = onRoomCrash({ owns: (room) => rooms.isOpen(room), crash: (room) => stopForError(room) });
+
+  // offline seats mid-game: held for a while, then forfeited as if they had left
+  const guard = new SeatGuard(
+    (room, member) => afterMove(room, room.forfeit(member.id), [forfeitNote(room, member.id, member.name, 'offline')]),
+    (room) => rooms.isOpen(room),
+    seatGrace,
+  );
 
   const bots = new BotDriver(
     {
@@ -494,7 +566,11 @@ export function registerHandlers(
     hooks
       .resolveUser(token)
       .then((user) => {
-        if (user) socket.data.user = user;
+        if (user) {
+          socket.data.user = user;
+          // a logout ends this connection too
+          socket.data.token = token;
+        }
       })
       .catch((err: Error) => console.error('[auth] token check failed:', err.message))
       .finally(() => next());
@@ -672,6 +748,8 @@ export function registerHandlers(
       assertMayPlay();
       const code = parseCode(p.code);
       const name = nameFrom(p);
+      // after a restart the room may still be only in the database
+      await freshRoom(code);
       return joinRoom(rooms.get(code), name, watchFlag(p));
     });
 
@@ -694,8 +772,12 @@ export function registerHandlers(
       return { code: room.code, pending: true, askedOf: friend.name };
     });
 
-    on('room:rejoin', (p) => {
-      const next = rooms.rejoin(parseCode(p.code), parseToken(p.token));
+    on('room:rejoin', async (p) => {
+      const code = parseCode(p.code);
+      const token = parseToken(p.token);
+      // after a restart (or a deploy overlap) the room may still be only in the database
+      await freshRoom(code);
+      const next = rooms.rejoin(code, token);
       attach(next);
       broadcast(next.room);
       return { code: next.room.code };
@@ -707,7 +789,8 @@ export function registerHandlers(
       const inGame = room.phase === 'playing' && !!room.table?.order.includes(member.id);
       const events = room.removeMember(member.id);
       detach();
-      afterExit(room, events, [room.note('room', inGame ? `${member.name} left the game` : `${member.name} left`)]);
+      const note = room.note('room', inGame ? `${member.name} left the game` : `${member.name} left`);
+      afterExit(room, events, [inGame ? { ...note, forfeit: { playerId: member.id, name: member.name, reason: 'left' } } : note]);
     });
 
     on('room:cancelRequest', () => {
@@ -778,6 +861,12 @@ export function registerHandlers(
     on('room:lobby', () => {
       const { room, member } = current();
       const wasPlaying = room.phase === 'playing';
+      // staked and ranked tables: Stop from someone still playing is their forfeit, and the rest play on
+      if (wasPlaying && room.strict) {
+        if (!room.table!.order.includes(member.id) || !room.inPlay(member.id)) throw new GameError(STRICT_STOP_TEXT);
+        afterMove(room, room.forfeit(member.id), [forfeitNote(room, member.id, member.name, 'stopped')]);
+        return;
+      }
       if (wasPlaying) room.recordStep([`${member.name} stopped the game`], []);
       // snapshot before the game is cleared; a stopped game moves no coins
       const record = wasPlaying ? room.snapshot('ended_early') : null;
@@ -1088,6 +1177,13 @@ export function registerHandlers(
     });
 
     socket.on('disconnect', () => {
+      try {
+        dropped();
+      } catch (err) {
+        console.error('[disconnect]', err);
+      }
+    });
+    const dropped = () => {
       if (user) {
         presence.remove(user.id, socket.id);
         if (!presence.isOnline(user.id)) {
@@ -1101,11 +1197,18 @@ export function registerHandlers(
       if (pendingIn?.dropWatchRequests(socket.id)) broadcast(pendingIn);
       const room = detach();
       if (room) broadcast(room);
-    });
+    };
   });
 
   const timer = setInterval(() => {
-    rooms.sweep().forEach(broadcast);
+    try {
+      sweep();
+    } catch (err) {
+      console.error('[sweep]', err);
+    }
+  }, SWEEP_EVERY_MS);
+  const sweep = () => {
+    for (const room of rooms.sweep()) safe(room, 'sweep', () => broadcast(room));
     const now = Date.now();
     for (const [id, at] of wentOffline) if (now - at > OFFLINE_MEMORY_MS) wentOffline.delete(id);
     bots.prune();
@@ -1116,7 +1219,8 @@ export function registerHandlers(
     rangclock.prune();
     plugged.prune();
     clock.prune();
-  }, SWEEP_EVERY_MS);
+    guard.prune();
+  };
   timer.unref();
   return {
     stop: () => {
@@ -1131,6 +1235,19 @@ export function registerHandlers(
       for (const t of livePush.values()) clearTimeout(t);
       livePush.clear();
       clock.stop();
+      guard.stop();
+      unhook();
+    },
+    restarting: () => {
+      const msg: ServerRestarting = { at: Date.now(), text: SERVER_RESTART_TEXT.en };
+      io.emit('server:restarting', msg);
+    },
+    pending: () => [...inFlight],
+    signOut: (userId: string, token?: string) => {
+      for (const id of presence.socketsOf(userId)) {
+        const s = io.sockets.sockets.get(id);
+        if (s && (token === undefined || s.data.token === token)) s.disconnect(true);
+      }
     },
     /** a player changed their avatar, card back or table: their seat in any room shows it at once */
     lookChanged: (userId: string, look: PlayerLook) => {

@@ -36,6 +36,10 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     cols.sessions.createIndex({ tokenHash: 1 }, { unique: true }),
     // MongoDB deletes expired sessions by itself
     cols.sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    // logout everywhere, blocking and session counts look sessions up by account
+    cols.sessions.createIndex({ userId: 1 }),
+    // the daily sweep of old games, by status and age
+    cols.games.createIndex({ status: 1, endedAt: 1 }),
     cols.games.createIndex({ 'players.userId': 1, endedAt: -1 }),
     // old replays to clear, oldest first (only games still holding one)
     cols.games.createIndex({ endedAt: 1 }, { partialFilterExpression: { replay: { $exists: true } } }),

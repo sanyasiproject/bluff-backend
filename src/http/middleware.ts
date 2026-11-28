@@ -2,6 +2,7 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type { WithId } from 'mongodb';
 import type { UserDoc } from '../db/documents.js';
 import type { Store } from '../services/store.js';
+import { clientIpOf } from '../clientIp.js';
 import { ApiError } from './errors.js';
 
 /** passes errors from async handlers to the error handler (Express 4 doesn't) */
@@ -63,7 +64,8 @@ export function rateLimit(max: number, windowMs: number): RequestHandler {
   const hits = new Map<string, { count: number; resetAt: number }>();
   return (req, res, next) => {
     const now = Date.now();
-    const key = req.ip ?? 'unknown';
+    // the same address the game socket's limits use
+    const key = clientIpOf(req.headers, req.socket.remoteAddress ?? req.ip ?? 'unknown');
     let entry = hits.get(key);
     if (!entry || entry.resetAt <= now) {
       entry = { count: 0, resetAt: now + windowMs };

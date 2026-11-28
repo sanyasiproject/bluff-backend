@@ -17,6 +17,8 @@ interface Slot {
 
 /** a think may overrun its own limit by this much before its worker is replaced */
 const OVERRUN_MS = 5_000;
+/** each bot worker's heap cap */
+const WORKER_HEAP_MB = 96;
 
 // under tsx/vitest the source is TypeScript: a small .mjs loads tsx in the worker first; the built server runs botWorker.js
 const WORKER_URL = new URL(import.meta.url.endsWith('.ts') ? './botWorker.dev.mjs' : './botWorker.js', import.meta.url);
@@ -32,7 +34,8 @@ export class ChessBotPool {
   private broken = false;
   private closed = false;
 
-  constructor(private readonly size = Math.max(1, Math.min(4, (Number(process.env.CHESS_BOT_WORKERS) || availableParallelism() - 1)))) {}
+  // one worker by default: the free plan has 512 MB; CHESS_BOT_WORKERS raises it (at most the cores, and 4)
+  constructor(private readonly size = Math.max(1, Math.min(4, availableParallelism(), Number(process.env.CHESS_BOT_WORKERS) || 1))) {}
 
   /** the bot's move in UCI */
   think(job: ThinkJob): Promise<string> {
@@ -74,7 +77,8 @@ export class ChessBotPool {
   private spawn(): Slot | null {
     let worker: Worker;
     try {
-      worker = new Worker(WORKER_URL);
+      // a runaway search can't take the server's memory with it
+      worker = new Worker(WORKER_URL, { resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB } });
     } catch (err) {
       console.error('[chess] bot workers unavailable, thinking in-process:', (err as Error).message);
       this.broken = true;

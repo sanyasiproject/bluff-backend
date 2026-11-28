@@ -27,6 +27,9 @@ import type { SeasonPassService } from './seasonPass.js';
 import { boostOf } from './shop.js';
 import { statsOf } from './users.js';
 
+/** how long saved games are kept, in days */
+export const GAME_KEEP_DAYS = { stopped: 30, finished: 180 } as const;
+
 /** a friendship's key: both user ids sorted and joined, as in services/friends.ts */
 const pairKey = (a: string, b: string) => [a, b].sort().join('_');
 
@@ -457,6 +460,23 @@ export class GameRecorder {
     const before = new Date(now.getTime() - REPLAY_KEEP_DAYS * 86_400_000);
     const res = await this.cols.games.updateMany({ replay: { $exists: true }, endedAt: { $lt: before } }, { $unset: { replay: '' } });
     return res.modifiedCount;
+  }
+
+  /**
+   * deletes stopped games after GAME_KEEP_DAYS.stopped and the rest after GAME_KEEP_DAYS.finished; never chess games or finished
+   * games the head-to-head totals haven't counted yet (stats, levels and leaderboards live on the accounts)
+   */
+  async clearOldGames(now = new Date()): Promise<number> {
+    const before = (days: number) => new Date(now.getTime() - days * 86_400_000);
+    const notChess = { 'config.game': { $ne: 'chess' as const } };
+    const stopped = await this.cols.games.deleteMany({ status: 'ended_early', endedAt: { $lt: before(GAME_KEEP_DAYS.stopped) }, ...notChess });
+    const finished = await this.cols.games.deleteMany({
+      status: 'finished',
+      endedAt: { $lt: before(GAME_KEEP_DAYS.finished) },
+      ...notChess,
+      $or: [{ rivalsCounted: true }, { durationSec: { $lt: MIN_REWARD_GAME_SEC } }],
+    });
+    return stopped.deletedCount + finished.deletedCount;
   }
 
   /** a saved game's replay for someone who played in it (or an admin); null when it isn't theirs or has none */

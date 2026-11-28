@@ -1,3 +1,4 @@
+import { safe } from '../safe.js';
 import type { GameEvent } from '../models.js';
 import type { Room } from '../rooms.js';
 import type { RangGame } from './game.js';
@@ -23,7 +24,7 @@ export class RangClock {
     const timer = setTimeout(() => {
       this.timers.delete(room);
       if (room.rang !== g || g.over || !this.isOpen(room)) return;
-      this.onMove(room, g.timeUp());
+      safe(room, 'rang game time', () => this.onMove(room, g.timeUp()));
     }, Math.max(0, g.endsAt - Date.now()));
     timer.unref?.();
     this.timers.set(room, { timer, game: g });

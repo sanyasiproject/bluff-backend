@@ -142,6 +142,8 @@ export class Room {
   turnClock: { key: string; playerId: string; endsAt: number } | null = null;
   /** turn timer: timed-out turns in a row, by member id */
   turnMisses = new Map<string, number>();
+  /** offline seats held mid-game: member id to when the seat forfeits (SeatGuard sets it) */
+  seatHeld = new Map<string, number>();
   /** the room's chat list, oldest first; gone with the room */
   messages: RoomMessage[] = [];
   private messageSeq = 0;
@@ -150,7 +152,7 @@ export class Room {
 
   /** turn timer on and they let TURN_TIMER.missesToAway turns in a row run out */
   isAway(id: string): boolean {
-    return this.config.turnTimer && (this.turnMisses.get(id) ?? 0) >= TURN_TIMER.missesToAway;
+    return (this.config.turnTimer || this.strict) && (this.turnMisses.get(id) ?? 0) >= TURN_TIMER.missesToAway;
   }
 
   /** they made a move themselves: no longer away */
@@ -258,6 +260,13 @@ export class Room {
       this.hostId = (people.find((m) => !m.watching) ?? people[0])?.id ?? '';
     }
     return events;
+  }
+
+  /** a seated player gives up the running game but stays in the room (dropped out, or stopped a strict game). Returns any game events */
+  forfeit(id: string): GameEvent[] {
+    const g = this.table;
+    this.seatHeld.delete(id);
+    return this.phase === 'playing' && g && !g.over && g.order.includes(id) ? g.leave(id) : [];
   }
 
   /** host seats a bot in the lobby; bots cap the stake by their level. Returns the bot and whether the stake came down */
@@ -601,6 +610,11 @@ export class Room {
     return this.rankedTable;
   }
 
+  /** staked or ranked: dropping out or stopping a game forfeits it, and the turn timer is always on */
+  get strict(): boolean {
+    return (this.table?.config ?? this.config).stake > 0 || this.rankedTable;
+  }
+
   /** a rated table: ranked is on and the game is Bluff (Crazy 7 keeps the setting but ignores it) */
   private get rankedTable(): boolean {
     return this.config.ranked && (this.config.game ?? 'bluff') === 'bluff';
@@ -787,6 +801,7 @@ export class Room {
     this.sazaPick = null;
     this.departed.clear();
     this.secretCards.clear();
+    this.seatHeld.clear();
     this.fillSeats();
   }
 
@@ -943,6 +958,7 @@ export class Room {
         away: this.isAway(m.id),
         streak: m.bot ? 0 : m.streak,
         ludoLook: m.ludoLook,
+        seatMsLeft: this.seatHeld.has(m.id) ? Math.max(0, this.seatHeld.get(m.id)! - Date.now()) : null,
       })),
       watchers: this.members
         .filter((m) => !seatedIds.has(m.id))
@@ -957,6 +973,8 @@ export class Room {
         })),
       turnId: g?.turnId ?? null,
       turnMsLeft: this.turnClock && this.turnClock.playerId === g?.turnId ? Math.max(0, this.turnClock.endsAt - Date.now()) : null,
+      strict: this.strict,
+      now: Date.now(),
       roundRank: b?.roundRank ?? null,
       kismat: b?.kismat ?? null,
       pileCount: g?.pile.length ?? 0,
@@ -1385,5 +1403,16 @@ export class RoomManager {
 
   get size(): number {
     return this.rooms.size;
+  }
+
+  /** a room restored after a restart (src/persist) joins the open rooms */
+  adopt(room: Room): void {
+    if (this.rooms.has(room.code)) throw new GameError(`Room ${room.code} is already open`);
+    this.rooms.set(room.code, room);
+  }
+
+  /** closes a room (a restored one nobody came back to) */
+  remove(room: Room): void {
+    if (this.rooms.get(room.code) === room) this.rooms.delete(room.code);
   }
 }

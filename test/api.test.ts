@@ -465,15 +465,22 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     expect(tooRich.error).toMatch(/Not enough coins for a 5,000 stake: stake_a, stake_b/);
     expect(await send(host, 'room:config', { decks: 1, bluffRule: 'all', stake: 7 })).toEqual({ ok: false, error: 'Invalid settings' });
 
-    // a game the host stops moves no coins
+    // on a staked table, stopping mid-game is the stopper's forfeit: the stake moves (too short to count for the ladder)
     await send(host, 'room:config', { decks: 1, bluffRule: 'all', stake: 100 });
     expect(await send(host, 'room:start')).toEqual({ ok: true });
     await until(() => other.state?.phase === 'playing');
-    await send(host, 'room:lobby');
-    expect([await coinsOf(tokens[0]), await coinsOf(tokens[1])]).toEqual([1200, 1200]);
+    expect(other.state!.strict).toBe(true);
+    expect(await send(host, 'room:lobby')).toEqual({ ok: true });
+    await until(() => other.state?.coinResults != null);
+    expect([await coinsOf(tokens[0]), await coinsOf(tokens[1])]).toEqual([1100, 1300]);
+    // balances back to even for the rest of the test
+    const reset = new MongoClient(MONGO!);
+    await reset.connect();
+    await reset.db(DB).collection('users').updateMany({ username: { $in: ['stake_a', 'stake_b'] } }, { $set: { coins: 1200 } });
+    await reset.close();
 
     // first game of the day: stake moves and both get the 1-game reward (+100)
-    await send(host, 'room:start');
+    await send(host, 'room:rematch');
     const { winner, loser } = await playToEnd(host, other, code);
     await until(() => winner.state?.coinResults != null);
     const results = new Map(winner.state!.coinResults!.map((r) => [r.playerId, r]));
@@ -491,7 +498,7 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     ]);
 
     const games = (await api().get('/api/me/games').set(bearer(tokens[0]))).body.games as GameSummary[];
-    expect(games.map((g) => g.status)).toEqual(['finished', 'finished', 'ended_early']);
+    expect(games.map((g) => g.status)).toEqual(['finished', 'finished', 'finished']);
     expect(games[1]).toMatchObject({ stake: 100, bonus: 100, coinChange: winner === host ? 100 : -100 });
     expect(games[1].my).toEqual(expect.objectContaining({ bluffs: expect.any(Number), pickedUp: 0 }));
     host.socket.disconnect();

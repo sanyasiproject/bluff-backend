@@ -34,6 +34,8 @@ export interface ApiOptions {
   onDirectMessage?: DeliverDm;
   /** a thread was read: both people's open apps hear it */
   onDmRead?: DmRead;
+  /** an account was blocked or logged out: its open apps (or only the one using that token) are disconnected */
+  onSignOut?: (userId: string, token?: string) => void;
 }
 
 /** HTTP side of the server: health check and the /api routes */
@@ -57,7 +59,8 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
 
   if (store) {
     const limited = rateLimit(opts.authAttempts ?? 20, 15 * 60_000);
-    app.use('/api/auth', authRoutes(store, limited));
+    const signOut = opts.onSignOut ?? (() => {});
+    app.use('/api/auth', authRoutes(store, limited, signOut));
     app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {})));
     // search, profiles and friend requests: 20 a minute per user, shared
     const social = userRateLimit(20, 60_000);
@@ -66,7 +69,7 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     app.use('/api/players', playerRoutes(store, opts.presence, social));
     app.use('/api/push', pushRoutes(store, social));
     app.use('/api/chess', chessRoutes(store));
-    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {})));
+    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut));
   } else {
     app.use('/api', (_req, _res, next) => next(new ApiError(503, 'Accounts are not set up on this server')));
   }

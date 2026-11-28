@@ -2,9 +2,9 @@ import { Router } from 'express';
 import type { Store } from '../../services/store.js';
 import { asPayload, parseName, parsePassword, parseUsername } from '../../validate.js';
 import { ApiError } from '../errors.js';
-import { ah, requireUser, type rateLimit } from '../middleware.js';
+import { ah, currentUser, requireUser, type rateLimit } from '../middleware.js';
 
-export function authRoutes(store: Store, limited: ReturnType<typeof rateLimit>): Router {
+export function authRoutes(store: Store, limited: ReturnType<typeof rateLimit>, signOut: (userId: string, token?: string) => void = () => {}): Router {
   const r = Router();
 
   r.post(
@@ -37,6 +37,8 @@ export function authRoutes(store: Store, limited: ReturnType<typeof rateLimit>):
     requireUser(store),
     ah(async (_req, res) => {
       await store.users.logout(res.locals.token as string);
+      // the game connection made with this login ends too
+      signOut(currentUser(res)._id.toHexString(), res.locals.token as string);
       res.status(204).end();
     }),
   );

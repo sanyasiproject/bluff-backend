@@ -13,11 +13,17 @@ import type { PlayerLook } from './models.js';
 import type { AppSettings } from './types.js';
 import { giftLeftOf } from './services/users.js';
 import { MAX_CONNECTIONS_PER_IP, registerHandlers, type OnlineAlertTimes } from './socket.js';
+import type { SeatGrace } from './seatGuard.js';
+import { startLivePersist, type PersistTimes } from './persist/index.js';
 
 /** how often the server checks whether a booked ranked season is due */
 const SEASON_CHECK_MS = 60_000;
 /** how often old replays are cleared */
 const REPLAY_SWEEP_MS = 6 * 60 * 60_000;
+/** how often old saved games are deleted */
+const GAME_SWEEP_MS = 24 * 60 * 60_000;
+/** how often one line of memory, room and socket counts is logged */
+const HEALTH_LOG_MS = 5 * 60_000;
 
 export interface ServerDeps {
   /** MongoDB-backed accounts, coins, friends and game history; omit for guest-only */
@@ -30,6 +36,10 @@ export interface ServerDeps {
   botSpeed?: number;
   /** when friends hear that someone came online; defaults suit production */
   onlineAlerts?: Partial<OnlineAlertTimes>;
+  /** how long an offline seat is held mid-game; defaults suit production */
+  seatGrace?: SeatGrace;
+  /** save live rooms to the database so they survive a restart (needs a store; tests may shorten the timings) */
+  persistRooms?: boolean | Partial<PersistTimes>;
 }
 
 /** the standard decoder, allowing a single binary attachment per message */
@@ -46,6 +56,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
   let notifyFriends = (_userId: string) => {};
   let settingsChanged = (_settings: AppSettings) => {};
   let lookChanged = (_userId: string, _look: PlayerLook) => {};
+  let signOut = (_userId: string, _token?: string) => {};
   const app = createApi(store, {
     adminApiKey: deps.adminApiKey ?? '',
     authAttempts: deps.authAttempts,
@@ -57,6 +68,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
     },
     onSettingsChanged: (settings) => settingsChanged(settings),
     onLookChanged: (userId, look) => lookChanged(userId, look),
+    onSignOut: (userId, token) => signOut(userId, token),
     // private messages reach every open app of both people
     onDirectMessage: (msg) => {
       for (const id of [...presence.socketsOf(msg.to), ...presence.socketsOf(msg.from)]) io.to(id).emit('dm', msg);
@@ -106,6 +118,24 @@ export function createBluffServer(deps: ServerDeps = {}) {
   clearReplays();
   const replayTimer = setInterval(clearReplays, REPLAY_SWEEP_MS);
   replayTimer.unref();
+  // stopped games after 30 days and the rest after 180, once a day, so the games collection stays small
+  const clearGames = () =>
+    void store?.games
+      .clearOldGames()
+      .then((n) => n > 0 && console.log(`[games] deleted ${n} old games`))
+      .catch((err: Error) => console.error('[games] could not delete old games:', err.message));
+  const gamesTimer = setInterval(clearGames, GAME_SWEEP_MS);
+  gamesTimer.unref();
+  // the free plan sleeps, so a day may never pass: also once a minute after start
+  const gamesFirst = setTimeout(clearGames, 60_000);
+  gamesFirst.unref();
+  // one short line every 5 minutes, to see memory against the 512 MB plan
+  const mb = (n: number) => Math.round(n / 1048576);
+  const healthTimer = setInterval(() => {
+    const m = process.memoryUsage();
+    console.log(`[health] rss ${mb(m.rss)} MB, heap ${mb(m.heapUsed)}/${mb(m.heapTotal)} MB, ext ${mb(m.external)} MB, rooms ${rooms.size}, sockets ${io.engine.clientsCount}`);
+  }, HEALTH_LOG_MS);
+  healthTimer.unref();
 
   const rooms = new RoomManager({ ...DEFAULT_ROOM_LIMITS, ...deps.limits });
   const handlers = registerHandlers(
@@ -142,19 +172,33 @@ export function createBluffServer(deps: ServerDeps = {}) {
     deps.limits?.connectionsPerIp ?? MAX_CONNECTIONS_PER_IP,
     deps.botSpeed,
     deps.onlineAlerts,
+    deps.seatGrace,
   );
 
   lookChanged = handlers.lookChanged;
+  // rooms are saved as they change and come back after a restart
+  const persist = store && deps.persistRooms ? startLivePersist(rooms, store.liveRooms, typeof deps.persistRooms === 'object' ? deps.persistRooms : {}) : null;
+  signOut = handlers.signOut;
 
   return {
     httpServer,
     io,
     rooms,
     app,
+    /** live-room saving; null without a store or persistRooms */
+    persist,
+    /** tells every open app a restart is coming */
+    restarting: handlers.restarting,
+    /** game saves and chess settlements still running */
+    pending: handlers.pending,
     close: () => {
       clearInterval(seasonTimer);
       clearInterval(replayTimer);
+      clearInterval(gamesTimer);
+      clearTimeout(gamesFirst);
+      clearInterval(healthTimer);
       handlers.stop();
+      persist?.stop();
       void stopChessBots();
       io.close();
     },

@@ -9,6 +9,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: CHESS_BOT_WORKERS
+        value: "1"
       - key: CLIENT_ORIGIN
         sync: false
       - key: MONGODB_URI

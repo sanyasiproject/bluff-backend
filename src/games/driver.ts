@@ -2,6 +2,7 @@ import { GameError } from '../game.js';
 import type { GameEvent } from '../models.js';
 import type { Room } from '../rooms.js';
 import { chatSetOf, isPlugged, type ChatEvent, type GameKind } from '../types.js';
+import { safe } from '../safe.js';
 import { moduleOf } from './registry.js';
 import type { GameModule, PluggedGame } from './module.js';
 
@@ -150,8 +151,8 @@ export class PluggedDriver {
     try {
       this.hooks.onMove(room, mod.move(g, id, move));
     } catch (err) {
-      // planned for a moment that passed; the next wake plans again
-      if (!(err instanceof GameError)) console.error('[games] bot move failed:', err);
+      // planned for a moment that passed; the next wake plans again (anything else stops the game through safe)
+      if (!(err instanceof GameError)) throw err;
     }
   }
 
@@ -160,11 +161,12 @@ export class PluggedDriver {
     const timer = setTimeout(() => {}, 0);
     this.steps.set(room, { key, timer });
     mod.botThink!(g, id, this.rand).then(
-      (move) => {
-        if (this.steps.get(room)?.timer === timer) this.steps.delete(room);
-        if (!this.live(room, g) || mod.turnKey(g) !== key) return;
-        this.play(room, g, mod, id, move);
-      },
+      (move) =>
+        safe(room, 'bot think', () => {
+          if (this.steps.get(room)?.timer === timer) this.steps.delete(room);
+          if (!this.live(room, g) || mod.turnKey(g) !== key) return;
+          this.play(room, g, mod, id, move);
+        }),
       (err: Error) => {
         if (this.steps.get(room)?.timer === timer) this.steps.delete(room);
         console.error('[games] bot think failed:', err.message);
@@ -177,7 +179,7 @@ export class PluggedDriver {
     const timer = setTimeout(() => {
       if (this.steps.get(room)?.timer === timer) this.steps.delete(room);
       if (!g || !this.live(room, g) || pluggedOf(room)?.mod.turnKey(g) !== key) return;
-      run();
+      safe(room, 'auto step', run);
     }, ms * this.speed);
     this.steps.set(room, { key, timer });
   }
@@ -195,7 +197,7 @@ export class PluggedDriver {
     const timer = setTimeout(() => {
       this.clocks.delete(room);
       if (room.plugged !== p.g || p.g.over || !this.isOpen(room)) return;
-      this.hooks.onMove(room, clock.run());
+      safe(room, 'game clock', () => this.hooks.onMove(room, clock.run()));
     }, Math.max(0, clock.endsAt - Date.now()));
     timer.unref?.();
     this.clocks.set(room, { game: p.g, timer, key: clock.key });

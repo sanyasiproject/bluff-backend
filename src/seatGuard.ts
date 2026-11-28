@@ -1,0 +1,87 @@
+import type { Member } from './models.js';
+import type { Room } from './rooms.js';
+import { safe } from './safe.js';
+import { SEAT_GRACE } from './types.js';
+
+type Timer = ReturnType<typeof setTimeout>;
+
+export interface SeatGrace {
+  ms: number;
+  strictMs: number;
+}
+
+/**
+ * Holds the seat of a player whose phone dropped mid-game: once the grace runs out (shorter on staked and ranked tables)
+ * they forfeit as if they had left. Seats are held only while another person is connected to the table.
+ */
+export class SeatGuard {
+  private timers = new Map<Room, Timer>();
+  /** seats already forfeited by this guard, per game, so a seat still shown in play is never forfeited twice */
+  private done = new WeakMap<object, Set<string>>();
+
+  constructor(
+    private readonly onForfeit: (room: Room, member: Member) => void,
+    private readonly isOpen: (room: Room) => boolean,
+    private readonly grace: SeatGrace = SEAT_GRACE,
+  ) {}
+
+  /** after any change, before views go out: hold new offline seats, let go of seats that came back, arm the earliest */
+  wake(room: Room): void {
+    const now = Date.now();
+    const held = new Map<string, number>();
+    for (const m of this.dueSeats(room)) held.set(m.id, room.seatHeld.get(m.id) ?? now + (room.strict ? this.grace.strictMs : this.grace.ms));
+    room.seatHeld = held;
+    this.clearTimer(room);
+    if (held.size === 0) return;
+    const at = Math.min(...held.values());
+    const timer = setTimeout(() => safe(room, 'seat guard', () => this.fire(room)), Math.max(0, at - now));
+    timer.unref?.();
+    this.timers.set(room, timer);
+  }
+
+  forget(room: Room): void {
+    this.clearTimer(room);
+    room.seatHeld.clear();
+  }
+
+  prune(): void {
+    for (const room of [...this.timers.keys()]) if (!this.isOpen(room)) this.forget(room);
+  }
+
+  stop(): void {
+    for (const room of [...this.timers.keys()]) this.forget(room);
+  }
+
+  /** people seated in the running game, still in it, offline, while someone else is at the table */
+  private dueSeats(room: Room): Member[] {
+    const g = room.table;
+    if (!this.isOpen(room) || room.phase !== 'playing' || !g || g.over) return [];
+    if (!room.members.some((m) => !m.bot && m.socketId !== null)) return [];
+    const done = this.done.get(g);
+    return room.members.filter((m) => !m.bot && m.socketId === null && g.order.includes(m.id) && room.inPlay(m.id) && !done?.has(m.id));
+  }
+
+  private fire(room: Room): void {
+    this.timers.delete(room);
+    const g = room.table;
+    const now = Date.now();
+    const due = this.dueSeats(room).filter((m) => (room.seatHeld.get(m.id) ?? Infinity) <= now);
+    if (g && due.length > 0) {
+      const done = this.done.get(g) ?? new Set<string>();
+      this.done.set(g, done);
+      for (const m of due) {
+        done.add(m.id);
+        room.seatHeld.delete(m.id);
+      }
+      // each forfeit runs the usual after-move path, which wakes the guard again
+      for (const m of due) if (room.table === g && !g.over) this.onForfeit(room, m);
+    }
+    if (!this.timers.has(room)) this.wake(room);
+  }
+
+  private clearTimer(room: Room): void {
+    const t = this.timers.get(room);
+    if (t) clearTimeout(t);
+    this.timers.delete(room);
+  }
+}
