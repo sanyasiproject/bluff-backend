@@ -69,6 +69,8 @@ export interface SpinResponse {
   index: number;
   prize: { kind: 'coins' | 'xp'; amount: number };
   user: PublicUser;
+  /** a lucky spin: a 500+ coin prize after a run of small ones */
+  lucky?: boolean;
 }
 
 /** turn timer (a room setting): default seconds each turn shows; after missesToAway timed-out turns in a row a player is away and gets awaySec */

@@ -5,7 +5,7 @@ import type { UserDoc } from '../src/db/documents.js';
 import { istDay } from '../src/days.js';
 import type { GameRecord } from '../src/models.js';
 import { createBluffServer } from '../src/server.js';
-import { SPIN_WEIGHTS, spinSlice } from '../src/services/spin.js';
+import { chooseSlice, SPIN_LUCKY_MIN, SPIN_WEIGHTS, spinSlice } from '../src/services/spin.js';
 import { createStore, type Store } from '../src/services/store.js';
 import { LOGIN_STREAK_REWARDS, loginRewardOf, SPIN_PRIZES, type GameConfig } from '../src/types.js';
 
@@ -21,12 +21,38 @@ describe('streak and spin rules', () => {
     expect(SPIN_WEIGHTS).toHaveLength(SPIN_PRIZES.length);
     expect(SPIN_WEIGHTS.reduce((a, b) => a + b, 0)).toBe(100);
     expect(spinSlice(0)).toBe(0);
-    expect(spinSlice(27)).toBe(0);
-    expect(spinSlice(28)).toBe(1);
+    expect(spinSlice(14)).toBe(0);
+    expect(spinSlice(15)).toBe(1);
     // the rarest slice is the biggest prize
     expect(SPIN_PRIZES[spinSlice(99)]).toEqual({ kind: 'coins', amount: 10_000 });
-    const coins = SPIN_PRIZES.map((p, i) => ({ ...p, w: SPIN_WEIGHTS[i] })).filter((p) => p.kind === 'coins');
+    // 100 coins is rarer than 250 on purpose; from 250 up, bigger coin prizes are rarer
+    const coins = SPIN_PRIZES.map((p, i) => ({ ...p, w: SPIN_WEIGHTS[i] })).filter((p) => p.kind === 'coins' && p.amount >= 250);
     for (let i = 1; i < coins.length; i++) if (coins[i].amount > coins[i - 1].amount) expect(coins[i].w).toBeLessThanOrEqual(coins[i - 1].w);
+    expect(SPIN_WEIGHTS[0]).toBeLessThan(SPIN_WEIGHTS[2]);
+  });
+
+  it('never repeats yesterday, and pays 500+ coins after three small prizes in a row', () => {
+    const small = [0, 1];
+    let seq = 0;
+    const roll = (n: number) => seq++ % n;
+    for (let last = 0; last < SPIN_PRIZES.length; last++) {
+      for (let k = 0; k < 200; k++) expect(chooseSlice([last], roll).index).not.toBe(last);
+    }
+    for (const run of [[0, 1, 0], [1, 1, 1], [0, 0, 0], [2, 0, 1, 0]]) {
+      for (let k = 0; k < 200; k++) {
+        const r = chooseSlice(run, roll);
+        expect(r.lucky).toBe(true);
+        expect(SPIN_PRIZES[r.index]).toMatchObject({ kind: 'coins' });
+        expect(SPIN_PRIZES[r.index].amount).toBeGreaterThanOrEqual(SPIN_LUCKY_MIN);
+      }
+    }
+    // two small then a bigger one is not a streak
+    expect(chooseSlice([0, 1, 2], roll).lucky).toBe(false);
+    expect(small.every((i) => SPIN_PRIZES[i].amount <= 100)).toBe(true);
+    // fair spread with a random roll: every allowed slice still turns up
+    const seen = new Set<number>();
+    for (let k = 0; k < 5000; k++) seen.add(chooseSlice([3]).index);
+    expect([...seen].sort()).toEqual([0, 1, 2, 4, 5, 6, 7]);
   });
 });
 
@@ -102,6 +128,25 @@ describe.skipIf(!MONGO)('streaks and the daily spin (MongoDB)', () => {
     await users.updateOne({ _id: me.oid }, { $set: { lastSpinDay: daysAgo(1) } });
     expect((await api().post('/api/me/spin').set(bearer(me.token))).status).toBe(200);
     expect((await api().post('/api/me/spin')).status).toBe(401);
+  });
+
+  it('remembers recent spins: no repeat of yesterday, and a lucky 500+ after three small prizes', async () => {
+    const me = await account('streak_lucky');
+    await users.updateOne({ _id: me.oid }, { $set: { lastSpinDay: daysAgo(1), spinRecent: [0, 1, 0] } });
+    const lucky = (await api().post('/api/me/spin').set(bearer(me.token))).body;
+    expect(lucky.lucky).toBe(true);
+    expect(lucky.prize.kind).toBe('coins');
+    expect(lucky.prize.amount).toBeGreaterThanOrEqual(SPIN_LUCKY_MIN);
+    expect((await users.findOne({ _id: me.oid }))!.spinRecent).toEqual([0, 1, 0, lucky.index]);
+    // the next day can't land on that same slice again
+    await users.updateOne({ _id: me.oid }, { $set: { lastSpinDay: daysAgo(1) } });
+    const next = (await api().post('/api/me/spin').set(bearer(me.token))).body;
+    expect(next.index).not.toBe(lucky.index);
+    expect(next.lucky).toBeUndefined();
+    // only the last 7 are kept
+    await users.updateOne({ _id: me.oid }, { $set: { lastSpinDay: daysAgo(1), spinRecent: [2, 3, 4, 5, 6, 7, 2] } });
+    await api().post('/api/me/spin').set(bearer(me.token));
+    expect((await users.findOne({ _id: me.oid }))!.spinRecent).toHaveLength(7);
   });
 
   it('counts wins in a row and starts again after a finished game not won', async () => {

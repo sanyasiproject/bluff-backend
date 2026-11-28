@@ -10,7 +10,7 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 |---|---|---|
 | `start` | `UserService.register` | `DEFAULT_COINS` (1,000) once per account |
 | `login` | `register`, `claimLoginBonus` | streak day 1–7: 200, 250, 300, 400, 500, 650, 1,000 (3,300 a week, about 471 a day) |
-| `spin` | `SpinService.spin` | one spin a day: 100 / 250 / 500 / 1,000 / 2,500 / 10,000 coins or XP; expected about 443 coins a day |
+| `spin` | `SpinService.spin` | one spin a day: 100 / 250 / 500 / 1,000 / 2,500 / 10,000 coins or XP; no prize twice in a row, 500+ after three small ones; expected about 514 coins a day (was 443 before 2026-11-29) |
 | `daily_games` | `GameRecorder.payDailyGameRewards` | at 1, 3, 5, 10, 20, 50 counted games: 100, 300, 500, 1,000, 2,000, 5,000 (8,900 a day at 50 games); Coin Magnet +25% |
 | `missions` | `MissionService.change` | 4 daily (150–350 each, about 810 a set) and 4 weekly (1,000–3,000, about 6,450 a set); Coin Magnet +25% |
 | `pass` | `SeasonPassService.claim` | 30 tiers, 13,740 coins in all (+750 when a shield tier is swapped for coins) |
@@ -41,7 +41,7 @@ bets lost to bots).
 ## Findings (from the amounts above, no live data)
 
 - An active player (login streak, spin, 5 games, about half the missions) gets about **2,000–3,500 new coins a day**:
-  login 471 + spin 443 + ladder 900 + missions about 400 daily and 460 weekly, plus the pass.
+  login 471 + spin 514 + ladder 900 + missions about 400 daily and 460 weekly, plus the pass.
 - The shop takes at most about **700–1,900 a day** even for a buyer of the top look, an XP boost and Coin Magnet each week; most players buy nothing.
   So balances grow every day: the economy inflates by design.
 - **Coin Magnet pays for itself:** 2,000 a week for +25% of the ladder and missions (about 3,000–4,600 more a week for an active player).

@@ -49,6 +49,8 @@ export interface UserDoc {
   loginStreak?: number;
   /** IST day of the last daily spin */
   lastSpinDay?: string;
+  /** the last few spin slices, oldest first (no repeats, lucky streak) */
+  spinRecent?: number[];
   /** finished games won in a row (any game); a finished game not won sets it back to 0 */
   winStreak?: number;
   /** IST day that gamesToday counts */
