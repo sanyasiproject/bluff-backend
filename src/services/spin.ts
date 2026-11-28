@@ -2,6 +2,7 @@ import { randomInt } from 'node:crypto';
 import type { ObjectId } from 'mongodb';
 import type { Collections } from '../db/documents.js';
 import { istDay } from '../days.js';
+import { coinLedger } from './coinLedger.js';
 import { ApiError } from '../http/errors.js';
 import { SPIN_PRIZES, type SpinResponse } from '../types.js';
 import { toPublicUser } from './users.js';
@@ -35,6 +36,7 @@ export class SpinService {
       { returnDocument: 'after' },
     );
     if (!user) throw new ApiError(409, 'You already spun today. Come back tomorrow');
+    if (prize.kind === 'coins') coinLedger.add('spin', prize.amount);
     return { index, prize: { ...prize }, user: toPublicUser(user) };
   }
 }

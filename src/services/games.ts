@@ -24,6 +24,7 @@ import type { MissionCounts, MissionDone, MissionService } from './missions.js';
 import type { RankedService } from './ranked.js';
 import type { RivalService } from './rivals.js';
 import type { SeasonPassService } from './seasonPass.js';
+import { coinLedger } from './coinLedger.js';
 import { boostOf } from './shop.js';
 import { statsOf } from './users.js';
 
@@ -239,6 +240,7 @@ export class GameRecorder {
         { returnDocument: 'before', projection: { coins: 1 } },
       );
       const paid = Math.min(before?.coins ?? 0, stake);
+      coinLedger.add('stake', -paid);
       p.coinChange -= paid;
       pot += paid;
     }
@@ -248,6 +250,7 @@ export class GameRecorder {
       const share = Math.floor(pot / winners.length) + (i === 0 ? pot % winners.length : 0);
       if (share === 0 || !w.userId) continue;
       await this.cols.users.updateOne({ _id: w.userId! }, { $inc: { coins: share } });
+      coinLedger.add('win', share);
       w.coinChange += share;
     }
     return pot;
@@ -271,10 +274,12 @@ export class GameRecorder {
         );
         paid = Math.min(before?.coins ?? 0, bet.amount);
         if (paid === 0) continue;
+        coinLedger.add('bet', -paid);
         from.betChange = (from.betChange ?? 0) - paid;
       }
       if (to.userId) {
         await this.cols.users.updateOne({ _id: to.userId }, { $inc: { coins: paid } });
+        coinLedger.add('bet', paid);
         to.betChange = (to.betChange ?? 0) + paid;
       }
     }
@@ -315,6 +320,7 @@ export class GameRecorder {
       const reward = Math.floor(base * coinBoostOf(p));
       if (reward > 0) {
         await this.cols.users.updateOne({ _id: p.userId }, { $inc: { coins: reward } });
+        coinLedger.add('daily_games', reward);
         p.bonus = reward;
         onBoost(p.memberId, reward - base);
       }

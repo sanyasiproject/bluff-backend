@@ -166,7 +166,9 @@ describe.skipIf(!MONGO)('missions (MongoDB)', () => {
     // Friday: a fresh daily set, the same weekly one with its progress
     const fri = await store.missions.get(a.oid, FRI);
     expect(fri.daily).toEqual(dealMissions(a.id, 'daily', '2026-11-20'));
-    expect(fri.weekly).toEqual(first.weekly.map((m) => (m.id === weeklyId ? { ...m, progress: 1 } : m)));
+    // every weekly mission on the same counter moves too (a week can deal e.g. sneak12 and sneak30 together)
+    const counter = missionOf(weeklyId)!.counter;
+    expect(fri.weekly).toEqual(first.weekly.map((m) => (missionOf(m.id)!.counter === counter ? { ...m, progress: 1 } : m)));
     expect(fri.dailyResetAt).toBe('2026-11-20T18:30:00.000Z');
     expect(fri.weeklyResetAt).toBe('2026-11-22T18:30:00.000Z');
 
@@ -215,7 +217,10 @@ describe.skipIf(!MONGO)('missions (MongoDB)', () => {
     expect(both.rerollLeft).toBe(false);
     expect(idsOf(both.weekly)).not.toContain('w-wins5');
     expect(both.weekly[0]).toEqual({ id: 'w-games15', progress: 9, done: false });
-    expect(both.weekly[1]).toMatchObject({ progress: 0, done: false });
+    // the swapped-in mission starts at 0, unless it counts games too and the game landed after the swap
+    const swapped = both.weekly[1];
+    expect(swapped.done).toBe(false);
+    expect(swapped.progress).toBeLessThanOrEqual(missionOf(swapped.id)!.counter === 'games' ? 1 : 0);
   });
 
   it('swaps one unfinished mission a day, daily or weekly, for another of the same period starting at 0', async () => {

@@ -1897,6 +1897,12 @@ export interface AppSettings {
   nextSeasonAt?: string | null;
   /** friend invites go to offline friends as phone notifications; an admin can switch it off */
   pushInvites: boolean;
+  /** remote switches per game (every GameKind is present; missing in the document: on, shown, catalog NEW) */
+  games: Record<GameKind, GameSwitch>;
+  /** a message on top of Home; null: none */
+  banner: AppBanner | null;
+  /** maintenance: no new rooms (rejoins still work) and a card on Home */
+  maintenance: AppMaintenance;
   /** the admin who last changed it, and when; null if never changed */
   updatedBy: string | null;
   updatedAt: string | null;
@@ -4011,3 +4017,175 @@ export interface WordHuntView {
 
 /** a traced word: the tiles in order; round is the round it was traced in */
 export type WordHuntMoveInput = { type: 'word'; round: number; path: number[] };
+
+// ─── Remote switches, game analytics, coin economy (admin) ─────────────────────────────
+
+/** one game's remote switch (AppSettings.games) */
+export interface GameSwitch {
+  /** off: no new rooms or games of it (running games finish); joining an open room by code still works */
+  enabled: boolean;
+  /** left off Home lists and pickers; still playable by code or invite */
+  hidden: boolean;
+  /** NEW badge: true/false overrides GAME_CATALOG's isNew; null or missing: the catalog's */
+  isNew?: boolean | null;
+  /** option defaults merged into a new room's opts (GameConfig.opts ids of this game only) */
+  defaults?: GameConfig['opts'];
+}
+
+export type BannerKind = 'info' | 'warn';
+
+/** the message on top of Home */
+export interface AppBanner {
+  /** English text, up to BANNER_MAX characters */
+  text: string;
+  /** Hindi text; apps in Hindi show it when set */
+  textHi?: string;
+  kind: BannerKind;
+  /** ms since epoch: gone after this; missing: until removed */
+  until?: number;
+}
+
+export interface AppMaintenance {
+  on: boolean;
+  /** shown on the Home card; apps have their own words when missing */
+  text?: string;
+  /** Hindi text for the card */
+  textHi?: string;
+}
+
+/** longest banner and maintenance text */
+export const BANNER_MAX = 200;
+
+/** what every app reads: GET /api/settings (public, cached 60 s) and the socket event `settings:update` */
+export interface PublicSettings {
+  /** every GameKind; isNew is already resolved against the catalog */
+  games: Record<GameKind, { enabled: boolean; hidden: boolean; isNew: boolean; defaults?: GameConfig['opts'] }>;
+  /** null when none or past its `until` */
+  banner: AppBanner | null;
+  maintenance: AppMaintenance;
+  /** ISO; null when never changed */
+  updatedAt: string | null;
+}
+
+/** socket event every app gets with PublicSettings: on connect and whenever an admin saves */
+export const SETTINGS_EVENT = 'settings:update';
+
+/** PUT /api/admin/settings body: only what is sent changes; games are merged per kind and per field */
+export interface SettingsPatch {
+  games?: Partial<Record<GameKind, Partial<GameSwitch>>>;
+  /** null removes it */
+  banner?: AppBanner | null;
+  maintenance?: AppMaintenance;
+}
+
+/** one line of the admin_audit log: who changed what, when */
+export interface AdminAuditEntry {
+  id: string;
+  /** the admin's display name; null when unknown */
+  by: string | null;
+  action: 'settings';
+  /** e.g. "games.ludo.hidden: false → true" */
+  changes: string[];
+  at: string;
+}
+
+/** GET /api/admin/settings and PUT /api/admin/settings */
+export interface AdminSettingsResponse {
+  settings: AppSettings;
+  /** newest first, at most 20 */
+  audit: AdminAuditEntry[];
+}
+
+/** days an admin can look back in analytics */
+export const ANALYTICS_DAYS = [7, 30, 90] as const;
+export type AnalyticsDays = (typeof ANALYTICS_DAYS)[number];
+
+/** a game is "low play" when, over LOW_PLAY.days, it has under maxShare of all started games and under maxGames starts */
+export const LOW_PLAY = { days: 30, maxShare: 0.02, maxGames: 20 } as const;
+
+/** one game over the chosen days (GameAnalytics.games) */
+export interface GameAnalyticsRow {
+  kind: GameKind;
+  /** rooms created with this game picked */
+  created: number;
+  started: number;
+  finished: number;
+  /** stopped by a player or an error before the end */
+  stopped: number;
+  /** every person left, so the bots' game was ended */
+  abandoned: number;
+  forfeits: Record<ForfeitReason, number>;
+  /** finished / started (0..1) */
+  finishRate: number;
+  /** minutes of finished games, and their average */
+  minutes: number;
+  avgMinutes: number;
+  /** the same people starting again within 10 minutes */
+  rematches: number;
+  /** rematches / started (0..1) */
+  rematchRate: number;
+  /** games by seats at the start: "2", "3", "4" (and more for big tables) */
+  players: Record<string, number>;
+  /** bot seats / all seats at the start (0..1) */
+  botShare: number;
+  /** distinct accounts that started a game (approximate, no IDs kept) */
+  uniquePlayers: number;
+  /** this game's starts / all starts (0..1) */
+  share: number;
+  /** starts per day, oldest first, one per day of the window */
+  trend: number[];
+}
+
+/** GET /api/admin/analytics?days=7|30|90 */
+export interface GameAnalytics {
+  at: string;
+  days: AnalyticsDays;
+  /** IST days, YYYY-MM-DD, first and last of the window */
+  from: string;
+  to: string;
+  totals: { created: number; started: number; finished: number; uniquePlayers: number };
+  /** every game in GAME_CATALOG, most started first */
+  games: GameAnalyticsRow[];
+  /** all games per day, oldest first */
+  daily: { day: string; started: number; finished: number }[];
+  /** starts by IST hour of day, 0..23 */
+  hours: number[];
+  /** games under LOW_PLAY over the last LOW_PLAY.days, least played first */
+  lowPlay: { kind: GameKind; started: number; share: number; hidden: boolean }[];
+  lowPlayRule: typeof LOW_PLAY;
+}
+
+/** why coins entered or left an account (coin_daily ledger) */
+export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin';
+
+/** one IST day of the coin ledger */
+export interface CoinDay {
+  day: string;
+  in: Partial<Record<CoinReason, number>>;
+  out: Partial<Record<CoinReason, number>>;
+  /** all in minus all out */
+  net: number;
+}
+
+export interface EconomyWarning {
+  id: 'inflation' | 'deflation' | 'top1' | 'missions' | 'spin' | 'faucet';
+  level: 'info' | 'warn';
+  text: string;
+  /** the measured number behind it (a ratio or share) */
+  value: number;
+}
+
+/** GET /api/admin/economy?days=30 */
+export interface EconomyReport {
+  at: string;
+  days: number;
+  from: string;
+  to: string;
+  /** oldest first, one per day of the window (days with nothing are zeros) */
+  daily: CoinDay[];
+  /** over the window, by reason */
+  totals: { in: Partial<Record<CoinReason, number>>; out: Partial<Record<CoinReason, number>>; net: number };
+  /** balances across all accounts, read at heldAt (cached 10 minutes) */
+  held: { accounts: number; total: number; median: number; top1Min: number; top1Total: number; top1Share: number; heldAt: string };
+  warnings: EconomyWarning[];
+}

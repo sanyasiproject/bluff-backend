@@ -1,6 +1,7 @@
-import type { ObjectId } from 'mongodb';
+import { ObjectId } from 'mongodb';
 import type { Collections } from '../db/documents.js';
-import type { AppSettings } from '../types.js';
+import { Switches } from '../switches.js';
+import type { AdminAuditEntry, AppSettings, SettingsPatch } from '../types.js';
 
 /** the switches an admin can change */
 export type SettingsChange = Partial<Pick<AppSettings, 'guestsAllowed' | 'pushInvites'>>;
@@ -22,6 +23,8 @@ export class SettingsService {
   private guests = true;
   private invites = true;
   private season = 1;
+  /** remote switches (games, banner, maintenance), loaded at boot */
+  readonly switches = new Switches();
 
   constructor(private readonly cols: Collections) {}
 
@@ -45,6 +48,7 @@ export class SettingsService {
     const doc = await this.cols.settings.findOne({ _id: 'app' });
     this.guests = doc?.guestsAllowed ?? true;
     this.invites = doc?.pushInvites ?? true;
+    this.switches.set({ games: doc?.games, banner: doc?.banner, maintenance: doc?.maintenance, updatedAt: doc?.games || doc?.banner || doc?.maintenance ? doc.updatedAt : null });
     this.setSeason(doc?.rankedSeason ?? 1, doc?.rankedSeasonStartedAt ?? now, doc?.nextSeasonAt ?? null);
     // the season now on has its own document, like every later one
     await this.cols.seasons.updateOne(
@@ -83,6 +87,9 @@ export class SettingsService {
       rankedSeason: this.season,
       rankedSeasonStartedAt: seasonStartedAt?.toISOString() ?? null,
       nextSeasonAt: seasonNextAt?.toISOString() ?? null,
+      games: this.switches.games(),
+      banner: this.switches.saved.banner,
+      maintenance: this.switches.saved.maintenance,
       updatedBy: by?.displayName ?? null,
       updatedAt: doc?.updatedAt.toISOString() ?? null,
     };
@@ -97,6 +104,27 @@ export class SettingsService {
     if (change.guestsAllowed !== undefined) this.guests = change.guestsAllowed;
     if (change.pushInvites !== undefined) this.invites = change.pushInvites;
     return this.view();
+  }
+
+  /** saves a validated patch of the remote switches with an audit line per change; the changes ([] when nothing changed) */
+  async saveSwitches(patch: SettingsPatch, by: ObjectId | null, now = new Date()): Promise<string[]> {
+    const { next, changes } = this.switches.preview(patch, now);
+    if (changes.length === 0) return [];
+    await this.cols.settings.updateOne(
+      { _id: 'app' },
+      { $set: { games: next.games, banner: next.banner, maintenance: next.maintenance, updatedBy: by, updatedAt: now } },
+      { upsert: true },
+    );
+    this.switches.set(next);
+    const admin = by ? await this.cols.users.findOne({ _id: by }, { projection: { displayName: 1 } }) : null;
+    await this.cols.adminAudit.insertOne({ _id: new ObjectId(), by, byName: admin?.displayName ?? null, action: 'settings', changes, at: now });
+    return changes;
+  }
+
+  /** the latest settings changes, newest first */
+  async auditLog(limit = 20): Promise<AdminAuditEntry[]> {
+    const docs = await this.cols.adminAudit.find({}).sort({ at: -1 }).limit(limit).toArray();
+    return docs.map((d) => ({ id: d._id.toHexString(), by: d.byName, action: d.action, changes: d.changes, at: d.at.toISOString() }));
   }
 
   /** books the next season to start at `at` and saves its document; false when one is already booked */

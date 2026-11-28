@@ -1,6 +1,6 @@
 import type { Collection, ObjectId } from 'mongodb';
 import type { Habits, PlayerStats } from '../models.js';
-import type { AuditAction, ChessColor, ChessEndReason, ChessGamePlayer, ChessPerf, ChessRating, ChessSpeed, ChessVariant, GameConfig, GameKind, GameReplay, LeagueStats, LifetimeStats, Role, SeasonResult, ShopLookKind } from '../types.js';
+import type { AppBanner, AppMaintenance, AuditAction, CoinReason, ForfeitReason, GameSwitch, ChessColor, ChessEndReason, ChessGamePlayer, ChessPerf, ChessRating, ChessSpeed, ChessVariant, GameConfig, GameKind, GameReplay, LeagueStats, LifetimeStats, Role, SeasonResult, ShopLookKind } from '../types.js';
 
 /** database and collection names, all overridable from env */
 export interface DbNames {
@@ -277,6 +277,10 @@ export interface SettingsDoc {
   nextSeasonAt?: Date | null;
   /** every older game has been added to rival_tallies */
   rivalsBackfilled?: boolean;
+  /** remote switches (src/switches.ts); missing: every game on and shown, no banner, no maintenance */
+  games?: Partial<Record<GameKind, GameSwitch>>;
+  banner?: AppBanner | null;
+  maintenance?: AppMaintenance;
   updatedBy: ObjectId | null;
   updatedAt: Date;
 }
@@ -295,6 +299,53 @@ export interface Collections {
   chessRatings: Collection<ChessRatingDoc>;
   chessGames: Collection<ChessGameDoc>;
   presets: Collection<PresetDoc>;
+  /** admin changes to app settings: who, what, when */
+  adminAudit: Collection<AdminAuditDoc>;
+  /** game analytics counters, one per IST day and game */
+  gameDaily: Collection<GameDailyDoc>;
+  /** the coin ledger, one per IST day */
+  coinDaily: Collection<CoinDailyDoc>;
+}
+
+/** one admin change to the app settings */
+export interface AdminAuditDoc {
+  _id: ObjectId;
+  by: ObjectId | null;
+  /** the admin's display name then */
+  byName: string | null;
+  action: 'settings';
+  changes: string[];
+  at: Date;
+}
+
+/** counters for one game on one IST day; never names or account IDs (uniques are HyperLogLog registers) */
+export interface GameDailyDoc {
+  /** "YYYY-MM-DD:kind" */
+  _id: string;
+  day: string;
+  kind: GameKind;
+  created?: number;
+  started?: number;
+  finished?: number;
+  stopped?: number;
+  abandoned?: number;
+  minutes?: number;
+  rematches?: number;
+  seats?: number;
+  botSeats?: number;
+  players?: Record<string, number>;
+  hours?: Record<string, number>;
+  forfeits?: Partial<Record<ForfeitReason, number>>;
+  /** HyperLogLog registers by index (only those above 0) */
+  hll?: Record<string, number>;
+}
+
+/** coins in and out on one IST day, by reason */
+export interface CoinDailyDoc {
+  /** YYYY-MM-DD */
+  _id: string;
+  in?: Partial<Record<CoinReason, number>>;
+  out?: Partial<Record<CoinReason, number>>;
 }
 
 /** one saved set of lobby settings (RoomPreset); names are unique per account and game, case-insensitively */

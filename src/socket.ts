@@ -20,6 +20,7 @@ import { RTC_ICE_SERVERS } from './config.js';
 import { Presence } from './presence.js';
 import { freshRoom, roomChanged } from './persist/index.js';
 import { PinGuard } from './pinGuard.js';
+import { SWITCH_TEXT, Switches } from './switches.js';
 import { banKeys, parseJoinPin, parsePin } from './removeVote.js';
 import { botStakeText, type Room, type RoomManager } from './rooms.js';
 import {
@@ -46,6 +47,7 @@ import {
   SERVER_RESTART_TEXT,
   STRICT_STOP_TEXT,
   type ForfeitReason,
+  SETTINGS_EVENT,
   type ServerRestarting,
   REMOVE_VOTE,
   VOTE_TEXT,
@@ -85,6 +87,8 @@ import {
 } from './validate.js';
 
 const RATE_WINDOW_MS = 10_000;
+/** the same people starting again within this long is a rematch (analytics) */
+const REMATCH_WINDOW_MS = 10 * 60_000;
 /** the most a guest connection may send at once: every guest event is far smaller */
 const GUEST_MAX_PACKET = 16 * 1024;
 const RATE_MAX_EVENTS = 40;
@@ -241,15 +245,38 @@ export function registerHandlers(
     return p;
   };
 
+  /** remote switches; a server without them has everything on */
+  const switches = hooks.switches ?? new Switches();
+  const kindOf = (room: Room): GameKind => room.config.game ?? 'bluff';
+  /** analytics: who sat down at each game's start, and the last game's group and end time per room (rematches) */
+  const startedGroup = new WeakMap<Room, string>();
+  const lastGroup = new WeakMap<Room, { key: string; at: number }>();
+  const groupOf = (room: Room) =>
+    room
+      .players()
+      .filter((m) => !m.bot)
+      .map((m) => m.userId ?? `g:${m.name}`)
+      .sort()
+      .join('|');
+  /** a game is over: counted once per game */
+  const countEnd = (room: Room, record: GameRecord, how: 'finished' | 'stopped' | 'abandoned') => {
+    const key = startedGroup.get(room);
+    if (key === undefined) return;
+    startedGroup.delete(room);
+    lastGroup.set(room, { key, at: record.endedAt.getTime() });
+    hooks.gameStats?.ended(record.config.game ?? 'bluff', how, (record.endedAt.getTime() - record.startedAt.getTime()) / 60_000, record.endedAt);
+  };
+
   /** a seat forfeits mid-game but stays in the room: the note says who and why */
-  const forfeitNote = (room: Room, playerId: string, name: string, reason: ForfeitReason): Announcement => ({
-    ...room.note('room', FORFEIT_TEXT[reason].en(name)),
-    forfeit: { playerId, name, reason },
-  });
+  const forfeitNote = (room: Room, playerId: string, name: string, reason: ForfeitReason): Announcement => {
+    hooks.gameStats?.forfeit(kindOf(room), reason);
+    return { ...room.note('room', FORFEIT_TEXT[reason].en(name)), forfeit: { playerId, name, reason } };
+  };
 
   /** saves in the background, then shows everyone the coin changes */
-  const saveGame = (room: Room, record: GameRecord | null) => {
+  const saveGame = (room: Room, record: GameRecord | null, abandoned = false) => {
     settleChess(room);
+    if (record) countEnd(room, record, abandoned ? 'abandoned' : record.status === 'finished' ? 'finished' : 'stopped');
     if (!record || !hooks.onGameEnd) return;
     const game = room.table;
     // a quick rematch waits for this, so coin balances are settled before they're checked
@@ -325,7 +352,7 @@ export function registerHandlers(
     if (room.hasPeople) return afterMove(room, events, notes);
     const all = [...events, ...room.endGameNow()];
     room.recordStep([...notes, ...room.announce(all)].map((a) => a.text), all);
-    if (all.some((e) => e.kind === 'gameOver')) saveGame(room, room.snapshot('finished'));
+    if (all.some((e) => e.kind === 'gameOver')) saveGame(room, room.snapshot('finished'), true);
     room.clearBots();
     bots.forget(room);
     c7bots.forget(room);
@@ -433,6 +460,8 @@ export function registerHandlers(
 
   /** coin checks for a staked game, then deal; shared by Start and Play again */
   const startGame = async (room: Room, member: Member, label: string) => {
+    // a game switched off by an admin: the one running finished, no new one starts
+    if (!switches.enabled(kindOf(room))) throw new GameError(SWITCH_TEXT.disabled(kindOf(room)));
     const stake = room.config.stake;
     if (stake > 0) {
       if (room.starting) throw new GameError('Already starting');
@@ -480,6 +509,19 @@ export function registerHandlers(
     }
     room.start(member.id);
     const table = room.table!;
+    if (hooks.gameStats) {
+      const key = groupOf(room);
+      const last = lastGroup.get(room);
+      const seated = room.players();
+      startedGroup.set(room, key);
+      hooks.gameStats.started({
+        kind: kindOf(room),
+        seats: seated.length,
+        bots: seated.filter((m) => m.bot).length,
+        accounts: seated.flatMap((m) => (m.userId && !m.bot ? [m.userId] : [])),
+        rematch: !!last && last.key === key && Date.now() - last.at <= REMATCH_WINDOW_MS,
+      });
+    }
     // chess seats show each person's rating in this game's pool once it's read
     const chess = chessOf(room);
     if (chess && hooks.chessBadges) {
@@ -662,6 +704,7 @@ export function registerHandlers(
     }
     // the app shows Log in and the guest lock from this even when its /health check is blocked
     socket.emit('server:info', serverInfo());
+    socket.emit(SETTINGS_EVENT, switches.publicView());
     /** a room this connection asked to watch, waiting for the host */
     let pendingIn: Room | null = null;
     // logged-in players always use their account name
@@ -767,14 +810,26 @@ export function registerHandlers(
       }
     };
 
+    /** maintenance: no new rooms and no joining (rejoins still work) */
+    const assertNotMaintenance = () => {
+      if (switches.maintenanceOn) throw new GameError(SWITCH_TEXT.maintenance);
+    };
+
     on('room:create', async (p) => {
       assertMayPlay();
+      assertNotMaintenance();
       const name = nameFrom(p);
-      releaseOthers(null);
-      const next = rooms.create(name, await accountOf(user), ip);
       // the game tapped on the home grid; older apps don't send it
       const game = (p as { game?: unknown } | undefined)?.game;
-      if (typeof game === 'string' && GAME_CATALOG.some((g) => g.kind === game)) next.room.config = { ...next.room.config, game: game as GameKind };
+      const kind: GameKind = typeof game === 'string' && GAME_CATALOG.some((g) => g.kind === game) ? (game as GameKind) : 'bluff';
+      if (!switches.enabled(kind)) throw new GameError(SWITCH_TEXT.disabled(kind));
+      releaseOthers(null);
+      const next = rooms.create(name, await accountOf(user), ip);
+      if (kind !== 'bluff' || game === 'bluff') next.room.config = { ...next.room.config, game: kind };
+      // an admin's option defaults for this game, checked like any lobby setting
+      const defaults = switches.defaultsOf(kind);
+      if (defaults) next.room.config = parseConfig({ ...next.room.config, opts: { ...next.room.config.opts, ...defaults } });
+      hooks.gameStats?.created(kind);
       if (next.room.config.game === 'wordhunt') warmDictionary();
       attach(next);
       // nobody else is in a new room yet, so there is nothing to announce
@@ -814,6 +869,7 @@ export function registerHandlers(
 
     on('room:join', async (p) => {
       assertMayPlay();
+      assertNotMaintenance();
       const code = parseCode(p.code);
       const name = nameFrom(p);
       // after a restart the room may still be only in the database
@@ -826,6 +882,7 @@ export function registerHandlers(
     // straight from the Friends list: join or watch their room in the lobby, ask the host once a game is on
     on('friend:join', async (p) => {
       if (!user) throw new GameError('Log in to join friends');
+      assertNotMaintenance();
       const friendId = parseUserId(p.userId);
       const watch = watchFlag(p);
       if (!hooks.areFriends || !(await hooks.areFriends(user.id, friendId))) throw new GameError('You can only join friends');
@@ -859,6 +916,7 @@ export function registerHandlers(
     on('room:leave', () => {
       const { room, member } = current();
       const inGame = room.phase === 'playing' && !!room.table?.order.includes(member.id);
+      if (inGame) hooks.gameStats?.forfeit(kindOf(room), 'left');
       const events = room.removeMember(member.id);
       detach();
       const note = room.note('room', inGame ? `${member.name} left the game` : `${member.name} left`);
@@ -886,7 +944,10 @@ export function registerHandlers(
     on('room:config', (p) => {
       const { room, member } = current();
       const wasRanked = room.isRanked;
-      const { stakeLowered, readyAgain } = room.setConfig(member.id, parseConfig(p));
+      const config = parseConfig(p);
+      // switching to a game an admin turned off is refused; staying on it is not
+      if ((config.game ?? 'bluff') !== kindOf(room) && !switches.enabled(config.game ?? 'bluff')) throw new GameError(SWITCH_TEXT.disabled(config.game ?? 'bluff'));
+      const { stakeLowered, readyAgain } = room.setConfig(member.id, config);
       if (room.config.game === 'wordhunt') warmDictionary();
       const notes = stakeLowered ? [room.note('room', stakeLoweredText(room))] : [];
       // everyone hears when the table turns ranked or casual

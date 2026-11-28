@@ -1,0 +1,61 @@
+# Coin economy
+
+Every place coins enter or leave an account, with today's amounts. Each one adds to the `coin_daily` ledger
+(`services/coinLedger.ts`, by IST day and reason, written with `$inc` every 30 s and at shutdown). The admin
+Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/types.ts`; this file only describes them.
+
+## Sources (coins in)
+
+| Reason | Where | Amount |
+|---|---|---|
+| `start` | `UserService.register` | `DEFAULT_COINS` (1,000) once per account |
+| `login` | `register`, `claimLoginBonus` | streak day 1–7: 200, 250, 300, 400, 500, 650, 1,000 (3,300 a week, about 471 a day) |
+| `spin` | `SpinService.spin` | one spin a day: 100 / 250 / 500 / 1,000 / 2,500 / 10,000 coins or XP; expected about 443 coins a day |
+| `daily_games` | `GameRecorder.payDailyGameRewards` | at 1, 3, 5, 10, 20, 50 counted games: 100, 300, 500, 1,000, 2,000, 5,000 (8,900 a day at 50 games); Coin Magnet +25% |
+| `missions` | `MissionService.change` | 4 daily (150–350 each, about 810 a set) and 4 weekly (1,000–3,000, about 6,450 a set); Coin Magnet +25% |
+| `pass` | `SeasonPassService.claim` | 30 tiers, 13,740 coins in all (+750 when a shield tier is swapped for coins) |
+| `win` | `GameRecorder.settleStake` | the pot: every seat's stake; a bot's seat stake is new coins |
+| `bet` (in) | `GameRecorder.settleBets` | a won bet; won from a bot it is new coins |
+| `gift` (in) | `UserService.giftCoins` | up to `DAILY_GIFT_LIMIT` (100) a day from a friend |
+| `admin` (in) | `UserService.adjustCoins` | any amount, audited |
+
+## Sinks (coins out)
+
+| Reason | Where | Amount |
+|---|---|---|
+| `stake` | `GameRecorder.settleStake` | the stake (50 to 10 lakh) of each person in a finished staked game; lost to a bot it is gone |
+| `bet` (out) | `GameRecorder.settleBets` | a lost bet; lost to a bot it is gone |
+| `shop` | `ShopService.buy` | rentals 300–6,000 (looks 1,000–5,000 a week, XP boosts 500–6,000, Coin Magnet 2,000 a week, Rank Shield 300) |
+| `gift` (out) | `UserService.giftCoins` | the same coins the friend gets |
+| `admin` (out) | `UserService.adjustCoins` | any amount, audited |
+
+Not coins: level-ups, ranked points, league, rivals and chess ratings pay none. Stopped games move nothing.
+Balances never go below zero (a stake or bet takes what is left).
+
+## Transfers and new money
+
+`stake`/`win`, `bet` and `gift` move coins between people and roughly cancel. New money is `start`, `login`,
+`spin`, `daily_games`, `missions`, `pass`, and wins against bots. The only steady sink is the shop (plus stakes and
+bets lost to bots).
+
+## Findings (from the amounts above, no live data)
+
+- An active player (login streak, spin, 5 games, about half the missions) gets about **2,000–3,500 new coins a day**:
+  login 471 + spin 443 + ladder 900 + missions about 400 daily and 460 weekly, plus the pass.
+- The shop takes at most about **700–1,900 a day** even for a buyer of the top look, an XP boost and Coin Magnet each week; most players buy nothing.
+  So balances grow every day: the economy inflates by design.
+- **Coin Magnet pays for itself:** 2,000 a week for +25% of the ladder and missions (about 3,000–4,600 more a week for an active player).
+- **The spin's 10,000 slice** (1 in 100) is 23% of the spin's expected value and 10× a day's login reward.
+- **The ladder's late steps** (20 and 50 games: 7,000 coins) reward grinding; games under 60 s don't count, bots do.
+- **Bots mint coins:** beating Expert bots at a 1,000 stake pays up to 3,000 new coins a game.
+- **Stakes go to 10 lakh** while a new account holds 1,200, so the top stakes only make sense for the richest; watch the top-1% share.
+
+## Recommendations (for the owner to decide; nothing was changed)
+
+1. Watch the Economy tab for 2–4 weeks before any change: the in/out ratio, the free-reward share and the top-1% share.
+2. If in/out stays above 1.5: add sinks before cutting rewards (cosmetics that last longer cost more, a small table fee on staked games, rank-shield price tied to division).
+3. Lower Coin Magnet to +15% or raise it to 3,000, so it isn't a free profit.
+4. Cap the spin's top slice at 5,000, or make it rarer.
+5. Make the ladder's 20 and 50 game steps XP or pass XP instead of coins.
+6. Count games against bots at half for the ladder, or cap the stake bots pay out per day.
+7. Keep amounts in `types.ts` and record any change here, with the date, so the ledger can be read against it.

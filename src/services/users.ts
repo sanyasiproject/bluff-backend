@@ -1,3 +1,4 @@
+import { coinLedger } from './coinLedger.js';
 import { shopWearOf } from './shop.js';
 import { MongoServerError, ObjectId, type AnyBulkWriteOperation, type Filter, type WithId } from 'mongodb';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
@@ -183,6 +184,8 @@ export class UserService {
       if (err instanceof MongoServerError && err.code === 11000) throw new ApiError(409, 'That username is taken');
       throw err;
     }
+    coinLedger.add('start', this.opts.defaultCoins);
+    coinLedger.add('login', LOGIN_BONUS);
     return {
       token: await this.createSession(insertedId),
       user: toPublicUser({ ...doc, _id: insertedId }),
@@ -213,6 +216,7 @@ export class UserService {
       { $inc: { coins: bonus }, $set: { lastLoginBonusDay: today, loginStreak: streak } },
       { returnDocument: 'after' },
     );
+    if (updated) coinLedger.add('login', bonus);
     return updated ? { user: updated, bonus } : { user, bonus: 0 };
   }
 
@@ -377,6 +381,7 @@ export class UserService {
       const exists = await this.cols.users.countDocuments({ _id }, { limit: 1 });
       throw exists ? new ApiError(400, 'User does not have that many coins') : new ApiError(404, 'User not found');
     }
+    coinLedger.add('admin', amount);
     await this.cols.audit.insertOne({
       _id: new ObjectId(),
       action: 'coins',
@@ -423,6 +428,8 @@ export class UserService {
       throw new ApiError(404, "Your friend can't get coins right now");
     }
     const at = new Date();
+    coinLedger.add('gift', -amount, at);
+    coinLedger.add('gift', amount, at);
     await this.cols.audit.insertMany([
       { _id: new ObjectId(), action: 'gift', targetUserId: fromOid, byUserId: fromOid, via: 'player', amount: -amount, balanceAfter: from.coins, detail: `Gift to ${to.displayName}`, createdAt: at },
       { _id: new ObjectId(), action: 'gift', targetUserId: toOid, byUserId: fromOid, via: 'player', amount, balanceAfter: to.coins, detail: `Gift from ${from.displayName}`, createdAt: at },

@@ -11,7 +11,8 @@ import { Presence } from './presence.js';
 import { DEFAULT_ROOM_LIMITS, RoomManager, type RoomLimits } from './rooms.js';
 import type { Store } from './services/store.js';
 import type { PlayerLook } from './models.js';
-import type { AppSettings } from './types.js';
+import { SETTINGS_EVENT, type AppSettings } from './types.js';
+import { Switches } from './switches.js';
 import { giftLeftOf } from './services/users.js';
 import { MAX_CONNECTIONS_PER_IP, registerHandlers, type OnlineAlertTimes } from './socket.js';
 import type { SeatGrace } from './seatGuard.js';
@@ -55,6 +56,8 @@ class OneAttachmentDecoder extends ioParser.Decoder {
 export function createBluffServer(deps: ServerDeps = {}) {
   const store = deps.store ?? null;
   const presence = new Presence();
+  // remote switches: the store's (loaded at boot), or everything on for a guest-only server
+  const switches = store?.settings.switches ?? new Switches();
   // set once Socket.IO exists; the API is created first because the http server needs it
   let notifyFriends = (_userId: string) => {};
   let settingsChanged = (_settings: AppSettings) => {};
@@ -70,6 +73,9 @@ export function createBluffServer(deps: ServerDeps = {}) {
       return room ? { code: room.code, phase: room.phase } : null;
     },
     onSettingsChanged: (settings) => settingsChanged(settings),
+    switches,
+    // every open app gets the new switches at once
+    onSwitchesChanged: () => io.emit(SETTINGS_EVENT, switches.publicView()),
     onLookChanged: (userId, look) => lookChanged(userId, look),
     onSignOut: (userId, token) => signOut(userId, token),
     adminLive: () =>
@@ -148,6 +154,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
     rooms,
     store
       ? {
+          switches,
+          gameStats: store.gameStats,
           resolveUser: async (token) => {
             const user = await store.users.userForToken(token);
             return user ? { id: user._id.toHexString(), username: user.username, displayName: user.displayName } : null;
@@ -172,7 +180,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
             }
           },
         }
-      : {},
+      : { switches },
     presence,
     deps.limits?.connectionsPerIp ?? MAX_CONNECTIONS_PER_IP,
     deps.botSpeed,

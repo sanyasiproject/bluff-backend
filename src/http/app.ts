@@ -5,6 +5,7 @@ import type { AdminLive } from '../adminLive.js';
 import type { Presence } from '../presence.js';
 import type { Store } from '../services/store.js';
 import type { PlayerLook } from '../models.js';
+import type { Switches } from '../switches.js';
 import type { AppSettings } from '../types.js';
 import { ApiError } from './errors.js';
 import { rateLimit, userRateLimit } from './middleware.js';
@@ -39,6 +40,10 @@ export interface ApiOptions {
   onSignOut?: (userId: string, token?: string) => void;
   /** admin Stats from the server's memory */
   adminLive?: () => AdminLive;
+  /** remote switches (the store's, or defaults on a guest-only server) */
+  switches?: Switches;
+  /** an admin saved the remote switches: every open app hears it */
+  onSwitchesChanged?: () => void;
 }
 
 /** HTTP side of the server: health check and the /api routes */
@@ -60,6 +65,12 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     res.type('text').send('Bluff game server is running');
   });
 
+  // games on or off, hidden, banner and maintenance: every app reads this at start (also on a guest-only server)
+  app.get('/api/settings', (_req, res) => {
+    res.set('Cache-Control', 'public, max-age=60');
+    res.json(opts.switches?.publicView() ?? null);
+  });
+
   if (store) {
     const limited = rateLimit(opts.authAttempts ?? 20, 15 * 60_000);
     const signOut = opts.onSignOut ?? (() => {});
@@ -72,7 +83,7 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     app.use('/api/players', playerRoutes(store, opts.presence, social));
     app.use('/api/push', pushRoutes(store, social));
     app.use('/api/chess', chessRoutes(store));
-    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut, opts.adminLive));
+    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut, opts.adminLive, opts.onSwitchesChanged ?? (() => {})));
   } else {
     app.use('/api', (_req, _res, next) => next(new ApiError(503, 'Accounts are not set up on this server')));
   }
@@ -89,7 +100,7 @@ const cors: RequestHandler = (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
     res.setHeader('Access-Control-Max-Age', '600');
   }
   if (req.method === 'OPTIONS') {

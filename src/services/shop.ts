@@ -1,3 +1,4 @@
+import { coinLedger } from './coinLedger.js';
 import { ObjectId, type Filter, type UpdateFilter, type WithId } from 'mongodb';
 import type { Collections, ShopDoc, UserDoc } from '../db/documents.js';
 import type { ShopWear } from '../models.js';
@@ -99,6 +100,7 @@ export class ShopService {
       const update: UpdateFilter<UserDoc> = { $inc: { coins: -item.price }, $set: { shop } };
       const saved = await this.cols.users.findOneAndUpdate(guard, update, { returnDocument: 'after' });
       if (!saved) continue;
+      coinLedger.add('shop', -item.price, now);
       await this.cols.audit.insertOne({
         _id: new ObjectId(),
         action: 'shop',

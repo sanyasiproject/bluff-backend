@@ -1,6 +1,6 @@
 import { MongoClient } from 'mongodb';
 import { CHESS_PERFS } from '../types.js';
-import type { AuditDoc, ChessGameDoc, ChessRatingDoc, Collections, DbNames, FriendDoc, GameDoc, MessageDoc, PushSubscriptionDoc, RivalTallyDoc, SeasonDoc, SessionDoc, SettingsDoc, UserDoc, PresetDoc } from './documents.js';
+import type { AdminAuditDoc, CoinDailyDoc, GameDailyDoc, AuditDoc, ChessGameDoc, ChessRatingDoc, Collections, DbNames, FriendDoc, GameDoc, MessageDoc, PushSubscriptionDoc, RivalTallyDoc, SeasonDoc, SessionDoc, SettingsDoc, UserDoc, PresetDoc } from './documents.js';
 
 export interface MongoConnection {
   client: MongoClient;
@@ -25,6 +25,9 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     chessRatings: db.collection<ChessRatingDoc>(names.chessRatings ?? 'chess_ratings'),
     chessGames: db.collection<ChessGameDoc>(names.chessGames ?? 'chess_games'),
     presets: db.collection<PresetDoc>(names.presets ?? 'room_presets'),
+    adminAudit: db.collection<AdminAuditDoc>('admin_audit'),
+    gameDaily: db.collection<GameDailyDoc>('game_daily'),
+    coinDaily: db.collection<CoinDailyDoc>('coin_daily'),
   };
   await Promise.all([
     cols.users.createIndex({ username: 1 }, { unique: true }),
@@ -49,6 +52,10 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     // old replays to clear, oldest first (only games still holding one)
     cols.games.createIndex({ endedAt: 1 }, { partialFilterExpression: { replay: { $exists: true } } }),
     cols.audit.createIndex({ targetUserId: 1, createdAt: -1 }),
+    // the settings page's latest changes
+    cols.adminAudit.createIndex({ at: -1 }),
+    // analytics windows by day
+    cols.gameDaily.createIndex({ day: 1 }),
     cols.friends.createIndex({ pair: 1 }, { unique: true }),
     cols.friends.createIndex({ requester: 1 }),
     cols.friends.createIndex({ recipient: 1 }),

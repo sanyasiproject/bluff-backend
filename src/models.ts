@@ -1,3 +1,5 @@
+import type { Switches } from './switches.js';
+import type { GameStatsService } from './services/gameStats.js';
 import type { ChessFinish, ChessSettlement } from './services/chess.js';
 import type { Award, Card, ChessPerf, ChessRatingBadge, CoinResult, GameConfig, GameReplay, InviteEvent, LifetimeStats, LudoLookChoice, PlayReveal, Rank, RankDivisionId, SazaBadge, ShopLookKind } from './types.js';
 import type { BetResult, Habits, PlayerStats } from './tableTypes.js';
@@ -182,6 +184,10 @@ export interface SocketHooks {
   chessBadges?: (userIds: string[], perf: ChessPerf) => Promise<Map<string, ChessRatingBadge>>;
   /** chess: stores a finished game and moves ratings when rated */
   onChessEnd?: (finish: ChessFinish) => Promise<ChessSettlement>;
+  /** remote switches: disabled games, maintenance, option defaults; missing: everything on */
+  switches?: Switches;
+  /** game analytics counters; missing: nothing counted */
+  gameStats?: GameStatsService;
 }
 
 /** what a room needs to know about an account */

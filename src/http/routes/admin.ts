@@ -6,7 +6,8 @@ import type { Actor } from '../../db/documents.js';
 import type { Store } from '../../services/store.js';
 import type { SettingsChange } from '../../services/settings.js';
 import type { UserChanges } from '../../services/users.js';
-import type { AdminStats, AdminUserDetail, AppSettings } from '../../types.js';
+import { parseSettingsPatch } from '../../switches.js';
+import { ANALYTICS_DAYS, type AdminSettingsResponse, type AdminStats, type AdminUserDetail, type AnalyticsDays, type AppSettings } from '../../types.js';
 import {
   asPayload,
   parseCoinAmount,
@@ -31,6 +32,7 @@ export function adminRoutes(
   onSettingsChanged: (settings: AppSettings) => void,
   signOut: (userId: string, token?: string) => void = () => {},
   adminLive?: () => AdminLive,
+  onSwitchesChanged: () => void = () => {},
 ): Router {
   const r = Router();
   const admin = requireAdmin(store);
@@ -39,7 +41,46 @@ export function adminRoutes(
     '/settings',
     ...admin,
     ah(async (_req, res) => {
-      res.json({ settings: await store.settings.view() });
+      const body: AdminSettingsResponse = { settings: await store.settings.view(), audit: await store.settings.auditLog() };
+      res.json(body);
+    }),
+  );
+
+  // remote switches: games on/off, hidden, NEW, option defaults, banner, maintenance; audited, every open app hears at once
+  r.put(
+    '/settings',
+    ...admin,
+    ah(async (req, res) => {
+      const patch = parseSettingsPatch(req.body);
+      const changes = await store.settings.saveSwitches(patch, actorOf(res).userId);
+      if (changes.length > 0) onSwitchesChanged();
+      const body: AdminSettingsResponse = { settings: await store.settings.view(), audit: await store.settings.auditLog() };
+      res.json(body);
+    }),
+  );
+
+  // games loved and games nobody plays: counts only, no names or IDs
+  r.get(
+    '/analytics',
+    ...admin,
+    ah(async (req, res) => {
+      const days = Number(req.query.days ?? 30);
+      if (!(ANALYTICS_DAYS as readonly number[]).includes(days)) throw new ApiError(400, 'days must be 7, 30 or 90');
+      const sw = store.settings.switches;
+      res.set('Cache-Control', 'no-store');
+      res.json(await store.gameStats.report(days as AnalyticsDays, (k) => sw.gameOf(k).hidden));
+    }),
+  );
+
+  // coins in and out by day and reason, balances held, warnings
+  r.get(
+    '/economy',
+    ...admin,
+    ah(async (req, res) => {
+      const days = Number(req.query.days ?? 30);
+      if (!Number.isInteger(days) || days < 1 || days > 90) throw new ApiError(400, 'days must be 1 to 90');
+      res.set('Cache-Control', 'no-store');
+      res.json(await store.economy.report(days));
     }),
   );
 

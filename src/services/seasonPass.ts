@@ -1,3 +1,4 @@
+import { coinLedger } from './coinLedger.js';
 import { type ObjectId, type Filter, type UpdateFilter, type WithId } from 'mongodb';
 import type { Collections, PassDoc, UserDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
@@ -84,6 +85,7 @@ export class SeasonPassService {
       saved = await write(base, reward.kind === 'coins' ? { coins: reward.amount } : { 'stats.bonusXp': reward.amount });
     }
     if (!saved) throw await this.whyNot(userId, tier, season);
+    if (got.kind === 'coins') coinLedger.add('pass', got.amount);
 
     return { pass: passViewOf(saved.pass, season), got, shieldSwapped, user: toPublicUser(saved) };
   }

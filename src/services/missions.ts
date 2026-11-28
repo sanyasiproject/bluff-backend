@@ -1,3 +1,4 @@
+import { coinLedger } from './coinLedger.js';
 import { createHash } from 'node:crypto';
 import type { Filter, ObjectId, UpdateFilter } from 'mongodb';
 import { istDay, istWeek, nextIstDay, nextIstWeek } from '../days.js';
@@ -152,7 +153,10 @@ export class MissionService {
       const guard: Filter<UserDoc> = user.missions ? { _id: userId, 'missions.rev': rev } : { _id: userId, missions: { $exists: false } };
       const update: UpdateFilter<UserDoc> = { $set: { missions: saved } };
       if (coins > 0 || xp > 0) update.$inc = { coins, 'stats.bonusXp': xp };
-      if ((await this.cols.users.updateOne(guard, update)).matchedCount === 1) return { missions: saved, result };
+      if ((await this.cols.users.updateOne(guard, update)).matchedCount === 1) {
+        coinLedger.add('missions', coins);
+        return { missions: saved, result };
+      }
     }
     throw new ApiError(409, 'Missions are busy right now, try again');
   }
