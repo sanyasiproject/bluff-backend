@@ -2,11 +2,13 @@ import type { DbNames } from '../db/documents.js';
 import { connectMongo } from '../db/mongo.js';
 import { AdminStatsService } from './adminStats.js';
 import { ChessService } from './chess.js';
+import { CoinAlertService } from './coinAlerts.js';
 import { coinLedger } from './coinLedger.js';
 import { EconomyService } from './economy.js';
 import { GameStatsService } from './gameStats.js';
 import { FriendService } from './friends.js';
 import { GameRecorder } from './games.js';
+import { GiftService, type GiftDoc } from './gifts.js';
 import { LeagueService } from './league.js';
 import { MissionService } from './missions.js';
 import { MessageService } from './messages.js';
@@ -48,6 +50,10 @@ export interface Store {
   gameStats: GameStatsService;
   /** the coin ledger report and balances (coin_daily) */
   economy: EconomyService;
+  /** admin gifts to many accounts, claimed on GET /api/me (gifts) */
+  gifts: GiftService;
+  /** coin farming alerts for the admin Economy tab, cached */
+  alerts: CoinAlertService;
   close: () => Promise<void>;
 }
 
@@ -73,6 +79,10 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
   gameStats.start();
   coinLedger.attach(cols.coinDaily);
   const liveRooms = client.db(names.db).collection('live_rooms') as unknown as LiveRoomsCollection;
+  const gifts = new GiftService(cols, client.db(names.db).collection<GiftDoc>('gifts'));
+  const alerts = new CoinAlertService(cols);
+  // their indexes; a failure never stops the start
+  await Promise.all([gifts.ensureIndexes(), alerts.ensureIndexes()]).catch((err: Error) => console.error('[gifts] index setup failed:', err.message));
   return {
     users,
     games: new GameRecorder(cols, missions, league, ranked, pass, rivals),
@@ -93,6 +103,8 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     adminStats: new AdminStatsService(cols, liveRooms, Date.now, client.db(names.db)),
     gameStats,
     economy: new EconomyService(cols),
+    gifts,
+    alerts,
     close: async () => {
       await Promise.allSettled([gameStats.stop(), coinLedger.stop()]);
       await client.close();

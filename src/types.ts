@@ -1905,6 +1905,8 @@ export interface AppSettings {
   banner: AppBanner | null;
   /** maintenance: no new rooms (rejoins still work) and a card on Home */
   maintenance: AppMaintenance;
+  /** room chat, quick chat and private messages on or off (missing in older documents: all on) */
+  chat: AppChat;
   /** the admin who last changed it, and when; null if never changed */
   updatedBy: string | null;
   updatedAt: string | null;
@@ -2066,6 +2068,66 @@ export interface AdminDbSpace {
   /** the biggest collections by data + index bytes, most first; null when the server refused per-collection stats */
   top: AdminCollectionSpace[] | null;
 }
+
+// ---------- admin live rooms ----------
+/** admin Rooms: one seat at an open room (never a token or PIN) */
+export interface AdminRoomSeat {
+  /** member id, for POST /api/admin/rooms/:code/remove */
+  id: string;
+  name: string;
+  /** null for guests and bots */
+  accountId: string | null;
+  bot: boolean;
+  host: boolean;
+  /** the app is connected now */
+  connected: boolean;
+  /** let several turns run out in a row (turn timer) */
+  away: boolean;
+}
+
+/** admin Rooms: one room open on the server now */
+export interface AdminRoomRow {
+  code: string;
+  game: GameKind;
+  phase: Phase;
+  stake: number;
+  ranked: boolean;
+  /** locked with a PIN (the PIN itself is never sent) */
+  locked: boolean;
+  /** when the room was opened (ISO); null for rooms from before this was kept */
+  openedAt: string | null;
+  /** when the running or last game started (ISO); null in a fresh lobby */
+  startedAt: string | null;
+  watchers: number;
+  seats: AdminRoomSeat[];
+}
+
+/** GET /api/admin/rooms: playing first, then the rest, newest first */
+export interface AdminRoomsResponse {
+  at: string;
+  rooms: AdminRoomRow[];
+}
+
+/** POST /api/admin/rooms/:code/remove body */
+export interface AdminRemoveBody {
+  playerId: string;
+}
+
+/** room:kicked payload: by the host, a vote, or an admin (closed the room or removed this player) */
+export interface RoomKickedEvent {
+  code: string;
+  vote?: boolean;
+  admin?: 'closed' | 'removed';
+}
+
+/** what players see when an admin closes their room or removes them */
+export const ADMIN_ROOM_TEXT = {
+  closed: 'This room was closed by an admin.',
+  removed: 'An admin removed you from this room.',
+} as const;
+
+/** the admin Rooms list reads the server again this often while open */
+export const ADMIN_ROOMS_REFRESH_MS = 10_000;
 
 export interface FriendView {
   id: string;
@@ -4119,6 +4181,16 @@ export interface AppMaintenance {
   textHi?: string;
 }
 
+/** chat switches for the whole app (missing in older documents or from older servers: all on) */
+export interface AppChat {
+  /** typed lines in a room's chat list (room:say) */
+  room: boolean;
+  /** quick chat at the table: the game's emoji and quick lines (chat:send), bots' too; thrown emoji stay on */
+  quick: boolean;
+  /** private messages between friends */
+  dm: boolean;
+}
+
 /** longest banner and maintenance text */
 export const BANNER_MAX = 200;
 
@@ -4129,6 +4201,8 @@ export interface PublicSettings {
   /** null when none or past its `until` */
   banner: AppBanner | null;
   maintenance: AppMaintenance;
+  /** chat on or off; missing from older servers: all on */
+  chat?: AppChat;
   /** ISO; null when never changed */
   updatedAt: string | null;
 }
@@ -4142,6 +4216,8 @@ export interface SettingsPatch {
   /** null removes it */
   banner?: AppBanner | null;
   maintenance?: AppMaintenance;
+  /** merged per switch */
+  chat?: Partial<AppChat>;
 }
 
 /** one line of the admin_audit log: who changed what, when */
@@ -4149,7 +4225,8 @@ export interface AdminAuditEntry {
   id: string;
   /** the admin's display name; null when unknown */
   by: string | null;
-  action: 'settings';
+  /** room: an admin closed a live room or removed someone from it */
+  action: 'settings' | 'room';
   /** e.g. "games.ludo.hidden: false → true" */
   changes: string[];
   at: string;
@@ -4222,7 +4299,7 @@ export interface GameAnalytics {
 }
 
 /** why coins entered or left an account (coin_daily ledger) */
-export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin';
+export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift';
 
 /** one IST day of the coin ledger */
 export interface CoinDay {
@@ -4254,4 +4331,100 @@ export interface EconomyReport {
   /** balances across all accounts, read at heldAt (cached 10 minutes) */
   held: { accounts: number; total: number; median: number; top1Min: number; top1Total: number; top1Share: number; heldAt: string };
   warnings: EconomyWarning[];
+}
+
+// ---------- admin gifts and coin alerts ----------
+
+/** most coins one admin gift gives each account */
+export const GIFT_MAX_COINS = 10_000;
+/** longest gift message, after trimming */
+export const GIFT_MESSAGE_MAX = 120;
+/** days an admin gift can be claimed after it is sent; then it has expired */
+export const GIFT_CLAIM_DAYS = 30;
+/** 'active' gifts: accounts seen in the last 7 or 30 days when the gift was sent */
+export const GIFT_ACTIVE_DAYS = [7, 30] as const;
+export type GiftActiveDays = (typeof GIFT_ACTIVE_DAYS)[number];
+
+/** who an admin gift is for, fixed when it is sent */
+export type GiftAudience = { kind: 'all' } | { kind: 'active'; days: GiftActiveDays };
+
+/** POST /api/admin/gifts */
+export interface GiftRequest {
+  /** 1..GIFT_MAX_COINS, whole */
+  coins: number;
+  audience: GiftAudience;
+  /** plain text, 1..GIFT_MESSAGE_MAX after trimming */
+  message: string;
+}
+
+/** one admin gift in the admin list */
+export interface AdminGift {
+  id: string;
+  coins: number;
+  audience: GiftAudience;
+  message: string;
+  /** the admin's display name then; null when unknown */
+  by: string | null;
+  sentAt: string;
+  expiresAt: string;
+  /** set when an admin stopped it early */
+  stoppedAt: string | null;
+  /** accounts that could claim it when it was sent */
+  eligible: number;
+  /** accounts paid so far */
+  claimed: number;
+  status: 'live' | 'stopped' | 'expired';
+}
+
+/** GET /api/admin/gifts, and the answer to sending or stopping one: newest first */
+export interface AdminGiftsResponse {
+  gifts: AdminGift[];
+}
+
+/** an admin gift paid on GET /api/me (`gifts`, only when something was paid) */
+export interface GiftClaim {
+  id: string;
+  coins: number;
+  /** the admin's message, plain text */
+  message: string;
+}
+
+/** the thresholds behind the coin farming alerts */
+export interface CoinAlertRules {
+  days: number;
+  /** pair farming: staked games together, share of their coin flow going one way, net coins moved */
+  pairGames: number;
+  pairOneWay: number;
+  pairNet: number;
+  /** gift funnelling: friend gifts received, share received of all gifted by that account, different givers */
+  funnelCoins: number;
+  funnelOneWay: number;
+  funnelGivers: number;
+  /** unusual gains: net coins won, and times the typical active player's swing (median size of their net) */
+  gainMin: number;
+  gainTimes: number;
+}
+
+/** an account named in a coin alert */
+export interface CoinAlertPerson {
+  id: string;
+  name: string;
+  username: string;
+}
+
+/** one likely case of coin farming; nothing is done automatically */
+export type CoinAlert =
+  | { kind: 'pair'; from: CoinAlertPerson; to: CoinAlertPerson; games: number; net: number; oneWay: number }
+  | { kind: 'funnel'; to: CoinAlertPerson; from: CoinAlertPerson[]; received: number; given: number; givers: number; oneWay: number }
+  | { kind: 'gain'; who: CoinAlertPerson; net: number; games: number; /** the typical active player's swing */ typical: number };
+
+/** GET /api/admin/alerts: the last `rules.days` days, computed on demand (cached 5 minutes) */
+export interface CoinAlertsReport {
+  at: string;
+  /** ISO start of the window */
+  since: string;
+  rules: CoinAlertRules;
+  alerts: CoinAlert[];
+  /** what was read: finished games, friend gifts and accounts that played */
+  scanned: { games: number; gifts: number; players: number };
 }

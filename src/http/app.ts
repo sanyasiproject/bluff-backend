@@ -2,6 +2,7 @@ import express, { type ErrorRequestHandler, type RequestHandler } from 'express'
 import { isAllowedOrigin } from '../config.js';
 import { GameError } from '../game.js';
 import type { AdminLive } from '../adminLive.js';
+import type { AdminRoomOps } from '../adminRooms.js';
 import type { Presence } from '../presence.js';
 import type { Store } from '../services/store.js';
 import type { PlayerLook } from '../models.js';
@@ -10,6 +11,7 @@ import type { AppSettings } from '../types.js';
 import { ApiError } from './errors.js';
 import { rateLimit, userRateLimit } from './middleware.js';
 import { adminRoutes } from './routes/admin.js';
+import { adminRoomRoutes } from './routes/adminRooms.js';
 import { authRoutes } from './routes/auth.js';
 import { chessRoutes } from './routes/chess.js';
 import { friendRoutes, type NotifyFriends, type RoomOfUser } from './routes/friends.js';
@@ -44,6 +46,8 @@ export interface ApiOptions {
   onSignOut?: (userId: string, token?: string) => void;
   /** admin Stats from the server's memory */
   adminLive?: () => AdminLive;
+  /** admin Rooms: the live server's rooms (null until the socket layer is up) */
+  adminRooms?: () => AdminRoomOps | null;
   /** remote switches (the store's, or defaults on a guest-only server) */
   switches?: Switches;
   /** an admin saved the remote switches: every open app hears it */
@@ -88,6 +92,7 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     app.use('/api/push', pushRoutes(store, social));
     app.use('/api/chess', chessRoutes(store));
     app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut, opts.adminLive, opts.onSwitchesChanged ?? (() => {})));
+    app.use('/api/admin/rooms', adminRoomRoutes(store, opts.adminRooms ?? (() => null)));
   } else {
     app.use('/api', (_req, _res, next) => next(new ApiError(503, 'Accounts are not set up on this server')));
   }

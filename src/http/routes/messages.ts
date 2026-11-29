@@ -1,7 +1,9 @@
 import { Router } from 'express';
 import type { Store } from '../../services/store.js';
+import { SWITCH_TEXT } from '../../switches.js';
 import type { DirectMessage, DmClearedEvent, DmDeletedEvent, DmReadEvent } from '../../types.js';
 import { asPayload, parseBefore, parseDmText, parseMessageId, parseUserId } from '../../validate.js';
+import { ApiError } from '../errors.js';
 import { ah, currentUser, requireUser, userRateLimit } from '../middleware.js';
 
 /** a saved message goes live to both people's open apps */
@@ -44,6 +46,8 @@ export function messageRoutes(store: Store, deliver: DeliverDm, onRead: DmRead, 
     '/:id/messages',
     sendLimit,
     ah(async (req, res) => {
+      // an admin switched private messages off: reading, deleting and unread counts still work
+      if (!store.settings.switches.chat().dm) throw new ApiError(403, SWITCH_TEXT.dm);
       const me = currentUser(res)._id.toHexString();
       const msg = await store.messages.send(me, parseUserId(req.params.id), parseDmText(asPayload(req.body).text));
       deliver(msg);

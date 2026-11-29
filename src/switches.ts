@@ -3,6 +3,7 @@ import {
   BANNER_MAX,
   GAME_CATALOG,
   type AppBanner,
+  type AppChat,
   type AppMaintenance,
   type GameConfig,
   type GameKind,
@@ -16,11 +17,15 @@ export interface SwitchesState {
   games: Partial<Record<GameKind, GameSwitch>>;
   banner: AppBanner | null;
   maintenance: AppMaintenance;
+  /** chat switches; missing: all on */
+  chat?: Partial<AppChat>;
   updatedAt: Date | null;
 }
 
 const KINDS = GAME_CATALOG.map((g) => g.kind);
 const ON: GameSwitch = { enabled: true, hidden: false, isNew: null };
+const CHAT_ON: AppChat = { room: true, quick: true, dm: true };
+const CHAT_KEYS = ['room', 'quick', 'dm'] as const;
 
 /** remote switches held in memory: every room create, start and game switch checks them for free */
 export class Switches {
@@ -32,8 +37,14 @@ export class Switches {
       games: state.games ?? {},
       banner: state.banner ?? null,
       maintenance: state.maintenance ?? { on: false },
+      chat: { ...CHAT_ON, ...state.chat },
       updatedAt: state.updatedAt ?? null,
     };
+  }
+
+  /** room chat, quick chat and private messages, filled in with defaults (all on) */
+  chat(): AppChat {
+    return { ...CHAT_ON, ...this.state.chat };
   }
 
   get saved(): SwitchesState {
@@ -73,7 +84,7 @@ export class Switches {
         return [k, { enabled: s.enabled, hidden: s.hidden, isNew, ...(s.defaults && Object.keys(s.defaults).length > 0 ? { defaults: { ...s.defaults } } : {}) }];
       }),
     ) as PublicSettings['games'];
-    return { games, banner, maintenance: { ...this.state.maintenance }, updatedAt: this.state.updatedAt?.toISOString() ?? null };
+    return { games, banner, maintenance: { ...this.state.maintenance }, chat: this.chat(), updatedAt: this.state.updatedAt?.toISOString() ?? null };
   }
 
   /** the state after a patch, and a line per change ("games.ludo.hidden: false → true"); nothing is applied */
@@ -100,7 +111,15 @@ export class Switches {
       changes.push(`maintenance: ${show(maintenance)} → ${show(patch.maintenance)}`);
       maintenance = patch.maintenance;
     }
-    return { next: { games, banner, maintenance, updatedAt: changes.length > 0 ? now : this.state.updatedAt }, changes };
+    const chat = this.chat();
+    for (const f of CHAT_KEYS) {
+      const v = patch.chat?.[f];
+      if (v !== undefined && v !== chat[f]) {
+        changes.push(`chat.${f}: ${show(chat[f])} → ${show(v)}`);
+        chat[f] = v;
+      }
+    }
+    return { next: { games, banner, maintenance, chat, updatedAt: changes.length > 0 ? now : this.state.updatedAt }, changes };
   }
 }
 
@@ -142,7 +161,7 @@ export function parseDefaults(kind: GameKind, v: unknown): GameConfig['opts'] {
 export function parseSettingsPatch(body: unknown, now = Date.now()): SettingsPatch {
   if (!isObject(body)) throw new GameError('Invalid request body');
   const patch: SettingsPatch = {};
-  for (const key of Object.keys(body)) if (!['games', 'banner', 'maintenance'].includes(key)) throw new GameError(`Unknown setting "${key}"`);
+  for (const key of Object.keys(body)) if (!['games', 'banner', 'maintenance', 'chat'].includes(key)) throw new GameError(`Unknown setting "${key}"`);
   if (body.games !== undefined) {
     if (!isObject(body.games)) throw new GameError('games must be a list by game');
     patch.games = {};
@@ -178,6 +197,15 @@ export function parseSettingsPatch(body: unknown, now = Date.now()): SettingsPat
     const tHi = text(m.textHi, 'Hindi maintenance text', false);
     patch.maintenance = { on: bool(m.on, 'Maintenance'), ...(t ? { text: t } : {}), ...(tHi ? { textHi: tHi } : {}) };
   }
+  if (body.chat !== undefined) {
+    if (!isObject(body.chat)) throw new GameError('Invalid chat switches');
+    const chat: Partial<AppChat> = {};
+    for (const [f, v] of Object.entries(body.chat)) {
+      if (!(CHAT_KEYS as readonly string[]).includes(f)) throw new GameError(`chat: unknown field "${f}"`);
+      chat[f as keyof AppChat] = bool(v, `Chat ${f}`);
+    }
+    if (Object.keys(chat).length > 0) patch.chat = chat;
+  }
   if (Object.keys(patch).length === 0) throw new GameError('Nothing to change');
   return patch;
 }
@@ -189,4 +217,7 @@ export const gameName = (kind: GameKind): string => GAME_CATALOG.find((g) => g.k
 export const SWITCH_TEXT = {
   disabled: (kind: GameKind) => `${gameName(kind)} is switched off for now. Pick another game`,
   maintenance: 'The app is under maintenance right now. New rooms are paused, try again soon',
+  roomChat: 'Chat is turned off for now',
+  quickChat: 'Quick chat is turned off for now',
+  dm: 'Private messages are turned off for now',
 } as const;

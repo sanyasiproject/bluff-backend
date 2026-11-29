@@ -54,7 +54,7 @@ export class SettingsService {
     const doc = await this.cols.settings.findOne({ _id: 'app' });
     this.guests = doc?.guestsAllowed ?? true;
     this.invites = doc?.pushInvites ?? true;
-    this.switches.set({ games: doc?.games, banner: doc?.banner, maintenance: doc?.maintenance, updatedAt: doc?.games || doc?.banner || doc?.maintenance ? doc.updatedAt : null });
+    this.switches.set({ games: doc?.games, banner: doc?.banner, maintenance: doc?.maintenance, chat: doc?.chat, updatedAt: doc?.games || doc?.banner || doc?.maintenance || doc?.chat ? doc.updatedAt : null });
     this.setSeason(doc?.rankedSeason ?? 1, doc?.rankedSeasonStartedAt ?? now, doc?.nextSeasonAt ?? null, doc?.nextSeasonBookedAt ?? null);
     // the season now on has its own document, like every later one
     await this.cols.seasons.updateOne(
@@ -96,6 +96,7 @@ export class SettingsService {
       games: this.switches.games(),
       banner: this.switches.saved.banner,
       maintenance: this.switches.saved.maintenance,
+      chat: this.switches.chat(),
       updatedBy: by?.displayName ?? null,
       updatedAt: doc?.updatedAt.toISOString() ?? null,
     };
@@ -118,7 +119,7 @@ export class SettingsService {
     if (changes.length === 0) return [];
     await this.cols.settings.updateOne(
       { _id: 'app' },
-      { $set: { games: next.games, banner: next.banner, maintenance: next.maintenance, updatedBy: by, updatedAt: now } },
+      { $set: { games: next.games, banner: next.banner, maintenance: next.maintenance, chat: next.chat ?? {}, updatedBy: by, updatedAt: now } },
       { upsert: true },
     );
     this.switches.set(next);
@@ -131,6 +132,11 @@ export class SettingsService {
   async auditLog(limit = 20): Promise<AdminAuditEntry[]> {
     const docs = await this.cols.adminAudit.find({}).sort({ at: -1 }).limit(limit).toArray();
     return docs.map((d) => ({ id: d._id.toHexString(), by: d.byName, action: d.action, changes: d.changes, at: d.at.toISOString() }));
+  }
+
+  /** an admin closed a live room or removed someone from it: one audit line */
+  async logRoom(by: ObjectId | null, byName: string | null, change: string, now = new Date()): Promise<void> {
+    await this.cols.adminAudit.insertOne({ _id: new ObjectId(), by, byName, action: 'room', changes: [change], at: now });
   }
 
   /** books the next season to start at `at` and saves its document; false when one is already booked */

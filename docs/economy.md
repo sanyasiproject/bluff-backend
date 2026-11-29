@@ -18,6 +18,7 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 | `bet` (in) | `GameRecorder.settleBets` | a won bet; won from a bot it is new coins |
 | `gift` (in) | `UserService.giftCoins` | up to `DAILY_GIFT_LIMIT` (100) a day from a friend |
 | `admin` (in) | `UserService.adjustCoins` | any amount, audited |
+| `admin_gift` | `GiftService.claim` (on `GET /api/me`) | an admin's "Gift to everyone": 1–10,000 (`GIFT_MAX_COINS`) per account, once per gift, claimable 30 days; new money (counted as a free reward) |
 
 ## Sinks (coins out)
 

@@ -4,6 +4,7 @@ import { sameSecret } from '../../auth/tokens.js';
 import type { AdminLive } from '../../adminLive.js';
 import type { Actor } from '../../db/documents.js';
 import type { Store } from '../../services/store.js';
+import { parseGiftRequest } from '../../services/gifts.js';
 import type { SettingsChange } from '../../services/settings.js';
 import type { UserChanges } from '../../services/users.js';
 import { parseSettingsPatch } from '../../switches.js';
@@ -81,6 +82,43 @@ export function adminRoutes(
       if (!Number.isInteger(days) || days < 1 || days > 90) throw new ApiError(400, 'days must be 1 to 90');
       res.set('Cache-Control', 'no-store');
       res.json(await store.economy.report(days));
+    }),
+  );
+
+  // gift to everyone: one gift document, each eligible account claims it on its next GET /api/me
+  r.get(
+    '/gifts',
+    ...admin,
+    ah(async (_req, res) => {
+      res.set('Cache-Control', 'no-store');
+      res.json(await store.gifts.list());
+    }),
+  );
+
+  r.post(
+    '/gifts',
+    ...admin,
+    ah(async (req, res) => {
+      res.json(await store.gifts.send(parseGiftRequest(req.body), actorOf(res)));
+    }),
+  );
+
+  // ends a gift early; accounts that haven't claimed it get nothing
+  r.post(
+    '/gifts/:id/stop',
+    ...admin,
+    ah(async (req, res) => {
+      res.json(await store.gifts.stop(String(req.params.id), actorOf(res)));
+    }),
+  );
+
+  // likely coin farming over the last 7 days; read only, cached 5 minutes
+  r.get(
+    '/alerts',
+    ...admin,
+    ah(async (_req, res) => {
+      res.set('Cache-Control', 'no-store');
+      res.json(await store.alerts.report());
     }),
   );
 

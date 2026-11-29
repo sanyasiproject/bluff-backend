@@ -20,6 +20,7 @@ import { RTC_ICE_SERVERS } from './config.js';
 import { Presence } from './presence.js';
 import { freshRoom, roomChanged } from './persist/index.js';
 import { PinGuard } from './pinGuard.js';
+import { adminRoomOps, type AdminRoomOps } from './adminRooms.js';
 import { SWITCH_TEXT, Switches } from './switches.js';
 import { banKeys, parseJoinPin, parsePin } from './removeVote.js';
 import { botStakeText, type Room, type RoomManager } from './rooms.js';
@@ -152,6 +153,8 @@ export function registerHandlers(
   signOut: (userId: string, token?: string) => void;
   /** the most open connections from one network right now */
   maxSocketsPerIp: () => number;
+  /** admin Rooms: list, close a room, remove a player */
+  adminRooms: AdminRoomOps;
 } {
   const alerts = { ...ONLINE_ALERTS, ...alertTimes };
   const startedAt = Date.now();
@@ -402,11 +405,16 @@ export function registerHandlers(
     seatGrace,
   );
 
+  // bots' emoji and quick lines go out only while quick chat is on
+  const botChat = (room: Room, chat: import('./types.js').ChatEvent): void => {
+    if (switches.chat().quick) io.to(room.code).emit('chat', chat);
+  };
+
   const bots = new BotDriver(
     {
       onMove: (room, events) => afterMove(room, events),
       onPeek: (room, bot) => publish(room, [room.note('room', `${bot.name} used a peek 🔍`)]),
-      onChat: (room, chat) => io.to(room.code).emit('chat', chat),
+      onChat: (room, chat) => botChat(room, chat),
     },
     (room) => rooms.isOpen(room),
     botSpeed,
@@ -425,7 +433,7 @@ export function registerHandlers(
   const plugged = new PluggedDriver(
     {
       onMove: (room, events) => afterMove(room, events),
-      onChat: (room, chat) => io.to(room.code).emit('chat', chat),
+      onChat: (room, chat) => botChat(room, chat),
     },
     (room) => rooms.isOpen(room),
     botSpeed,
@@ -442,7 +450,7 @@ export function registerHandlers(
   const rangbots = new RangBots(
     {
       onMove: (room, events) => afterMove(room, events),
-      onChat: (room, chat) => io.to(room.code).emit('chat', chat),
+      onChat: (room, chat) => botChat(room, chat),
     },
     (room) => rooms.isOpen(room),
     botSpeed,
@@ -452,7 +460,7 @@ export function registerHandlers(
   const c7bots = new Crazy7Bots(
     {
       onMove: (room, events) => afterMove(room, events),
-      onChat: (room, chat) => io.to(room.code).emit('chat', chat),
+      onChat: (room, chat) => botChat(room, chat),
     },
     (room) => rooms.isOpen(room),
     botSpeed,
@@ -781,6 +789,8 @@ export function registerHandlers(
     /** one room at a time: an old lobby or watcher seat elsewhere is given up; a game you're playing must be finished or left */
     const releaseOthers = (target: Room | null) => {
       const old: Seat[] = [];
+      // a seat taken away (removed, or the room closed by an admin) is simply let go
+      if (seat && (!rooms.isOpen(seat.room) || !seat.room.members.includes(seat.member))) detach();
       if (seat && seat.room !== target) old.push(seat);
       const other = user ? rooms.roomOfUser(user.id) : null;
       if (other && other !== target && !old.some((o) => o.room === other)) {
@@ -899,6 +909,22 @@ export function registerHandlers(
       pendingIn = room;
       broadcast(room);
       return { code: room.code, pending: true, askedOf: friend.name };
+    });
+
+    // admin Rooms: watch any room (no PIN, no host's yes); always a watcher seat, never a playing one
+    on('admin:watch', async (p) => {
+      const token = socket.data.token as string | undefined;
+      if (!user || !token || !hooks.isAdmin || !(await hooks.isAdmin(token))) throw new GameError('Admins only');
+      const code = parseCode(p.code);
+      await freshRoom(code);
+      const room = rooms.get(code);
+      if (seat?.room === room && room.members.includes(seat.member)) return { code: room.code, token: seat.member.token };
+      releaseOthers(room);
+      if (room.dropWatchRequests(socket.id)) pendingIn = null;
+      const next = { room, member: room.addMember(user.displayName, await accountOf(user), true) };
+      attach(next);
+      publish(room, [room.note('room', `${next.member.name} is watching`)]);
+      return { code: room.code, token: next.member.token };
     });
 
     on('room:rejoin', async (p) => {
@@ -1258,6 +1284,7 @@ export function registerHandlers(
     on('chat:send', (p) => {
       const { room, member } = current();
       const { kind, index, on } = parseChat(p, room.config.game);
+      if (!switches.chat().quick) throw new GameError(SWITCH_TEXT.quickChat);
       io.to(room.code).emit('chat', room.chat(member.id, kind, index, on));
       // Quick Chat lines go into the room's chat list too
       if (kind === 'message' && !on) io.to(room.code).emit('room:msg', room.addMessage(member.id, chatSetOf(room.config.game).messages[index], true));
@@ -1266,6 +1293,7 @@ export function registerHandlers(
     // room chat: type a line; everyone in the room gets it in their list
     on('room:say', (p) => {
       const { room, member } = current();
+      if (!switches.chat().room) throw new GameError(SWITCH_TEXT.roomChat);
       io.to(room.code).emit('room:msg', room.addMessage(member.id, parseRoomText(p.text), false));
     });
 
@@ -1408,6 +1436,7 @@ export function registerHandlers(
     },
     pending: () => [...inFlight],
     maxSocketsPerIp: () => Math.max(0, ...connections.values()),
+    adminRooms: adminRoomOps({ io, rooms, forgetGame, saveGame, afterExit }),
     signOut: (userId: string, token?: string) => {
       for (const id of presence.socketsOf(userId)) {
         const s = io.sockets.sockets.get(id);

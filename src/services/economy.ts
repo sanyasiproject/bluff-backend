@@ -11,7 +11,7 @@ const DAY_MS = 86_400_000;
 export const ECONOMY_LIMITS = { inOutWarn: 1.5, inOutLow: 0.67, top1Share: 0.5, missionsShare: 0.4, spinShare: 0.25, faucetShare: 0.6 } as const;
 
 /** coins that are new money (not moved between players) */
-const FAUCETS: CoinReason[] = ['start', 'login', 'daily_games', 'missions', 'spin', 'pass'];
+const FAUCETS: CoinReason[] = ['start', 'login', 'daily_games', 'missions', 'spin', 'pass', 'admin_gift'];
 
 type Held = EconomyReport['held'];
 

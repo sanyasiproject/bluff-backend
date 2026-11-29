@@ -35,9 +35,11 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
     ah(async (_req, res) => {
       const daily = await store.users.claimLoginBonus(currentUser(res));
       // a new ranked season since last time: last season goes into the history and the rank drops a little
-      const user = await store.ranked.rollover(daily.user);
+      const rolled = await store.ranked.rollover(daily.user);
+      // admin gifts waiting for this account are paid now, once (shown as one popup)
+      const { user, paid } = await store.gifts.claim(rolled);
       const friendRequests = await store.friends.incomingCount(user._id);
-      res.json({ user: toPublicUser(user), bonus: daily.bonus, friendRequests });
+      res.json({ user: toPublicUser(user), bonus: daily.bonus, friendRequests, ...(paid.length > 0 ? { gifts: paid } : {}) });
     }),
   );
 

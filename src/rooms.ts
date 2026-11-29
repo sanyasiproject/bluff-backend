@@ -114,6 +114,8 @@ export class Room {
   /** the running game's steps for its replay; null in the lobby */
   replay: ReplayRecorder | null = null;
   startedAt: Date | null = null;
+  /** when the room was opened (admin Rooms); missing in rooms saved before it was kept */
+  openedAt?: number = Date.now();
   /** coin changes of the last finished game, filled once it's saved */
   coinResults: CoinResult[] | null = null;
   /** true while a staked start is checking balances */
@@ -402,6 +404,18 @@ export class Room {
     this.forgetSwaps(targetId);
     if (this.phase === 'lobby') this.fillSeats();
     return { kicked: target, events };
+  }
+
+  /** an admin removes anyone, the host too: the host's kick (nothing charged); a removed host's role passes on as on leaving */
+  adminRemove(targetId: string): { kicked: Member; events: GameEvent[] } {
+    this.member(targetId);
+    this.live.delete(targetId);
+    this.mics.delete(targetId);
+    if (this.hostId === targetId) {
+      const people = this.members.filter((m) => !m.bot && m.id !== targetId);
+      this.hostId = (people.find((m) => !m.watching) ?? people[0])?.id ?? '';
+    }
+    return this.kick(this.hostId, targetId);
   }
 
   /** host hands the host role to someone else who is here, in the lobby */

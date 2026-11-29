@@ -89,6 +89,8 @@ export interface UserDoc {
   shop?: ShopDoc;
   /** season pass progress for one ranked season and pass cycle (services/seasonPass.ts); another one counts as none */
   pass?: PassDoc;
+  /** the last GIFT_KEEP_CLAIMED admin gifts paid to this account (services/gifts.ts) */
+  giftsClaimed?: ObjectId[];
 }
 
 /** an account's season pass for one ranked season */
@@ -290,6 +292,8 @@ export interface SettingsDoc {
   games?: Partial<Record<GameKind, GameSwitch>>;
   banner?: AppBanner | null;
   maintenance?: AppMaintenance;
+  /** chat switches; missing (or a missing field): on */
+  chat?: Partial<import('../types.js').AppChat>;
   updatedBy: ObjectId | null;
   updatedAt: Date;
 }
@@ -322,7 +326,8 @@ export interface AdminAuditDoc {
   by: ObjectId | null;
   /** the admin's display name then */
   byName: string | null;
-  action: 'settings';
+  /** room: an admin closed a live room or removed someone from it */
+  action: 'settings' | 'room';
   changes: string[];
   at: Date;
 }

@@ -188,6 +188,8 @@ export interface SocketHooks {
   switches?: Switches;
   /** game analytics counters; missing: nothing counted */
   gameStats?: GameStatsService;
+  /** the login token is an admin's right now (admin Rooms' Watch); missing: nobody is */
+  isAdmin?: (token: string) => Promise<boolean>;
 }
 
 /** what a room needs to know about an account */

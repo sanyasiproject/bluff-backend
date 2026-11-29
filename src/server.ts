@@ -80,6 +80,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
     onSignOut: (userId, token) => signOut(userId, token),
     adminLive: () =>
       adminLiveOf({ io, rooms, presence, maxSocketsPerIp: () => handlers.maxSocketsPerIp(), roomsRestored: () => persist?.restoredCount ?? 0 }),
+    adminRooms: () => handlers.adminRooms,
     // private messages reach every open app of both people
     onDirectMessage: (msg) => {
       for (const id of [...presence.socketsOf(msg.to), ...presence.socketsOf(msg.from)]) io.to(id).emit('dm', msg);
@@ -166,6 +167,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
             const user = await store.users.userForToken(token);
             return user ? { id: user._id.toHexString(), username: user.username, displayName: user.displayName } : null;
           },
+          // read at the time of asking, so a role taken away counts at once
+          isAdmin: async (token) => (await store.users.userForToken(token))?.role === 'admin',
           getAccounts: (userIds) => store.users.getAccounts(userIds),
           // the socket layer runs this in the background; a DB hiccup must never break the game
           onGameEnd: (record) => store.games.save(record),
