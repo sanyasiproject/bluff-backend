@@ -10,6 +10,7 @@ import { createStore, type Store } from '../src/services/store.js';
 import {
   MAX_SHIELDS,
   missionOf,
+  PASS_CYCLE_DAYS,
   PASS_SHIELD_COINS,
   PASS_TIER_XP,
   PASS_TIERS,
@@ -39,7 +40,8 @@ describe('season pass track', () => {
 
   it('works out tiers from pass XP, capped at the last tier', () => {
     expect([0, 99, 100, 250, 2_999, 3_000, 9_999, -5].map(passTierOf)).toEqual([0, 0, 1, 2, 29, 30, 30, 0]);
-    const view = passViewOf({ season: 3, xp: 420, claimed: [1, 2] }, 3);
+    const on = { season: 3, cycle: 0, startedAt: new Date(0), endsAt: new Date(PASS_CYCLE_DAYS * 86_400_000) };
+    const view = passViewOf({ season: 3, xp: 420, claimed: [1, 2] }, on);
     expect(view).toMatchObject({ season: 3, xp: 420, tier: 4, claimable: 2 });
     expect(view.tiers.slice(0, 5).map((t) => [t.tier, t.reached, t.claimed])).toEqual([
       [1, true, true],
@@ -49,7 +51,9 @@ describe('season pass track', () => {
       [5, false, false],
     ]);
     // a pass from another season counts as a fresh one
-    expect(passViewOf({ season: 2, xp: 900, claimed: [1] }, 3)).toMatchObject({ xp: 0, tier: 0, claimable: 0 });
+    expect(passViewOf({ season: 2, xp: 900, claimed: [1] }, on)).toMatchObject({ xp: 0, tier: 0, claimable: 0 });
+    // and so does another cycle of the same season
+    expect(passViewOf({ season: 3, cycle: 1, xp: 900, claimed: [1] }, on)).toMatchObject({ xp: 0, tier: 0, claimable: 0 });
   });
 });
 

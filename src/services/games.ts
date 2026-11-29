@@ -3,7 +3,7 @@ import { istDay } from '../days.js';
 import type { CatchDoc, Collections, GameDoc, GamePlayerDoc, UserDoc } from '../db/documents.js';
 import { maybeModule } from '../games/registry.js';
 import { HABIT_KEYS, habitsPipeline } from '../habits.js';
-import type { GameRecord } from '../models.js';
+import type { GameRecord, PlayerStats } from '../models.js';
 import {
   DAILY_GAME_REWARDS,
   levelOf,
@@ -71,6 +71,9 @@ function perGameMax(game: GameKind, p: GamePlayerDoc): Record<string, number> | 
   return out.length > 0 ? Object.fromEntries(out.map(([k, n]) => [`stats.perGame.${game}.${k}`, n])) : null;
 }
 
+/** a player's numbers as saved: the Bluff bot habits only feed the account (addHabits), nothing reads them from saved games */
+const savedStats = ({ habits: _habits, ...stats }: PlayerStats): PlayerStats => stats;
+
 /** saves games, settles stakes, pays daily game rewards, counts missions, and adds to lifetime stats */
 export class GameRecorder {
   constructor(
@@ -125,7 +128,7 @@ export class GameRecorder {
       durationSec,
       stake: record.config.stake,
       pot,
-      players: players.map(({ memberId: _memberId, ...p }) => p),
+      players: players.map(({ memberId: _memberId, ...p }) => ({ ...p, stats: savedStats(p.stats) })),
       // who caught whom lying, between logged-in players who weren't removed (for the rivals records)
       catches: finished ? this.catchesOf(players, record.catches) : [],
       winnerName: players.find((p) => p.won)?.name ?? null,
@@ -136,8 +139,8 @@ export class GameRecorder {
         detail: a.detail,
         names: a.playerIds.map((id) => nameOf.get(id) ?? 'Someone'),
       })),
-      // the step-by-step replay, when the room recorded one
-      ...(record.replay && record.replay.steps.length > 0 ? { replay: record.replay } : {}),
+      // the step-by-step replay, when the room recorded one and someone with an account can open it
+      ...(record.replay && record.replay.steps.length > 0 && players.some((p) => p.userId) ? { replay: record.replay } : {}),
       // games that count go into the head-to-head totals right away
       ...(counts && { rivalsCounted: true }),
     };

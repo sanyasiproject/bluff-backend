@@ -7,6 +7,7 @@ import { ECONOMY_LIMITS, warningsOf } from '../src/services/economy.js';
 import { createStore, type Store } from '../src/services/store.js';
 import { LOGIN_BONUS, MISSIONS, PASS_TIER_XP, PASS_TIERS, SHOP_ITEMS, SPIN_PRIZES, type CoinReason, type EconomyReport } from '../src/types.js';
 import { SPIN_WEIGHTS } from '../src/services/spin.js';
+import { parseConfig } from '../src/validate.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (a throwaway database is created and dropped)
 const MONGO = process.env.TEST_MONGODB_URI;
@@ -111,7 +112,7 @@ describe.skipIf(!MONGO)('coin ledger: every source and sink', () => {
     coinLedger.clear();
     const record = (status: GameRecord['status']): GameRecord => ({
       roomCode: 'ECON',
-      config: { decks: 1, bluffRule: 'one', stake: 100, peeks: 0, bets: true, teams: false },
+      config: parseConfig({ decks: 1, bluffRule: 'one', stake: 100, peeks: 0, bets: true, teams: false }),
       status,
       startedAt: new Date(Date.now() - 120_000),
       endedAt: new Date(),

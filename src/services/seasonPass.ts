@@ -2,24 +2,61 @@ import { coinLedger } from './coinLedger.js';
 import { type ObjectId, type Filter, type UpdateFilter, type WithId } from 'mongodb';
 import type { Collections, PassDoc, UserDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
-import { MAX_SHIELDS, PASS_SHIELD_COINS, PASS_TIER_XP, PASS_TIERS, passTierOf, type PassClaimResponse, type PassResponse, type PassReward } from '../types.js';
+import {
+  MAX_SHIELDS,
+  PASS_CYCLE_DAYS,
+  PASS_SHIELD_COINS,
+  PASS_TIER_XP,
+  PASS_TIERS,
+  passTierOf,
+  type PassClaimResponse,
+  type PassResponse,
+  type PassReward,
+} from '../types.js';
 import { rankedSeasonDates, type SettingsService } from './settings.js';
 import { toPublicUser } from './users.js';
 
-/** the stored pass when it's this season's; a pass from another season (or none) counts as a fresh one */
-export const passIn = (doc: PassDoc | undefined, season: number): PassDoc =>
-  doc && doc.season === season ? doc : { season, xp: 0, claimed: [] };
+const DAY_MS = 86_400_000;
 
-/** what the app gets: the season's dates, XP, and every tier with reached and claimed */
-export function passViewOf(doc: PassDoc | undefined, season: number): PassResponse {
-  const p = passIn(doc, season);
+/** the pass on at some moment: its ranked season, its cycle in that season, and when it started and ends */
+export interface PassCycle {
+  season: number;
+  cycle: number;
+  startedAt: Date;
+  endsAt: Date;
+}
+
+/**
+ * the pass on at `now`: with no season booked, back-to-back PASS_CYCLE_DAYS cycles from the season's start;
+ * a booked season keeps the cycle it was booked in and ends it on its own start
+ */
+export function passCycleOf(season: number, dates: ReturnType<typeof rankedSeasonDates>, now: Date): PassCycle {
+  const start = dates.startedAt ?? now;
+  const len = PASS_CYCLE_DAYS * DAY_MS;
+  // a booking saved before the pass had its own clock keeps the season's first cycle
+  const at = dates.nextAt ? (dates.bookedAt ?? start) : now;
+  const cycle = Math.max(0, Math.floor((at.getTime() - start.getTime()) / len));
+  const startedAt = new Date(start.getTime() + cycle * len);
+  return { season, cycle, startedAt, endsAt: dates.nextAt ?? new Date(startedAt.getTime() + len) };
+}
+
+/** a pass's key in users.pass; cycle 0 is left out, like passes saved before cycles */
+const keyOf = (on: PassCycle): Pick<PassDoc, 'season' | 'cycle'> => (on.cycle > 0 ? { season: on.season, cycle: on.cycle } : { season: on.season });
+
+/** the stored pass when it's this one; another season or cycle (or none) counts as a fresh one */
+export const passIn = (doc: PassDoc | undefined, on: PassCycle): PassDoc =>
+  doc && doc.season === on.season && (doc.cycle ?? 0) === on.cycle ? doc : { ...keyOf(on), xp: 0, claimed: [] };
+
+/** what the app gets: the pass's dates, XP, and every tier with reached and claimed */
+export function passViewOf(doc: PassDoc | undefined, on: PassCycle): PassResponse {
+  const p = passIn(doc, on);
   const tier = passTierOf(p.xp);
-  const dates = rankedSeasonDates();
   const tiers = PASS_TIERS.map((reward, i) => ({ tier: i + 1, reward: { ...reward }, reached: i + 1 <= tier, claimed: p.claimed.includes(i + 1) }));
   return {
-    season,
-    startedAt: dates.startedAt?.toISOString() ?? null,
-    endsAt: dates.nextAt?.toISOString() ?? null,
+    season: on.season,
+    cycle: on.cycle,
+    startedAt: on.startedAt.toISOString(),
+    endsAt: on.endsAt.toISOString(),
     xp: Math.min(p.xp, PASS_TIERS.length * PASS_TIER_XP),
     tier,
     tiers,
@@ -27,29 +64,30 @@ export function passViewOf(doc: PassDoc | undefined, season: number): PassRespon
   };
 }
 
-/** the free season pass: XP from games that count, tiers claimed by tapping, started again by each new ranked season */
+/** the free season pass: XP from games that count, tiers claimed by tapping, started again by each new ranked season or pass cycle */
 export class SeasonPassService {
   constructor(
     private readonly cols: Collections,
     private readonly settings: SettingsService,
   ) {}
 
-  async get(userId: ObjectId): Promise<PassResponse> {
+  async get(userId: ObjectId, now = new Date()): Promise<PassResponse> {
     const user = await this.cols.users.findOne({ _id: userId }, { projection: { pass: 1 } });
     if (!user) throw new ApiError(404, 'User not found');
-    return passViewOf(user.pass, this.settings.rankedSeason);
+    return passViewOf(user.pass, this.on(now));
   }
 
-  /** adds pass XP in one atomic write; a pass from another season starts again from this XP */
-  async addXp(userId: ObjectId, xp: number): Promise<void> {
+  /** adds pass XP in one atomic write; a pass from another season or cycle starts again from this XP */
+  async addXp(userId: ObjectId, xp: number, now = new Date()): Promise<void> {
     if (!(xp > 0)) return;
-    const season = this.settings.rankedSeason;
-    const same = { $eq: [{ $ifNull: ['$pass.season', null] }, season] };
+    const on = this.on(now);
+    const key = keyOf(on);
+    const same = { $and: [{ $eq: [{ $ifNull: ['$pass.season', null] }, on.season] }, { $eq: [{ $ifNull: ['$pass.cycle', 0] }, on.cycle] }] };
     await this.cols.users.updateOne({ _id: userId }, [
       {
         $set: {
           pass: {
-            $cond: [same, { season, xp: { $add: [{ $ifNull: ['$pass.xp', 0] }, xp] }, claimed: { $ifNull: ['$pass.claimed', []] } }, { season, xp, claimed: [] }],
+            $cond: [same, { ...key, xp: { $add: [{ $ifNull: ['$pass.xp', 0] }, xp] }, claimed: { $ifNull: ['$pass.claimed', []] } }, { ...key, xp, claimed: [] }],
           },
         },
       },
@@ -57,11 +95,18 @@ export class SeasonPassService {
   }
 
   /** pays one reached, unclaimed tier; the checks are in the write itself, so two taps can't claim it twice */
-  async claim(userId: ObjectId, tier: number): Promise<PassClaimResponse> {
+  async claim(userId: ObjectId, tier: number, now = new Date()): Promise<PassClaimResponse> {
     const reward = Number.isInteger(tier) ? PASS_TIERS[tier - 1] : undefined;
     if (!reward) throw new ApiError(400, 'That tier is not on the pass');
-    const season = this.settings.rankedSeason;
-    const base: Filter<UserDoc> = { _id: userId, 'pass.season': season, 'pass.xp': { $gte: tier * PASS_TIER_XP }, 'pass.claimed': { $ne: tier } };
+    const on = this.on(now);
+    const base: Filter<UserDoc> = {
+      _id: userId,
+      'pass.season': on.season,
+      // cycle 0 is stored without one
+      'pass.cycle': on.cycle > 0 ? on.cycle : { $in: [0, null] },
+      'pass.xp': { $gte: tier * PASS_TIER_XP },
+      'pass.claimed': { $ne: tier },
+    };
     const write = (filter: Filter<UserDoc>, inc: Record<string, number>) =>
       this.cols.users.findOneAndUpdate(filter, { $push: { 'pass.claimed': tier }, $inc: inc } as UpdateFilter<UserDoc>, { returnDocument: 'after' });
 
@@ -84,17 +129,22 @@ export class SeasonPassService {
     } else {
       saved = await write(base, reward.kind === 'coins' ? { coins: reward.amount } : { 'stats.bonusXp': reward.amount });
     }
-    if (!saved) throw await this.whyNot(userId, tier, season);
+    if (!saved) throw await this.whyNot(userId, tier, on);
     if (got.kind === 'coins') coinLedger.add('pass', got.amount);
 
-    return { pass: passViewOf(saved.pass, season), got, shieldSwapped, user: toPublicUser(saved) };
+    return { pass: passViewOf(saved.pass, on), got, shieldSwapped, user: toPublicUser(saved) };
+  }
+
+  /** the pass on at `now` */
+  private on(now: Date): PassCycle {
+    return passCycleOf(this.settings.rankedSeason, rankedSeasonDates(), now);
   }
 
   /** the reason a claim didn't go through */
-  private async whyNot(userId: ObjectId, tier: number, season: number): Promise<ApiError> {
+  private async whyNot(userId: ObjectId, tier: number, on: PassCycle): Promise<ApiError> {
     const user = await this.cols.users.findOne({ _id: userId }, { projection: { pass: 1 } });
     if (!user) return new ApiError(404, 'User not found');
-    const p = passIn(user.pass, season);
+    const p = passIn(user.pass, on);
     if (p.claimed.includes(tier)) return new ApiError(409, 'You already claimed that tier');
     if (passTierOf(p.xp) < tier) return new ApiError(400, `Reach tier ${tier} first`);
     return new ApiError(409, 'The pass is busy right now, try again');

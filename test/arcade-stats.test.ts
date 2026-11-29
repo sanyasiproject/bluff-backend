@@ -56,6 +56,7 @@ describe.skipIf(!MONGO)('Fruit and Spikes stats (MongoDB)', () => {
       players: seats.map((s) => ({ userId: null, name: s.memberId, place: null, loser: false, kicked: false, won: false, bot: false, secret: null, ...s, stats: { ...zero, ...s.stats } })),
       awards: [],
       bets: [],
+      catches: [],
     };
     return store.games.save(record);
   }

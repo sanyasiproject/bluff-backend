@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { boxSpots, fairBoxes, freeCells, hitBy, makeBoxes, reachesOf, shieldedSpot, SPIKE_DIRS, SPIKES_HIT_SHARE, walk, type Cell, type Point } from '../src/games/spikes/arena.js';
 import { SPIKES_SHIFT_CALM_MS, SPIKES_SHIFT_MS, SPIKES_SHIFT_TRIES, SPIKES_SHIFT_WARN_MS, SpikesGame } from '../src/games/spikes/game.js';
-import { SPIKES_RADIUS, type BotLevel } from '../src/types.js';
+import { SPIKES_RADIUS, type BotLevel, type SpikeDir } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
 
 function rng(seed: number) {
@@ -152,7 +152,7 @@ describe('Spike Attack crate shifts', () => {
       g.boxes.splice(0, g.boxes.length, [2, 0], [2, 2], [2, 4]);
       Object.assign(g.reaches, reachesOf(5, g.boxes));
       g.pos.set('A', [1.5, 0.5]).set('B', [4.5, 4.5]);
-      const dirs = new Set<string>();
+      const dirs = new Set<SpikeDir>();
       for (let k = 0; k < 30; k++) {
         (g as unknown as { lastDirs: string[] }).lastDirs = [];
         g.warnings = [];

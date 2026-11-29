@@ -9,6 +9,7 @@ import { emptyHabits, HABIT_KEYS } from '../src/habits.js';
 import type { GameEvent, Habits } from '../src/models.js';
 import { Room } from '../src/rooms.js';
 import { RANKS, type BotLevel, type Card, type GameConfig, type Rank } from '../src/types.js';
+import { parseConfig } from '../src/validate.js';
 
 /** small seeded random numbers, so every run plays the same games */
 function seeded(seed: number): Rand {
@@ -22,7 +23,7 @@ function seeded(seed: number): Rand {
   };
 }
 
-const CONFIG: GameConfig = { game: 'bluff', decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false, handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert' };
+const CONFIG: GameConfig = parseConfig({ game: 'bluff', decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false, handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert' });
 const noPeek: Peek = () => null;
 const count = (cards: Card[], r: Rank) => cards.filter((c) => c.rank === r).length;
 

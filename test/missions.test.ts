@@ -20,6 +20,7 @@ import {
   type MissionsResponse,
   type PublicUser,
 } from '../src/types.js';
+import { parseConfig } from '../src/validate.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (a throwaway database is created and dropped)
 const MONGO = process.env.TEST_MONGODB_URI;
@@ -273,10 +274,10 @@ describe.skipIf(!MONGO)('missions (MongoDB)', () => {
     expect(away.has('d-friend2')).toBe(false);
   });
 
-  const CONFIG: GameConfig = {
+  const CONFIG: GameConfig = parseConfig({
     game: 'bluff', decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false,
     handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert', saza: false, secretLies: false,
-  };
+  });
   const zero = { bluffs: 0, caught: 0, goodCalls: 0, wrongCalls: 0, pickedUp: 0, plays: 0, chances: 0 };
   type Seat = Partial<GameRecordPlayer> & { memberId: string };
   /** a saved game's coin results by member id */
@@ -293,6 +294,7 @@ describe.skipIf(!MONGO)('missions (MongoDB)', () => {
       })),
       awards: [],
       bets: [],
+      catches: [],
     };
     return new Map((await store.games.save(record)).map((r) => [r.playerId, r] as [string, CoinResult]));
   }

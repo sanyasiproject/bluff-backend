@@ -130,7 +130,9 @@ describe('rang over sockets', () => {
     void created;
     for (let i = 0; i < 800 && me.state?.phase !== 'over'; i++) {
       await until(() => me.state!.phase === 'over' || (me.state!.turnId === me.state!.meId && !me.state!.rang!.auto), 20_000);
-      if (me.state!.phase === 'over') break;
+      // read afresh: the wait above can end the game
+      const now = me.state!;
+      if (now.phase === 'over') break;
       await step([me]);
     }
     expect(me.state!.phase).toBe('over');

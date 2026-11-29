@@ -245,7 +245,7 @@ describe('local runner: refused moves', () => {
 
   it('a bot seat never takes a move from the phone', async () => {
     const r = createLocalGame('gomoku', {}, seatsOf(1, 1), { speed: 0 });
-    expect(() => r.move('b1', { kind: 'gomoku', move: { type: 'stone', at: 0 } } as PluggedMove)).toThrow(/computer/);
+    expect(() => r.move('b1', { kind: 'gomoku', move: { type: 'place', at: 0 } })).toThrow(/computer/);
   });
 
   it('checks seats and options like a room start', () => {
@@ -265,12 +265,12 @@ describe('local runner: refused moves', () => {
 
 describe('local runner: bots, levels and save', () => {
   it('each bot seat plays at its own level', async () => {
-    const seen: BotLevel[] = [];
+    const seen: string[] = [];
     const r = createLocalGame('dots', { size: 4 }, [{ id: 'p', name: 'P' }, { id: 'n', name: 'N', bot: 'normal' }, { id: 'x', name: 'X', bot: 'expert' }], { speed: 0 });
     const mod = localModuleOf('dots');
     const orig = mod.botMove;
     mod.botMove = (g, id, level, rand) => {
-      seen.push(`${id}:${level}` as BotLevel);
+      seen.push(`${id}:${level}`);
       return orig(g, id, level, rand);
     };
     try {

@@ -4,8 +4,9 @@ import { GameError } from '../src/game.js';
 import type { GameEvent } from '../src/models.js';
 import { Room } from '../src/rooms.js';
 import type { Card, GameConfig, Rank, Suit } from '../src/types.js';
+import { parseConfig } from '../src/validate.js';
 
-const CONFIG: GameConfig = {
+const CONFIG: GameConfig = parseConfig({
   game: 'crazy7',
   decks: 1,
   bluffRule: 'one',
@@ -16,7 +17,7 @@ const CONFIG: GameConfig = {
   handSize: 7,
   maxPicks: 1,
   stack7: true,
-};
+});
 
 const c = (rank: Rank, suit: Suit, d = 1): Card => ({ id: `${rank}${suit}${d}`, rank, suit });
 
@@ -37,6 +38,8 @@ function table(hands: Record<string, Card[]>, pile: Card[], turn: string, opts: 
     atRisk: null,
     over: false,
     places: [],
+    wish: null,
+    dir: 1,
   });
 }
 

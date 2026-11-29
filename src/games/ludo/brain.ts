@@ -1,4 +1,4 @@
-import { LUDO_BASE, LUDO_HOME, LUDO_LAST_RING, LUDO_RING, ludoIsSafe, ludoRingOf, type BotLevel, type LudoMoveInput, type LudoSeat } from '../../types.js';
+import { LUDO_BASE, LUDO_HOME, LUDO_LAST_RING, LUDO_RING, ludoIsSafe, ludoJodaAt, ludoRingOf, type BotLevel, type LudoMoveInput, type LudoSeat } from '../../types.js';
 import type { LudoGame } from './game.js';
 
 type Rand = () => number;
@@ -17,11 +17,15 @@ interface MoveFacts {
   lane: boolean;
   safe: boolean;
   open: boolean;
-  /** chance of being knocked off before / after the move (0..1) */
+  /** chance of being knocked off before / after the move (0..1); a goti in a joda is safe */
   riskBefore: number;
   riskAfter: number;
   /** a partner's goti under threat from a goti this move knocks off */
   savesPartner: boolean;
+  /** joda: risk lifted off my lone goti on the landing square, now paired */
+  guards: number;
+  /** joda: risk put on the goti left alone when this move breaks a pair */
+  exposes: number;
 }
 
 /** chance an opponent lands on this ring square next turn: 1/6 for each goti 1..6 behind, 1/36 for 7..12 (a 6 first); deep: count the 6+n ones too */
@@ -62,6 +66,8 @@ function factsOf(g: LudoGame, id: string, seat: LudoSeat, token: number, roll: n
   if (ring !== null && !ludoIsSafe(ring)) {
     for (const s of g.seats) {
       if (s.playerId === seat.playerId || g.partnerOf(seat.playerId) === s.playerId) continue;
+      // a joda can't be cut by one goti: never a kill
+      if (g.joda && ludoJodaAt(s, ring)) continue;
       s.tokens.forEach((q, k) => {
         if (ludoRingOf(s.color, q) !== ring) return;
         victims.push(q);
@@ -81,6 +87,12 @@ function factsOf(g: LudoGame, id: string, seat: LudoSeat, token: number, roll: n
     });
   }
   const fromRing = ludoRingOf(seat.color, from);
+  // joda: a paired goti is safe; pairing up shields a lone goti, breaking a pair exposes the one left
+  const after = g.joda ? { color: seat.color, tokens: seat.tokens.map((p, k) => (k === token ? to : p)) } : null;
+  const inPair = after !== null && fromRing !== null && ludoJodaAt(seat, fromRing);
+  const makesPair = after !== null && ring !== null && ludoJodaAt(after, ring);
+  const guards = makesPair && !ludoJodaAt(seat, ring) ? riskAt(g, seat.playerId, ring, deep, knocked) : 0;
+  const exposes = inPair && !ludoJodaAt(after, fromRing) ? riskAt(g, seat.playerId, fromRing, deep) : 0;
   return {
     token,
     from,
@@ -90,9 +102,11 @@ function factsOf(g: LudoGame, id: string, seat: LudoSeat, token: number, roll: n
     lane: from <= LUDO_LAST_RING && to > LUDO_LAST_RING,
     safe: ring !== null && ludoIsSafe(ring),
     open: from <= LUDO_BASE,
-    riskBefore: fromRing === null ? 0 : riskAt(g, seat.playerId, fromRing, deep),
-    riskAfter: ring === null ? 0 : riskAt(g, seat.playerId, ring, deep, knocked),
+    riskBefore: fromRing === null || inPair ? 0 : riskAt(g, seat.playerId, fromRing, deep),
+    riskAfter: ring === null || makesPair ? 0 : riskAt(g, seat.playerId, ring, deep, knocked),
     savesPartner,
+    guards,
+    exposes,
   };
 }
 
@@ -106,6 +120,9 @@ function hardScore(f: MoveFacts, locked: boolean): number {
   if (f.open) n += 20;
   if (f.riskBefore > 0) n += 18;
   if (f.riskAfter > 0) n -= 22;
+  // joda: shielding a lone goti is like escaping danger, leaving one alone like stepping into it
+  if (f.guards > 0) n += 18;
+  if (f.exposes > 0) n -= 22;
   return n + f.to / 10;
 }
 
@@ -117,6 +134,7 @@ function preyAt(g: LudoGame, side: string, ring: number): number {
     for (const q of s.tokens) {
       const r = ludoRingOf(s.color, q);
       if (r === null || ludoIsSafe(r)) continue;
+      if (g.joda && ludoJodaAt(s, r)) continue;
       const d = (r - ring + LUDO_RING) % LUDO_RING;
       if (d >= 1 && d <= 6) n += (q + 15) / 6;
     }
@@ -139,6 +157,8 @@ function expertScore(g: LudoGame, f: MoveFacts, seat: LudoSeat, locked: boolean,
   if (f.open) n += onBoard === 0 ? w[4] : w[5];
   n += f.riskBefore * (from + w[6]) * w[7];
   n -= f.riskAfter * (f.to + w[6]) * w[7];
+  n += f.guards * (f.to + w[6]) * w[7];
+  n -= f.exposes * (from + w[6]) * w[7];
   const ring = ludoRingOf(seat.color, f.to);
   if (ring !== null && f.riskAfter < 0.3) n += preyAt(g, seat.playerId, ring) * w[8];
   if (f.savesPartner) n += 15;

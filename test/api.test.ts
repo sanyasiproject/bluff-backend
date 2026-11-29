@@ -21,6 +21,7 @@ import type {
   RoomView,
   ServerInfo,
 } from '../src/types.js';
+import { parseConfig } from '../src/validate.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (a throwaway database is created and dropped)
 const MONGO = process.env.TEST_MONGODB_URI;
@@ -509,19 +510,20 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     const reg = await register('ladder_l');
     await noMissionPay('ladder_l');
     const userId = reg.body.user.id as string;
-    const zero = { bluffs: 0, caught: 0, goodCalls: 0, wrongCalls: 0, pickedUp: 0 };
+    const zero = { bluffs: 0, caught: 0, goodCalls: 0, wrongCalls: 0, pickedUp: 0, plays: 0, chances: 0 };
     const game = (seconds: number): GameRecord => ({
       roomCode: 'LADR',
-      config: { decks: 1, bluffRule: 'one', stake: 0 },
+      config: parseConfig({ decks: 1, bluffRule: 'one', stake: 0 }),
       status: 'finished',
       startedAt: new Date(Date.now() - seconds * 1000),
       endedAt: new Date(),
       players: [
-        { memberId: 'm1', userId, name: 'ladder_l', place: 1, loser: false, kicked: false, won: true, stats: zero },
-        { memberId: 'm2', userId: null, name: 'Guest', place: null, loser: true, kicked: false, won: false, stats: zero },
+        { memberId: 'm1', userId, name: 'ladder_l', place: 1, loser: false, kicked: false, won: true, bot: false, stats: zero, secret: null },
+        { memberId: 'm2', userId: null, name: 'Guest', place: null, loser: true, kicked: false, won: false, bot: false, stats: zero, secret: null },
       ],
       awards: [],
       bets: [],
+      catches: [],
     });
     const save = async (seconds: number) => new Map((await store.games.save(game(seconds))).map((r) => [r.playerId, r]));
 
@@ -544,7 +546,7 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
   it('plays a staked 2v2 with a bet: the team splits the pot and the bet is paid', async () => {
     const regs = [];
     for (const u of ['team_a1', 'team_b1', 'team_a2', 'team_b2']) regs.push(await register(u, 'secret-pass-1', u));
-    const people = [];
+    const people: Client[] = [];
     for (const r of regs) people.push(await socketClient(r.body.token));
     const { code } = await send(people[0], 'room:create', {});
     for (const p of people.slice(1)) await send(p, 'room:join', { code });
@@ -1003,18 +1005,19 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     const zero = { bluffs: 0, caught: 0, goodCalls: 0, wrongCalls: 0, pickedUp: 0, plays: 0, chances: 0 };
     const game = (won: boolean, bets: GameRecord['bets'] = []): GameRecord => ({
       roomCode: 'BOTS',
-      config: { decks: 1, bluffRule: 'one', stake: 100, peeks: 0, bets: true, teams: false },
+      config: parseConfig({ decks: 1, bluffRule: 'one', stake: 100, peeks: 0, bets: true, teams: false }),
       status: 'finished',
       startedAt: new Date(Date.now() - 90_000),
       endedAt: new Date(),
       players: [
-        { memberId: 'me', userId, name: 'bot_fan', place: won ? 1 : null, loser: !won, kicked: false, won, bot: false, stats: zero },
+        { memberId: 'me', userId, name: 'bot_fan', place: won ? 1 : null, loser: !won, kicked: false, won, bot: false, stats: zero, secret: null },
         ...['b1', 'b2', 'b3'].map((id, i) => ({
-          memberId: id, userId: null, name: `Bot${i}`, place: !won && i === 0 ? 1 : null, loser: false, kicked: false, won: !won && i === 0, bot: true, stats: zero,
+          memberId: id, userId: null, name: `Bot${i}`, place: !won && i === 0 ? 1 : null, loser: false, kicked: false, won: !won && i === 0, bot: true, stats: zero, secret: null,
         })),
       ],
       awards: [],
       bets,
+      catches: [],
     });
     const mine = async (record: GameRecord) => (await store.games.save(record)).find((r) => r.playerId === 'me')!;
     // 1 person + 3 bots at 100: a win pays 100 in and takes 400
@@ -1084,13 +1087,14 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     const habits = { ...emptyHabits(), followPlays: 5, followLies: 3, lies: 4, lieCards: 6, slotLast: 2, fakeLast: 2, overPlays: 2, overLies: 1, botCalls: 3, heldKept: 1 };
     const record = (status: GameRecord['status'], game: 'bluff' | 'crazy7' = 'bluff'): GameRecord => ({
       roomCode: 'HABT',
-      config: { game, decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false, handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert' },
+      config: parseConfig({ game, decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false, handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert' }),
       status,
       startedAt: new Date(Date.now() - 90_000),
       endedAt: new Date(),
-      players: [{ memberId: 'me', userId, name: 'habit_hal', place: null, loser: false, kicked: false, won: false, bot: false, stats: { ...zero, habits } }],
+      players: [{ memberId: 'me', userId, name: 'habit_hal', place: null, loser: false, kicked: false, won: false, bot: false, stats: { ...zero, habits }, secret: null }],
       awards: [],
       bets: [],
+      catches: [],
     });
     // a stopped game's plays count too; Crazy 7 says nothing about Bluff habits
     await store.games.save(record('ended_early'));

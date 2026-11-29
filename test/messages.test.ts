@@ -3,10 +3,22 @@ import { io as connect, type Socket } from 'socket.io-client';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MessageDoc } from '../src/db/documents.js';
+import { connectMongo } from '../src/db/mongo.js';
 import { createBluffServer } from '../src/server.js';
 import { DM_KEEP } from '../src/services/messages.js';
 import { createStore, type Store } from '../src/services/store.js';
-import { DM_MAX_LENGTH, DM_PAGE_SIZE, type DirectMessage, type DmHistoryResponse, type DmReadEvent, type DmUnreadResponse, type PublicUser } from '../src/types.js';
+import {
+  DM_KEEP_DAYS,
+  DM_MAX_LENGTH,
+  DM_PAGE_SIZE,
+  type DirectMessage,
+  type DmClearedEvent,
+  type DmDeletedEvent,
+  type DmHistoryResponse,
+  type DmReadEvent,
+  type DmUnreadResponse,
+  type PublicUser,
+} from '../src/types.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (a throwaway database is created and dropped)
 const MONGO = process.env.TEST_MONGODB_URI;
@@ -176,4 +188,86 @@ describe.skipIf(!MONGO)('private messages (MongoDB)', () => {
     await api().post(`/api/friends/${a.id}/messages/read`).set(bearer(b.token));
     for (const e of await Promise.all(reads)) expect(e).toEqual({ reader: b.id, other: a.id });
   });
+
+  const unsend = (me: Account | null, other: Account, id: string) => {
+    const req = api().post(`/api/friends/${other.id}/messages/${id}/delete`);
+    return me ? req.set(bearer(me.token)) : req;
+  };
+
+  it('only the sender can delete a message, and it goes for both', async () => {
+    const [a, b, c] = [await account(), await account(), await account()];
+    await befriend(a, b);
+    await befriend(c, b);
+    const oops = (await send(a, b, 'oops')).body.message as DirectMessage;
+    const keep = (await send(a, b, 'keep me')).body.message as DirectMessage;
+    const theirs = await unsend(b, a, oops.id);
+    expect(theirs.status).toBe(403);
+    expect(theirs.body.error).toBe('You can only delete your own messages');
+    // someone else's chat, or a chat with someone who isn't a friend: nothing there to delete
+    expect((await unsend(c, b, oops.id)).status).toBe(404);
+    expect((await unsend(a, c, oops.id)).status).toBe(404);
+    expect((await unsend(a, b, 'nope')).status).toBe(400);
+    expect((await unsend(null, b, oops.id)).status).toBe(401);
+    expect((await unsend(a, b, oops.id)).status).toBe(204);
+    expect((await history(a, b)).messages.map((m) => m.id)).toEqual([keep.id]);
+    expect((await history(b, a)).messages.map((m) => m.id)).toEqual([keep.id]);
+    const again = await unsend(a, b, oops.id);
+    expect(again.status).toBe(404);
+    expect(again.body.error).toBe('That message was already deleted');
+  });
+
+  it('a deleted message goes live from both sides and stops counting as unread', async () => {
+    const [a, b] = [await account(), await account()];
+    await befriend(a, b);
+    const [a1, b1] = [await phone(a), await phone(b)];
+    const sent = (await send(a, b, 'take it back')).body.message as DirectMessage;
+    expect((await unread(b)).total).toBe(1);
+    const gone = [next<DmDeletedEvent>(a1, 'dm:deleted'), next<DmDeletedEvent>(b1, 'dm:deleted')];
+    expect((await unsend(a, b, sent.id)).status).toBe(204);
+    for (const e of await Promise.all(gone)) expect(e).toEqual({ id: sent.id, from: a.id, to: b.id });
+    expect(await unread(b)).toEqual({ total: 0, byFriend: {} });
+    expect((await history(b, a)).messages).toEqual([]);
+  });
+
+  it('unfriending deletes the whole chat both ways and tells both apps', async () => {
+    const [a, b, c] = [await account(), await account(), await account()];
+    await befriend(a, b);
+    await befriend(c, a);
+    await send(a, b, 'to b');
+    await send(b, a, 'to a');
+    await send(c, a, 'from c');
+    const [a1, b1] = [await phone(a), await phone(b)];
+    const cleared = [next<DmClearedEvent>(a1, 'dm:cleared'), next<DmClearedEvent>(b1, 'dm:cleared')];
+    expect((await api().post(`/api/friends/${a.id}/remove`).set(bearer(b.token))).status).toBe(204);
+    for (const e of await Promise.all(cleared)) expect(e).toEqual({ by: b.id, other: a.id });
+    const messages = raw.db(DB).collection<MessageDoc>('messages');
+    expect(await messages.countDocuments({ pair: [a.id, b.id].sort().join('_') })).toBe(0);
+    expect(await messages.countDocuments({ pair: [a.id, c.id].sort().join('_') })).toBe(1);
+    // friends again: a fresh, empty chat
+    await befriend(b, a);
+    expect((await history(a, b)).messages).toEqual([]);
+  });
+
+  it('MongoDB expires messages after DM_KEEP_DAYS', async () => {
+    const indexes = await raw.db(DB).collection('messages').indexes();
+    const ttl = indexes.filter((i) => JSON.stringify(i.key) === JSON.stringify({ at: 1 }));
+    expect(ttl).toHaveLength(1);
+    expect(ttl[0].expireAfterSeconds).toBe(DM_KEEP_DAYS * 86_400);
+  });
+
+  it('an older expiry on the at index is changed at start, not a failed start', async () => {
+    // an index from an earlier keep time, and a plain one with no expiry
+    for (const [i, expiry] of [60, undefined].entries()) {
+      const db = `${DB}_ttl${i}`;
+      await raw.db(db).collection('messages').createIndex({ at: 1 }, expiry === undefined ? {} : { expireAfterSeconds: expiry });
+      const conn = await connectMongo(MONGO!, { db, users: 'users', sessions: 'sessions', games: 'games', audit: 'audit_log', friends: 'friends', settings: 'settings' });
+      try {
+        const at = (await raw.db(db).collection('messages').indexes()).find((x) => x.name === 'at_1');
+        expect(at?.expireAfterSeconds).toBe(DM_KEEP_DAYS * 86_400);
+      } finally {
+        await conn.client.close();
+        await raw.db(db).dropDatabase();
+      }
+    }
+  }, 30_000);
 });

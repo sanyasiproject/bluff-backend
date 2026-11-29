@@ -5,8 +5,9 @@ import { Crazy7Game } from '../src/crazy7/game.js';
 import { Crazy7Memory } from '../src/crazy7/memory.js';
 import type { GameEvent } from '../src/models.js';
 import type { GameConfig } from '../src/types.js';
+import { parseConfig } from '../src/validate.js';
 
-const BASE: GameConfig = {
+const BASE: GameConfig = parseConfig({
   game: 'crazy7',
   decks: 1,
   bluffRule: 'one',
@@ -17,7 +18,7 @@ const BASE: GameConfig = {
   handSize: 7,
   maxPicks: 1,
   stack7: true,
-};
+});
 
 /** the table as one seat sees it: the same fields Room.view sends, nothing hidden */
 function viewFor(g: Crazy7Game, id: string): SeatView {
@@ -43,6 +44,9 @@ function viewFor(g: Crazy7Game, id: string): SeatView {
       missed: [...g.missed],
       atRisk: g.atRisk,
       last: g.last ? { ...g.last } : null,
+      turn: g.turnSeq,
+      topBy: g.topBy,
+      auto: g.autoDue,
       wish: g.wish,
       dir: g.dir,
     },
@@ -224,6 +228,8 @@ describe('crazy 7 bots', () => {
     const other = Crazy7Game.fromState(s);
     other.last = g.last;
     other.moveSeq = g.moveSeq;
+    other.turnSeq = g.turnSeq;
+    other.topBy = g.topBy;
     const after = viewFor(other, 'a');
     expect(after).toEqual(before);
     const second = think({ view: after, mem, me, rand: seededRand(42), budgetMs: 1000, maxPlayouts: 12 });

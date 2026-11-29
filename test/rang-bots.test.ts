@@ -46,6 +46,10 @@ function viewFor(g: RangGame, id: string): RangSeatView {
       deckCount: g.deck.length,
       dir: g.dir,
       penalty: g.penalty,
+      // Room.view splits it into the +2/+4 cards; the bots never read it
+      chain: g.penalty > 0 ? [g.penalty] : [],
+      msLeft: g.endsAt !== null && !g.over ? Math.max(0, g.endsAt - Date.now()) : null,
+      timedOut: g.timedOut,
       picks: g.picks,
       maxPicks: g.maxPicks(),
       playable: g.playable(id).map((c) => c.id),

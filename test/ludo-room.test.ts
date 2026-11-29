@@ -32,7 +32,9 @@ describe('Ludo in a room', () => {
       expect(v.watch).toBeNull();
       expect(v.players.every((p) => p.cardCount === 0)).toBe(true);
     }
-    const lv = views[0].plugged!.ludo;
+    const board = views[0].plugged;
+    if (board?.kind !== 'ludo') throw new Error('no Ludo board');
+    const lv = board.ludo;
     expect(lv.seats.map((s) => s.playerId)).toEqual(people.map((p) => p.id));
     expect(lv.turnId).toBe(views[0].turnId);
     expect(lv.movable).toEqual([]);

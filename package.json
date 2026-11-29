@@ -13,7 +13,7 @@
     "build": "tsc -p tsconfig.json && node tools/build-dict.mjs",
     "start": "node --max-old-space-size=256 --max-semi-space-size=8 dist/index.js",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json"
   },
   "dependencies": {
     "express": "^4.22.3",

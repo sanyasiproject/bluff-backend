@@ -90,7 +90,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     presets: new PresetService(cols),
     chess: new ChessService(cols, client),
     liveRooms,
-    adminStats: new AdminStatsService(cols, liveRooms),
+    adminStats: new AdminStatsService(cols, liveRooms, Date.now, client.db(names.db)),
     gameStats,
     economy: new EconomyService(cols),
     close: async () => {

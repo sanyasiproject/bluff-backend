@@ -165,6 +165,7 @@ describe.skipIf(!MONGO)('streaks and the daily spin (MongoDB)', () => {
         })),
         awards: [],
         bets: [],
+        catches: [],
       };
       return new Map((await store.games.save(record)).map((r) => [r.playerId, r.winStreak]));
     };

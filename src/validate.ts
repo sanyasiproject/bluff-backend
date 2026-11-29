@@ -363,3 +363,9 @@ export function parseBefore(value: unknown): Date | undefined {
   if (Number.isNaN(at.getTime())) throw new GameError('Invalid time');
   return at;
 }
+
+/** a private message's id (MongoDB ObjectId, 24 hex chars) */
+export function parseMessageId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-f0-9]{24}$/.test(value)) throw new GameError('Invalid message');
+  return value;
+}

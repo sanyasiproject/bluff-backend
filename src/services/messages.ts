@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
 import type { Collections, MessageDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
-import { DM_PAGE_SIZE, type DirectMessage, type DmHistoryResponse, type DmUnreadResponse } from '../types.js';
+import { DM_PAGE_SIZE, type DirectMessage, type DmDeletedEvent, type DmHistoryResponse, type DmUnreadResponse } from '../types.js';
 import type { FriendService } from './friends.js';
 
 /** messages kept per pair; older ones are deleted as new ones arrive */
@@ -55,6 +55,23 @@ export class MessageService {
       { $set: { read: true } },
     );
     return res.modifiedCount;
+  }
+
+  /** deletes my own message for both of us; only its sender may */
+  async unsend(me: string, friendId: string, messageId: string): Promise<DmDeletedEvent> {
+    const _id = new ObjectId(messageId);
+    const pair = pairOf(me, friendId);
+    const res = await this.cols.messages.deleteOne({ _id, pair, from: new ObjectId(me) });
+    if (res.deletedCount === 0) {
+      const theirs = await this.cols.messages.countDocuments({ _id, pair }, { limit: 1 });
+      throw theirs > 0 ? new ApiError(403, 'You can only delete your own messages') : new ApiError(404, 'That message was already deleted');
+    }
+    return { id: messageId, from: me, to: friendId };
+  }
+
+  /** deletes every message between two accounts, both ways; returns how many */
+  async clearChat(a: string, b: string): Promise<number> {
+    return (await this.cols.messages.deleteMany({ pair: pairOf(a, b) })).deletedCount;
   }
 
   /** unread counts, only from people who are still friends */

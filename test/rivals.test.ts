@@ -20,6 +20,7 @@ import {
   type RivalRecord,
   type Suit,
 } from '../src/types.js';
+import { parseConfig } from '../src/validate.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (a throwaway database is created and dropped)
 const MONGO = process.env.TEST_MONGODB_URI;
@@ -52,10 +53,10 @@ describe('rival tags', () => {
   });
 });
 
-const CONFIG: GameConfig = {
+const CONFIG: GameConfig = parseConfig({
   game: 'bluff', decks: 1, bluffRule: 'all', stake: 0, peeks: 0, bets: false, teams: false,
   handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert', saza: false, secretLies: false, ranked: false,
-};
+});
 
 let seq = 0;
 const card = (rank: Rank, suit: Suit = 'S'): Card => ({ id: `${rank}${suit}${++seq}`, rank, suit });

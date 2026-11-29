@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computeAwards } from '../src/awards.js';
 import { Game } from '../src/game.js';
 import type { Card, GameConfig, Rank, Suit } from '../src/types.js';
+import { parseConfig } from '../src/validate.js';
 
 let seq = 0;
 const card = (rank: Rank, suit: Suit = 'S'): Card => ({ id: `${rank}${suit}${++seq}`, rank, suit });
@@ -11,7 +12,7 @@ const ids = (...cards: Card[]) => cards.map((c) => c.id);
 const keepOrder = (max: number) => max - 1;
 
 function setup(players: string[], hands: Record<string, Card[]>, config: Partial<GameConfig> = {}) {
-  const game = new Game(players, { decks: 1, bluffRule: 'all', stake: 0, peeks: 0, bets: false, teams: false, ...config }, keepOrder);
+  const game = new Game(players, { ...parseConfig({ decks: 1, bluffRule: 'all', stake: 0, peeks: 0, bets: false, teams: false }), ...config }, keepOrder);
   for (const p of players) game.hands.set(p, hands[p] ?? []);
   game.turnId = players[0];
   return game;
@@ -20,21 +21,21 @@ function setup(players: string[], hands: Record<string, Card[]>, config: Partial
 describe('dealing', () => {
   it('deals all 52 cards, extras going to the first seats', () => {
     const players = ['a', 'b', 'c', 'd', 'e'];
-    const g = new Game(players, { decks: 1, bluffRule: 'all' });
+    const g = new Game(players, parseConfig({ decks: 1, bluffRule: 'all' }));
     expect(players.map((p) => g.hand(p).length)).toEqual([11, 11, 10, 10, 10]);
     expect(new Set([...g.hands.values()].flat().map((c) => c.id)).size).toBe(52);
     expect(players).toContain(g.turnId);
   });
 
   it('deals 104 cards with two decks', () => {
-    const g = new Game(['a', 'b', 'c'], { decks: 2, bluffRule: 'one' });
+    const g = new Game(['a', 'b', 'c'], parseConfig({ decks: 2, bluffRule: 'one' }));
     expect(['a', 'b', 'c'].map((p) => g.hand(p).length)).toEqual([35, 35, 34]);
     expect(new Set([...g.hands.values()].flat().map((c) => c.id)).size).toBe(104);
   });
 
   it('needs 2 to 5 players', () => {
-    expect(() => new Game(['a'], { decks: 1, bluffRule: 'all' })).toThrow('Need 2 to 5 players');
-    expect(() => new Game(['a', 'b', 'c', 'd', 'e', 'f'], { decks: 1, bluffRule: 'all' })).toThrow('Need 2 to 5');
+    expect(() => new Game(['a'], parseConfig({ decks: 1, bluffRule: 'all' }))).toThrow('Need 2 to 5 players');
+    expect(() => new Game(['a', 'b', 'c', 'd', 'e', 'f'], parseConfig({ decks: 1, bluffRule: 'all' }))).toThrow('Need 2 to 5');
   });
 });
 
@@ -392,7 +393,7 @@ describe('2v2 teams', () => {
   });
 
   it('needs 4 players; End game crowns 1st place\'s team; removing a player stops the game', () => {
-    expect(() => new Game(['a', 'b', 'c'], { decks: 1, bluffRule: 'all', stake: 0, peeks: 0, bets: false, teams: true })).toThrow(
+    expect(() => new Game(['a', 'b', 'c'], parseConfig({ decks: 1, bluffRule: 'all', stake: 0, peeks: 0, bets: false, teams: true }))).toThrow(
       'exactly 4',
     );
     const q = card('Q');

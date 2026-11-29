@@ -2011,6 +2011,8 @@ export interface AdminStats {
     topGames7d: { kind: GameKind; games: number }[];
     chessRated7d: number;
   };
+  /** database space against the free plan, read with the database part; older servers leave it out (shown as unknown) */
+  space?: AdminDbSpace;
   server: {
     startedAt: string;
     uptimeSec: number;
@@ -2033,6 +2035,37 @@ export interface AdminStats {
 export const ADMIN_STATS_CACHE_SEC = 60;
 /** days in the admin Stats chart */
 export const ADMIN_STATS_DAYS = 14;
+
+/** the free MongoDB plan's room for data + indexes (MB): the admin space meter's limit */
+export const DB_SPACE_LIMIT_MB = 512;
+/** the space meter turns to the warning colour above this share of the limit (%) */
+export const DB_SPACE_WARN_PCT = 80;
+
+/** admin Stats: one collection's share of the database space */
+export interface AdminCollectionSpace {
+  name: string;
+  /** data + index bytes */
+  bytes: number;
+}
+
+/** admin Stats: how full the database is (MongoDB dbStats, bytes) */
+export interface AdminDbSpace {
+  /** DB_SPACE_LIMIT_MB in bytes */
+  limitBytes: number;
+  /** null when the server refused dbStats (permissions or plan limits): shown as unknown */
+  stats: {
+    /** dataBytes + indexBytes: what the free plan counts */
+    usedBytes: number;
+    dataBytes: number;
+    indexBytes: number;
+    /** on disk, compressed */
+    storageBytes: number;
+    /** documents in every collection */
+    objects: number;
+  } | null;
+  /** the biggest collections by data + index bytes, most first; null when the server refused per-collection stats */
+  top: AdminCollectionSpace[] | null;
+}
 
 export interface FriendView {
   id: string;
@@ -2387,6 +2420,8 @@ export interface ReplayResponse extends GameReplay {
 export const DM_MAX_LENGTH = 300;
 /** messages per history page */
 export const DM_PAGE_SIZE = 50;
+/** days a private message is kept; MongoDB deletes older ones by itself (TTL index on messages.at) */
+export const DM_KEEP_DAYS = 180;
 
 /** one private message; also the socket event `dm`, sent to both people's open apps */
 export interface DirectMessage {
@@ -2419,7 +2454,22 @@ export interface DmReadEvent {
   other: string;
 }
 
-// ---------- season pass: a free reward track for the ranked season now on, claimed tier by tier ----------
+/** socket event `dm:deleted`, sent to both people: the sender deleted this message for both of them */
+export interface DmDeletedEvent {
+  id: string;
+  /** the sender */
+  from: string;
+  to: string;
+}
+
+/** socket event `dm:cleared`, sent to both people: the friendship ended, so every message between them was deleted */
+export interface DmClearedEvent {
+  /** who removed the friendship */
+  by: string;
+  other: string;
+}
+
+// ---------- season pass: a free reward track for the ranked season now on (its own cycles while none is booked), claimed tier by tier ----------
 
 /** pass XP from one game that counts (both games), a win on top, and each daily or weekly mission it finished */
 export const PASS_XP = { game: 20, win: 20, mission: 30 } as const;
@@ -2427,6 +2477,8 @@ export const PASS_XP = { game: 20, win: 20, mission: 30 } as const;
 export const PASS_TIER_XP = 100;
 /** coins given instead of a Rank Shield tier when the player already holds MAX_SHIELDS */
 export const PASS_SHIELD_COINS = 750;
+/** with no ranked season booked the pass runs back-to-back cycles this many days long from the season's start, a season's usual month */
+export const PASS_CYCLE_DAYS = SEASON_REMIND_DAY + SEASON_START_DELAY_DAYS;
 
 /** one tier's reward: coins, bonus level XP, or one Rank Shield (amount 1) */
 export interface PassReward {
@@ -2482,12 +2534,14 @@ export interface PassTierView {
 
 /** GET /api/me/pass */
 export interface PassResponse {
-  /** the ranked season the pass runs for; a new season starts it again */
+  /** the ranked season the pass runs in; a new season starts it again */
   season: number;
-  /** ISO times the season started and the next one starts (null when not known or not booked) */
+  /** the pass's cycle in that season: 0 from the season's start, then one more every PASS_CYCLE_DAYS while no season is booked; a new cycle starts the pass again (missing from older servers) */
+  cycle?: number;
+  /** ISO times this pass started and ends: a booked season's start, else its cycle's end (older servers: null until a season is booked) */
   startedAt: string | null;
   endsAt: string | null;
-  /** pass XP this season */
+  /** pass XP in this pass */
   xp: number;
   /** tiers reached */
   tier: number;
@@ -2695,6 +2749,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
         { value: 'master', label: 'Master', hint: 'No way home before your first kill' },
       ] },
       { id: 'time', label: 'Time', default: 5, when: { id: 'mode', value: 'timed' }, choices: [{ value: 5, label: '5 min' }, { value: 10, label: '10 min' }] },
+      { id: 'joda', label: 'Joda', default: false, choices: [{ value: false, label: 'Off', hint: 'Two gotis on one square can still be cut' }, { value: true, label: 'On', hint: "Two of one colour on a square can't be cut" }] },
     ] },
   { kind: 'snakes', name: 'Saanp Seedhi', emoji: '🐍', tagline: 'Climb the ladders, dodge the snakes', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#43a047', '#f9a825'],
     options: [
@@ -2830,6 +2885,13 @@ export const ludoStartOf = (c: LudoColor): number => LUDO_COLORS.indexOf(c) * 13
 export const ludoRingOf = (c: LudoColor, progress: number): number | null =>
   progress >= 0 && progress <= LUDO_LAST_RING ? (ludoStartOf(c) + progress) % LUDO_RING : null;
 export const ludoIsSafe = (ring: number): boolean => (LUDO_SAFE_RING as readonly number[]).includes(ring);
+/** joda house rule (opts.joda): 2+ of one seat's gotis on a plain ring square, which a single rival goti can't cut */
+export function ludoJodaAt(seat: Pick<LudoSeat, 'color' | 'tokens'>, ring: number): boolean {
+  if (ludoIsSafe(ring)) return false;
+  let n = 0;
+  for (const p of seat.tokens) if (ludoRingOf(seat.color, p) === ring) n++;
+  return n >= 2;
+}
 
 /** the 15×15 board: [col, row], row 0 at the top. The ring, starting at red's start square */
 export const LUDO_RING_CELLS: readonly [number, number][] = [
@@ -2944,6 +3006,8 @@ export interface LudoView {
   teams: [string[], string[]] | null;
   /** every kill so far, oldest first, for the game-over kill recap */
   kills: { by: string; victim: string; at: number }[];
+  /** the joda house rule is on (missing from older servers) */
+  joda?: boolean;
 }
 
 /** Ludo stats counters kept per account in stats.perGame.ludo */

@@ -50,6 +50,8 @@ function crazy7(hands: Record<string, Card[]>, pile: Card[], turn: string, deck:
     atRisk: null,
     over: false,
     places: [],
+    wish: null,
+    dir: 1,
   });
 }
 

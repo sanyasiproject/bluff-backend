@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net';
-import { MongoClient, ObjectId } from 'mongodb';
+import { MongoClient, ObjectId, type Document } from 'mongodb';
 import { io as connect, type Socket } from 'socket.io-client';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -8,14 +8,35 @@ import { connectMongo, type MongoConnection } from '../src/db/mongo.js';
 import type { LiveRoomsCollection } from '../src/persist/types.js';
 import { createBluffServer } from '../src/server.js';
 import { AdminStatsService } from '../src/services/adminStats.js';
+import { readDbSpace, type SpaceDb } from '../src/services/dbSpace.js';
 import { createStore, type Store } from '../src/services/store.js';
-import type { AdminStats, GameKind } from '../src/types.js';
+import { DB_SPACE_LIMIT_MB, type AdminDbSpace, type AdminStats, type GameKind } from '../src/types.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (throwaway databases are created and dropped)
 const MONGO = process.env.TEST_MONGODB_URI;
 const STAMP = Date.now();
 const NAMES = (db: string) => ({ db, users: 'users', sessions: 'sessions', games: 'games', audit: 'audit_log', friends: 'friends', settings: 'settings' });
 const ADMIN_KEY = 'test-admin-key-stats';
+
+/** a database that refuses every stats call, as a locked-down plan might */
+const refuse = async (): Promise<never> => {
+  throw new Error('not authorized on bluff to execute command { dbStats: 1 }');
+};
+const refusing = { command: refuse, listCollections: () => ({ toArray: refuse }), collection: () => ({ aggregate: () => ({ toArray: refuse }) }) } as unknown as SpaceDb;
+const UNKNOWN: AdminDbSpace = { limitBytes: DB_SPACE_LIMIT_MB * 1024 * 1024, stats: null, top: null };
+
+describe('database space reader', () => {
+  it('shows unknown, never an error, without a database or when every stats call is refused', async () => {
+    expect(UNKNOWN.limitBytes).toBe(512 * 1024 * 1024);
+    await expect(readDbSpace(null)).resolves.toEqual(UNKNOWN);
+    await expect(readDbSpace(refusing)).resolves.toEqual(UNKNOWN);
+    // calls that throw before they even start
+    const boom = () => {
+      throw new Error('command not allowed on this plan');
+    };
+    await expect(readDbSpace({ command: boom, listCollections: boom, collection: boom } as unknown as SpaceDb)).resolves.toEqual(UNKNOWN);
+  });
+});
 
 async function dropDb(name: string) {
   const client = new MongoClient(MONGO!);
@@ -87,6 +108,44 @@ describe.skipIf(!MONGO)('GET /api/admin/stats', () => {
     const text = JSON.stringify(body);
     for (const bad of ['stats_boss', 'stats_player', 'Bossman', 'Ashaji', 'Gita', '127.0.0.1', '::1', '@']) expect(text).not.toContain(bad);
   });
+
+  it('shows how full the database is against the 512 MB plan, with its biggest collections', async () => {
+    const space = (await stats(adminToken)).body.space as AdminDbSpace;
+    expect(space.limitBytes).toBe(DB_SPACE_LIMIT_MB * 1048576);
+    const s = space.stats!;
+    expect(Object.keys(s).sort()).toEqual(['dataBytes', 'indexBytes', 'objects', 'storageBytes', 'usedBytes']);
+    expect(s.usedBytes).toBe(s.dataBytes + s.indexBytes);
+    expect(s.usedBytes).toBeGreaterThan(0);
+    expect(s.storageBytes).toBeGreaterThan(0);
+    expect(s.objects).toBeGreaterThanOrEqual(2);
+    const top = space.top!;
+    expect(top.length).toBeGreaterThanOrEqual(1);
+    expect(top.length).toBeLessThanOrEqual(5);
+    expect(top.map((c) => c.bytes)).toEqual(top.map((c) => c.bytes).sort((a, b) => b - a));
+    for (const c of top) {
+      // names and sizes only: nothing about the host
+      expect(Object.keys(c).sort()).toEqual(['bytes', 'name']);
+      expect(c.bytes).toBeGreaterThan(0);
+      expect(c.name.startsWith('system.')).toBe(false);
+    }
+  });
+
+  it('answers with unknown space when the database refuses its stats', async () => {
+    const conn = await connectMongo(MONGO!, NAMES(DB));
+    const before = store.adminStats;
+    store.adminStats = new AdminStatsService(conn.cols, store.liveRooms, Date.now, refusing);
+    try {
+      const res = await stats(adminToken);
+      expect(res.status).toBe(200);
+      const body = res.body as AdminStats;
+      expect(body.space).toEqual(UNKNOWN);
+      expect(body.days).toHaveLength(14);
+      expect(body.totals.accounts).toBe(2);
+    } finally {
+      store.adminStats = before;
+      await conn.client.close();
+    }
+  });
 });
 
 describe.skipIf(!MONGO)('admin stats numbers (MongoDB)', () => {
@@ -146,6 +205,24 @@ describe.skipIf(!MONGO)('admin stats numbers (MongoDB)', () => {
     expect(s.topKinds).toEqual(['bluff', 'ludo']);
     expect(s.totals).toEqual({ accounts: 3, games: 5, topGames7d: [{ kind: 'bluff', games: 1 }, { kind: 'ludo', games: 1 }], chessRated7d: 1 });
     expect(s.savedRoomsWaiting).toBe(1);
+    // no database handed in: the space shows as unknown
+    expect(s.space).toEqual(UNKNOWN);
+  });
+
+  it('keeps each part of the space when only the other part is refused', async () => {
+    const db = conn.client.db(DB);
+    const noSizes = { command: (c: Document) => db.command(c), listCollections: db.listCollections.bind(db), collection: () => refusing.collection('x') } as unknown as SpaceDb;
+    const a = (await new AdminStatsService(cols, liveRooms, () => NOW, noSizes).get()).space;
+    // users 3, games 5, chess games 3, live rooms 2
+    expect(a.stats!.objects).toBeGreaterThanOrEqual(13);
+    expect(a.stats!.usedBytes).toBe(a.stats!.dataBytes + a.stats!.indexBytes);
+    expect(a.top).toBeNull();
+    const noTotals = { command: refuse, listCollections: db.listCollections.bind(db), collection: db.collection.bind(db) } as unknown as SpaceDb;
+    const b = (await new AdminStatsService(cols, liveRooms, () => NOW, noTotals).get()).space;
+    expect(b.stats).toBeNull();
+    expect(b.top).toHaveLength(5);
+    const names = (await db.listCollections({}, { nameOnly: true }).toArray()).map((c) => c.name);
+    for (const c of b.top!) expect(names).toContain(c.name);
   });
 
   it('keeps the database part for 60 seconds and reads once for callers at the same time', async () => {

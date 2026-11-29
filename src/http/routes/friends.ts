@@ -5,6 +5,7 @@ import type { Store } from '../../services/store.js';
 import type { FriendsResponse, FriendView, Phase } from '../../types.js';
 import { asPayload, parseSearch, parseUserId, parseUsername } from '../../validate.js';
 import { ah, currentUser, requireUser } from '../middleware.js';
+import type { DmCleared } from './messages.js';
 
 /** tells a user's open apps that their friends or requests changed */
 export type NotifyFriends = (userId: string) => void;
@@ -12,7 +13,7 @@ export type NotifyFriends = (userId: string) => void;
 /** the room a user is in (its code and stage), or null */
 export type RoomOfUser = (userId: string) => { code: string; phase: Phase } | null;
 
-export function friendRoutes(store: Store, presence: Presence, notify: NotifyFriends, roomOf: RoomOfUser, limited: RequestHandler): Router {
+export function friendRoutes(store: Store, presence: Presence, notify: NotifyFriends, roomOf: RoomOfUser, limited: RequestHandler, onDmCleared: DmCleared): Router {
   // both people's open apps hear about it (the one who acted may have it open on another screen or phone), so nobody polls
   const notifyBoth = (res: Response, otherId: string) => {
     notify(otherId);
@@ -92,8 +93,12 @@ export function friendRoutes(store: Store, presence: Presence, notify: NotifyFri
     '/:id/remove',
     limited,
     ah(async (req, res) => {
+      const me = currentUser(res)._id;
       const otherId = parseUserId(req.params.id);
-      await store.friends.remove(currentUser(res)._id, new ObjectId(otherId));
+      await store.friends.remove(me, new ObjectId(otherId));
+      // the chat goes with the friendship, for both of them
+      await store.messages.clearChat(me.toHexString(), otherId);
+      onDmCleared({ by: me.toHexString(), other: otherId });
       notifyBoth(res, otherId);
       res.status(204).end();
     }),

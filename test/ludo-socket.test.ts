@@ -50,8 +50,10 @@ async function until(check: () => boolean, ms = 5000) {
 }
 
 const LUDO = { game: 'ludo', decks: 1, bluffRule: 'one', stake: 0, opts: { mode: 'quick' } };
+/** the Ludo board in a view; undefined at any other table */
+const ludoOf = (v: RoomView) => (v.plugged?.kind === 'ludo' ? v.plugged.ludo : undefined);
 const key = (v: RoomView) => {
-  const l = v.plugged?.ludo;
+  const l = ludoOf(v);
   return `${v.phase}|${l?.rollSeq}|${l?.last?.seq}|${l?.turnId}|${l?.rolled}`;
 };
 
@@ -60,7 +62,7 @@ async function step(people: Client[]) {
   await until(() => people.every((p) => key(p.state!) === key(people[0].state!)));
   const v = people[0].state!;
   if (v.phase !== 'playing') return;
-  const l = v.plugged!.ludo;
+  const l = ludoOf(v)!;
   const before = key(v);
   const p = people.find((x) => x.state!.meId === l.turnId);
   const seat = l.seats.find((s) => s.playerId === l.movesFor)!;
@@ -85,7 +87,7 @@ describe('ludo over sockets', () => {
     expect(people[0].state!.config.opts).toEqual({ mode: 'quick' });
     expect(await send(people[0], 'room:start')).toEqual({ ok: true });
     await until(() => people.every((p) => p.state?.phase === 'playing' && p.state.plugged?.kind === 'ludo'));
-    const v = people[0].state!.plugged!.ludo;
+    const v = ludoOf(people[0].state!)!;
     expect(v.mode).toBe('quick');
     expect(v.seats.map((s) => s.color)).toEqual(['red', 'yellow']);
     const idle = people.find((p) => p.state!.meId !== v.turnId)!;
@@ -101,7 +103,7 @@ describe('ludo over sockets', () => {
     const end = people[0].state!;
     expect(end.winnerIds).toHaveLength(1);
     expect(end.loserIds).toHaveLength(1);
-    expect(end.plugged!.ludo.seats.find((s) => s.playerId === end.winnerIds[0])!.home).toBe(2);
+    expect(ludoOf(end)!.seats.find((s) => s.playerId === end.winnerIds[0])!.home).toBe(2);
     expect(people[0].notes.some((n) => n.kind === 'over' && /wins 🎉$/.test(n.text))).toBe(true);
     // game:move is refused once the game is over
     expect(await send(people[0], 'game:move', { kind: 'ludo', move: { type: 'roll' } })).toEqual({ ok: false, error: 'No game in progress' });

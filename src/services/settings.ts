@@ -11,12 +11,18 @@ let seasonNow = 1;
 /** when it started, and when the next one starts once an admin asked for it */
 let seasonStartedAt: Date | null = null;
 let seasonNextAt: Date | null = null;
+/** when the next season was booked (null when none is, or an older document didn't keep it) */
+let seasonBookedAt: Date | null = null;
 
 /** the ranked season now on (1 until the settings are loaded) */
 export const rankedSeasonNow = (): number => seasonNow;
 
-/** when the season now on started and when the next one starts (null when not known or not asked for) */
-export const rankedSeasonDates = (): { startedAt: Date | null; nextAt: Date | null } => ({ startedAt: seasonStartedAt, nextAt: seasonNextAt });
+/** when the season now on started, when the next one starts and when that was booked (null when not known or not asked for) */
+export const rankedSeasonDates = (): { startedAt: Date | null; nextAt: Date | null; bookedAt: Date | null } => ({
+  startedAt: seasonStartedAt,
+  nextAt: seasonNextAt,
+  bookedAt: seasonBookedAt,
+});
 
 /** app-wide switches set by admins; kept in memory so every room join and invite can check them for free */
 export class SettingsService {
@@ -49,7 +55,7 @@ export class SettingsService {
     this.guests = doc?.guestsAllowed ?? true;
     this.invites = doc?.pushInvites ?? true;
     this.switches.set({ games: doc?.games, banner: doc?.banner, maintenance: doc?.maintenance, updatedAt: doc?.games || doc?.banner || doc?.maintenance ? doc.updatedAt : null });
-    this.setSeason(doc?.rankedSeason ?? 1, doc?.rankedSeasonStartedAt ?? now, doc?.nextSeasonAt ?? null);
+    this.setSeason(doc?.rankedSeason ?? 1, doc?.rankedSeasonStartedAt ?? now, doc?.nextSeasonAt ?? null, doc?.nextSeasonBookedAt ?? null);
     // the season now on has its own document, like every later one
     await this.cols.seasons.updateOne(
       { _id: this.season },
@@ -131,13 +137,14 @@ export class SettingsService {
   async scheduleNextSeason(by: ObjectId | null, at: Date, now = new Date()): Promise<boolean> {
     const doc = await this.cols.settings.findOneAndUpdate(
       { _id: 'app', $or: [{ nextSeasonAt: null }, { nextSeasonAt: { $exists: false } }] },
-      { $set: { nextSeasonAt: at, updatedBy: by, updatedAt: now } },
+      { $set: { nextSeasonAt: at, nextSeasonBookedAt: now, updatedBy: by, updatedAt: now } },
       { returnDocument: 'after' },
     );
     if (!doc) return false;
     const next = (doc.rankedSeason ?? 1) + 1;
     await this.cols.seasons.replaceOne({ _id: next }, { startsAt: at, endsAt: null, scheduledBy: by, scheduledAt: now }, { upsert: true });
     seasonNextAt = at;
+    seasonBookedAt = now;
     return true;
   }
 
@@ -145,12 +152,13 @@ export class SettingsService {
   async cancelNextSeason(by: ObjectId | null, now = new Date()): Promise<boolean> {
     const doc = await this.cols.settings.findOneAndUpdate(
       { _id: 'app', nextSeasonAt: { $type: 'date' } },
-      { $set: { nextSeasonAt: null, updatedBy: by, updatedAt: now } },
+      { $set: { nextSeasonAt: null, nextSeasonBookedAt: null, updatedBy: by, updatedAt: now } },
       { returnDocument: 'after' },
     );
     if (!doc) return false;
     await this.cols.seasons.deleteOne({ _id: (doc.rankedSeason ?? 1) + 1 });
     seasonNextAt = null;
+    seasonBookedAt = null;
     return true;
   }
 
@@ -164,6 +172,7 @@ export class SettingsService {
             rankedSeason: { $add: [{ $ifNull: ['$rankedSeason', 1] }, 1] },
             rankedSeasonStartedAt: '$nextSeasonAt',
             nextSeasonAt: null,
+            nextSeasonBookedAt: null,
           },
         },
       ],
@@ -178,15 +187,16 @@ export class SettingsService {
       { $setOnInsert: { startsAt: started, endsAt: null, scheduledBy: null, scheduledAt: started } },
       { upsert: true },
     );
-    this.setSeason(doc.rankedSeason, started, null);
+    this.setSeason(doc.rankedSeason, started, null, null);
     return this.season;
   }
 
   /** keeps the season here and for rankedSeasonNow */
-  private setSeason(season: number, startedAt: Date | null, nextAt: Date | null): void {
+  private setSeason(season: number, startedAt: Date | null, nextAt: Date | null, bookedAt: Date | null): void {
     this.season = season;
     seasonNow = season;
     seasonStartedAt = startedAt;
     seasonNextAt = nextAt;
+    seasonBookedAt = bookedAt;
   }
 }

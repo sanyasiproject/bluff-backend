@@ -87,6 +87,12 @@ export function createBluffServer(deps: ServerDeps = {}) {
     onDmRead: (event) => {
       for (const id of [...presence.socketsOf(event.reader), ...presence.socketsOf(event.other)]) io.to(id).emit('dm:read', event);
     },
+    onDmDeleted: (event) => {
+      for (const id of [...presence.socketsOf(event.from), ...presence.socketsOf(event.to)]) io.to(id).emit('dm:deleted', event);
+    },
+    onDmCleared: (event) => {
+      for (const id of [...presence.socketsOf(event.by), ...presence.socketsOf(event.other)]) io.to(id).emit('dm:cleared', event);
+    },
   });
   const httpServer = createServer(app);
 

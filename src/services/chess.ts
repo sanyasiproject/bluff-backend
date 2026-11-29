@@ -1,4 +1,6 @@
 import { MongoServerError, ObjectId, type ClientSession, type MongoClient } from 'mongodb';
+import { ChessGame } from '../chess/game.js';
+import { CHESS_VARIANTS } from '../chess/variants.js';
 import type { ChessGameDoc, ChessRatingDoc, Collections } from '../db/documents.js';
 import { agedRd, rateGame } from '../games/chess/glicko.js';
 import { ApiError } from '../http/errors.js';
@@ -6,6 +8,7 @@ import {
   CHESS_GAMES_KEEP,
   CHESS_HISTORY_KEEP,
   CHESS_PROVISIONAL_RD,
+  chessClockOf,
   chessNewRating,
   chessProvisional,
   type ChessColor,
@@ -35,7 +38,6 @@ export interface ChessFinish {
   result: { winner: ChessColor | null; reason: ChessEndReason };
   initialFen: string;
   moves: string[];
-  pgn: string;
   opening: { eco: string; name: string } | null;
   startedAt: Date;
   endedAt: Date;
@@ -126,7 +128,7 @@ export class ChessService {
     const _id = oid(id);
     const d = _id ? await this.cols.chessGames.findOne({ _id }) : null;
     if (!d) throw new ApiError(404, 'Game not found');
-    return { ...summaryOf(d), initialFen: d.initialFen, moves: d.moves, pgn: d.pgn };
+    return { ...summaryOf(d), initialFen: d.initialFen, moves: d.moves, pgn: pgnOf(d) };
   }
 
   /**
@@ -170,7 +172,6 @@ export class ChessService {
       opening: f.opening,
       initialFen: f.initialFen,
       moves: f.moves,
-      pgn: f.pgn,
       roomCode: f.roomCode,
       startedAt: f.startedAt,
       endedAt: f.endedAt,
@@ -269,4 +270,32 @@ function summaryOf(d: ChessGameDoc): ChessGameSummary {
     opening: d.opening,
     endedAt: d.endedAt.getTime(),
   };
+}
+
+/** a saved game's PGN: older games kept theirs, newer ones are rebuilt from the moves with the table's headers (ChessTable.pgn) */
+export function pgnOf(d: Pick<ChessGameDoc, 'variant' | 'time' | 'perf' | 'rated' | 'players' | 'result' | 'initialFen' | 'moves' | 'opening' | 'startedAt' | 'pgn'>): string {
+  if (d.pgn !== undefined) return d.pgn;
+  const { winner, reason } = d.result;
+  const clock = chessClockOf(d.time);
+  const day = d.startedAt;
+  const headers: Record<string, string> = {
+    Event: `${d.rated ? 'Rated' : 'Casual'} ${d.perf} game`,
+    Site: 'Game Baithak',
+    Date: `${day.getUTCFullYear()}.${String(day.getUTCMonth() + 1).padStart(2, '0')}.${String(day.getUTCDate()).padStart(2, '0')}`,
+    White: d.players.w.name,
+    Black: d.players.b.name,
+    Result: reason === 'abort' ? '*' : winner === 'w' ? '1-0' : winner === 'b' ? '0-1' : '1/2-1/2',
+    Variant: CHESS_VARIANTS.find((v) => v.id === d.variant)?.name ?? 'Standard',
+    TimeControl: clock ? `${clock.initialMs / 1000}+${clock.incMs / 1000}` : '-',
+    Termination: reason === 'timeout' ? 'Time forfeit' : reason === 'abort' ? 'Abandoned' : 'Normal',
+  };
+  // the table's key order, so the text matches what used to be stored
+  if (d.variant !== 'standard') Object.assign(headers, { FEN: d.initialFen, SetUp: '1' });
+  if (d.opening) Object.assign(headers, { ECO: d.opening.eco, Opening: d.opening.name });
+  try {
+    return ChessGame.fromUci(d.variant, d.initialFen, d.moves).pgn(headers);
+  } catch {
+    // moves the rules no longer accept: the game still opens, without a PGN
+    return '';
+  }
 }

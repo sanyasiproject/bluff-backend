@@ -21,7 +21,7 @@ export interface DbNames {
   rivals?: string;
   /** chess ratings, one document per account; chess_ratings by default */
   chessRatings?: string;
-  /** finished chess games (PGN, players, ratings); chess_games by default */
+  /** finished chess games (moves, players, ratings); chess_games by default */
   chessGames?: string;
   /** saved room settings, one document per preset; room_presets by default */
   presets?: string;
@@ -87,13 +87,15 @@ export interface UserDoc {
   rankHistory?: SeasonResult[];
   /** coin shop rentals and the looks worn from them (services/shop.ts) */
   shop?: ShopDoc;
-  /** season pass progress for one ranked season (services/seasonPass.ts); another season counts as none */
+  /** season pass progress for one ranked season and pass cycle (services/seasonPass.ts); another one counts as none */
   pass?: PassDoc;
 }
 
 /** an account's season pass for one ranked season */
 export interface PassDoc {
   season: number;
+  /** the pass cycle in that season; missing: 0, the season's first */
+  cycle?: number;
   /** pass XP earned this season */
   xp: number;
   /** tiers claimed, each at most once */
@@ -198,6 +200,7 @@ export interface GamePlayerDoc {
   bonus: number;
   /** coins won (+) or lost (-) on bluff-call bets */
   betChange?: number;
+  /** the game's numbers; Bluff bot habits are left out (older games still have them) */
   stats: PlayerStats;
 }
 
@@ -220,7 +223,7 @@ export interface GameDoc {
   catches?: CatchDoc[];
   /** already added to rival_tallies (set when saved, or by the one-time backfill) */
   rivalsCounted?: boolean;
-  /** step-by-step replay (games saved since replays came in) */
+  /** step-by-step replay (games saved since replays came in that had a player with an account) */
   replay?: GameReplay;
 }
 
@@ -277,6 +280,8 @@ export interface SettingsDoc {
   rankedSeasonStartedAt?: Date;
   /** when the next season starts, once an admin asked for it; null or missing otherwise */
   nextSeasonAt?: Date | null;
+  /** when that next season was booked; the pass keeps the cycle it was on then (missing in older documents: the season's first) */
+  nextSeasonBookedAt?: Date | null;
   /** every older game has been added to rival_tallies */
   rivalsBackfilled?: boolean;
   /** remote switches (src/switches.ts); missing: every game on and shown, no banner, no maintenance */
@@ -432,7 +437,8 @@ export interface ChessGameDoc {
   opening: { eco: string; name: string } | null;
   initialFen: string;
   moves: string[];
-  pgn: string;
+  /** older games only: newer ones get it rebuilt from the moves when read (pgnOf in services/chess.ts) */
+  pgn?: string;
   roomCode: string;
   startedAt: Date;
   endedAt: Date;

@@ -25,7 +25,6 @@ export function chessFinishOf(room: Room, g: ChessTable): ChessFinish {
     result: g.result ?? { winner: null, reason: 'abort' },
     initialFen: g.initialFen,
     moves: [...g.uci],
-    pgn: g.pgn({ w: players.w.name, b: players.b.name }),
     opening: g.openingName(),
     startedAt: new Date(g.startedAt),
     endedAt: new Date(),

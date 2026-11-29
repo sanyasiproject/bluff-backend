@@ -7,6 +7,7 @@ import type { PlayerStats } from '../src/models.js';
 import { Game } from '../src/game.js';
 import { Room } from '../src/rooms.js';
 import type { Card, GameConfig, LifetimeStats, Rank } from '../src/types.js';
+import { parseConfig } from '../src/validate.js';
 
 /** small seeded random numbers, so every run plays the same games */
 function seeded(seed: number): Rand {
@@ -20,7 +21,7 @@ function seeded(seed: number): Rand {
   };
 }
 
-const CONFIG: GameConfig = { decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false };
+const CONFIG: GameConfig = parseConfig({ decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false });
 
 /** a room with one person and bots, every seat played by the engine through the real rules */
 function table(styles: BotStyle[], config: Partial<GameConfig>, rand: Rand) {
@@ -101,12 +102,14 @@ describe('bot engine', () => {
   });
 
   it('gives each style its own way of playing', () => {
-    const total = new Map<BotStyle, PlayerStats>();
+    // only the number counts (PlayerStats also holds habits and tallies)
+    type Counts = Pick<PlayerStats, 'bluffs' | 'caught' | 'goodCalls' | 'wrongCalls' | 'pickedUp' | 'plays' | 'chances'>;
+    const total = new Map<BotStyle, Counts>();
     // styles show most at Normal; higher levels even out their calls
     for (let seed = 100; seed < 160; seed++) {
       for (const s of playGame(['shark', 'maniac', 'rock', 'detective'], { decks: 1, bluffRule: 'one', botLevel: 'normal' }, seed).stats) {
         const t = total.get(s.style) ?? { bluffs: 0, caught: 0, goodCalls: 0, wrongCalls: 0, pickedUp: 0, plays: 0, chances: 0 };
-        for (const k of Object.keys(t) as (keyof PlayerStats)[]) t[k] += s[k];
+        for (const k of Object.keys(t) as (keyof Counts)[]) t[k] += s[k];
         total.set(s.style, t);
       }
     }
@@ -138,7 +141,7 @@ describe('bot engine', () => {
 
   it('suspects a player with a lying record more than an honest one', () => {
     const life = (bluffs: number): LifetimeStats => ({
-      gamesPlayed: 40, wins: 10, losses: 10, bluffs, bluffsCaught: 0, goodCalls: 0, wrongCalls: 0, cardsPickedUp: 0, plays: 400, chances: 800,
+      gamesPlayed: 40, wins: 10, losses: 10, bluffs, bluffsCaught: 0, goodCalls: 0, wrongCalls: 0, cardsPickedUp: 0, plays: 400, chances: 800, crazy7Games: 0, bonusXp: 0,
     });
     const average = (bluffs: number) => {
       let sum = 0;
@@ -194,6 +197,9 @@ const readOf = (r: Partial<Read>): Read => ({
   endHonest: 0,
   expected: 0,
   found: 0,
+  overCaught: 0,
+  overHonest: 0,
+  keptLies: 0,
   ...r,
 });
 

@@ -14,7 +14,7 @@ import { authRoutes } from './routes/auth.js';
 import { chessRoutes } from './routes/chess.js';
 import { friendRoutes, type NotifyFriends, type RoomOfUser } from './routes/friends.js';
 import { meRoutes } from './routes/me.js';
-import { messageRoutes, type DeliverDm, type DmRead } from './routes/messages.js';
+import { messageRoutes, type DeliverDm, type DmCleared, type DmDeleted, type DmRead } from './routes/messages.js';
 import { playerRoutes } from './routes/players.js';
 import { pushRoutes } from './routes/push.js';
 
@@ -36,6 +36,10 @@ export interface ApiOptions {
   onDirectMessage?: DeliverDm;
   /** a thread was read: both people's open apps hear it */
   onDmRead?: DmRead;
+  /** a sender deleted a private message: both people's open apps drop it */
+  onDmDeleted?: DmDeleted;
+  /** a friendship ended and its chat was deleted: both people's open apps drop it */
+  onDmCleared?: DmCleared;
   /** an account was blocked or logged out: its open apps (or only the one using that token) are disconnected */
   onSignOut?: (userId: string, token?: string) => void;
   /** admin Stats from the server's memory */
@@ -78,8 +82,8 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {})));
     // search, profiles and friend requests: 20 a minute per user, shared
     const social = userRateLimit(20, 60_000);
-    app.use('/api/friends', friendRoutes(store, opts.presence, opts.notifyFriends ?? (() => {}), opts.roomOfUser ?? (() => null), social));
-    app.use('/api/friends', messageRoutes(store, opts.onDirectMessage ?? (() => {}), opts.onDmRead ?? (() => {})));
+    app.use('/api/friends', friendRoutes(store, opts.presence, opts.notifyFriends ?? (() => {}), opts.roomOfUser ?? (() => null), social, opts.onDmCleared ?? (() => {})));
+    app.use('/api/friends', messageRoutes(store, opts.onDirectMessage ?? (() => {}), opts.onDmRead ?? (() => {}), opts.onDmDeleted ?? (() => {})));
     app.use('/api/players', playerRoutes(store, opts.presence, social));
     app.use('/api/push', pushRoutes(store, social));
     app.use('/api/chess', chessRoutes(store));

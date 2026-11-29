@@ -1,5 +1,5 @@
-import { MongoClient } from 'mongodb';
-import { CHESS_PERFS } from '../types.js';
+import { MongoClient, MongoServerError, type Db } from 'mongodb';
+import { CHESS_PERFS, DM_KEEP_DAYS } from '../types.js';
 import type { AdminAuditDoc, CoinDailyDoc, GameDailyDoc, AuditDoc, ChessGameDoc, ChessRatingDoc, Collections, DbNames, FriendDoc, GameDoc, MessageDoc, PushSubscriptionDoc, RivalTallyDoc, SeasonDoc, SessionDoc, SettingsDoc, UserDoc, PresetDoc } from './documents.js';
 
 export interface MongoConnection {
@@ -64,6 +64,8 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     // a pair's thread by time, and unread counts
     cols.messages.createIndex({ pair: 1, at: -1 }),
     cols.messages.createIndex({ to: 1, read: 1 }),
+    // MongoDB deletes private messages older than DM_KEEP_DAYS by itself
+    ensureTtl(db, cols.messages.collectionName, 'at', DM_KEEP_DAYS * 86_400),
     // each account's presets per game, one per name
     cols.presets.createIndex({ userId: 1, game: 1, key: 1 }, { unique: true }),
     // each account's chess games, newest first
@@ -72,4 +74,19 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     ...CHESS_PERFS.map((p) => cols.chessRatings.createIndex({ [`perfs.${p.id}.r`]: -1 }, { sparse: true })),
   ]);
   return { client, cols };
+}
+
+/** a TTL index on one date field; an older one with other options is changed in place; never throws */
+async function ensureTtl(db: Db, collection: string, field: string, seconds: number): Promise<void> {
+  try {
+    await db.collection(collection).createIndex({ [field]: 1 }, { expireAfterSeconds: seconds });
+  } catch (err) {
+    try {
+      // 85 IndexOptionsConflict: the same keys with another expiry, or none
+      if (!(err instanceof MongoServerError) || err.code !== 85) throw err;
+      await db.command({ collMod: collection, index: { keyPattern: { [field]: 1 }, expireAfterSeconds: seconds } });
+    } catch (e) {
+      console.error(`[db] could not set the ${collection}.${field} expiry:`, (e as Error).message);
+    }
+  }
 }

@@ -12,6 +12,7 @@ import {
   LUDO_SEAT_COLORS,
   LUDO_TOKENS,
   ludoIsSafe,
+  ludoJodaAt,
   ludoRingOf,
   type Card,
   type GameConfig,
@@ -56,6 +57,8 @@ export class LudoGame implements TableGame<Card> {
   /** ended because no person was left playing */
   closed = false;
   readonly mode: LudoMode;
+  /** joda house rule (opts.joda): 2+ gotis of one colour on a plain square can't be cut by a single goti */
+  readonly joda: boolean;
   readonly seats: LudoSeat[];
   /** the turn's dice, null before its first roll */
   dice: number | null = null;
@@ -86,6 +89,7 @@ export class LudoGame implements TableGame<Card> {
   ) {
     if (order.length < 2 || order.length > LUDO_TOKENS) throw new GameError('Ludo needs 2 to 4 players');
     this.mode = gameOpt<LudoMode>(config, 'mode');
+    this.joda = gameOpt<boolean>(config, 'joda');
     this.teams = config.teams && order.length === 4 ? [[order[0], order[2]], [order[1], order[3]]] : null;
     const colors = LUDO_SEAT_COLORS[order.length as 2 | 3 | 4];
     const start = this.mode === 'quick' ? 0 : LUDO_BASE;
@@ -218,7 +222,7 @@ export class LudoGame implements TableGame<Card> {
     return [ev({ type: 'roll', playerId: id, roll, sixes: this.sixes })];
   }
 
-  /** move one goti by the roll: knocks opponents off an unsafe square, may finish the player and the game */
+  /** move one goti by the roll: knocks opponents off an unsafe square (a joda only shares it), may finish the player and the game */
   move(id: string, token: number): GameEvent[] {
     this.assertTurn(id);
     if (!this.rolled || this.dice === null) throw new GameError('Roll the dice first');
@@ -238,6 +242,8 @@ export class LudoGame implements TableGame<Card> {
     if (ring !== null && !ludoIsSafe(ring)) {
       for (const other of this.seats) {
         if (this.sameSide(other.playerId, seat.playerId)) continue;
+        // joda: a single goti can't cut two or more of one colour; it just shares the square
+        if (this.joda && ludoJodaAt(other, ring)) continue;
         other.tokens.forEach((p, k) => {
           if (ludoRingOf(other.color, p) !== ring) return;
           captured.push({ playerId: other.playerId, token: k, from: p });
@@ -488,6 +494,7 @@ export class LudoGame implements TableGame<Card> {
       endsAt: this.endsAt,
       teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
       kills: this.kills.map((k) => ({ ...k })),
+      joda: this.joda,
     };
   }
 }

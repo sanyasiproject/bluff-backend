@@ -2,13 +2,14 @@ import type { ObjectId } from 'mongodb';
 import type { Collections } from '../db/documents.js';
 import { istDay, istDayStartAt } from '../days.js';
 import type { LiveRoomsCollection } from '../persist/types.js';
-import { ADMIN_STATS_CACHE_SEC, ADMIN_STATS_DAYS, type AdminDayStats, type AdminStats, type GameKind } from '../types.js';
+import { ADMIN_STATS_CACHE_SEC, ADMIN_STATS_DAYS, type AdminDayStats, type AdminDbSpace, type AdminStats, type GameKind } from '../types.js';
+import { readDbSpace, type SpaceDb } from './dbSpace.js';
 
 const DAY_MS = 86_400_000;
 const TZ = 'Asia/Kolkata';
 
 /** the database part of admin Stats */
-export type AdminDbStats = Pick<AdminStats, 'dbAt' | 'today' | 'days' | 'topKinds' | 'totals'> & { savedRoomsWaiting: number };
+export type AdminDbStats = Pick<AdminStats, 'dbAt' | 'today' | 'days' | 'topKinds' | 'totals'> & { savedRoomsWaiting: number; space: AdminDbSpace };
 
 interface GameFacets {
   perDay: { _id: { day: string; kind: GameKind; status: string }; n: number }[];
@@ -26,6 +27,8 @@ export class AdminStatsService {
     private readonly cols: Collections,
     private readonly liveRooms: LiveRoomsCollection,
     private readonly clock: () => number = Date.now,
+    /** the database itself, for how full it is; missing: unknown */
+    private readonly db: SpaceDb | null = null,
   ) {}
 
   /** cached for ADMIN_STATS_CACHE_SEC; one read at a time */
@@ -50,7 +53,7 @@ export class AdminStatsService {
     const today = dayKeys[dayKeys.length - 1];
     const dayOf = (field: string) => ({ $dateToString: { format: '%Y-%m-%d', date: field, timezone: TZ } });
 
-    const [facets, newPerDay, accounts, games, chessRated7d, savedRoomsWaiting] = await Promise.all([
+    const [facets, newPerDay, accounts, games, chessRated7d, savedRoomsWaiting, space] = await Promise.all([
       this.cols.games
         .aggregate<GameFacets>([
           // the { status, endedAt } index; only the fields counted are kept
@@ -100,6 +103,8 @@ export class AdminStatsService {
       this.cols.chessGames.countDocuments({ endedAt: { $gte: from7, $lte: now }, rated: true }),
       // live_rooms holds one document per open or saved room: a small collection
       this.liveRooms.countDocuments({ _id: { $nin: openCodes } } as never),
+      // dbStats and collection sizes; a refusal leaves them unknown
+      readDbSpace(this.db),
     ]);
 
     const f: GameFacets = facets ?? { perDay: [], activeDays: [], playedToday: [], coinsToday: [] };
@@ -160,6 +165,7 @@ export class AdminStatsService {
       topKinds,
       totals: { accounts, games, topGames7d: top(byKind7).map(([kind, games]) => ({ kind, games })), chessRated7d },
       savedRoomsWaiting,
+      space,
     };
   }
 }
