@@ -51,7 +51,7 @@ When several people test locally at once, give each backend its own database (`M
 | `CHESS_BOT_WORKERS` | `1` | chess bot worker threads (default 1, at most 4; each capped at a 96 MB heap) |
 | `CHESS_BOT_IDLE_MS` | `120000` | a chess bot worker with no think for this long stops (frees its memory) and starts again on the next think |
 
-Everything else has a built-in default: database `bluff`; collections `users`, `sessions`, `games`, `audit_log`, `friends`, `settings`, `push_subscriptions` (created with their indexes on first start); 1000 starting coins; logins last 30 days. Stopped games are deleted after 30 days and the rest after 180 (daily, never chess games or games the head-to-head totals haven't counted yet); private messages are deleted after 180 days (`DM_KEEP_DAYS`, a MongoDB TTL index). Every 5 minutes one `[health]` line logs memory, rooms and sockets.
+Everything else has a built-in default: database `bluff`; collections `users`, `sessions`, `games`, `audit_log`, `friends`, `settings`, `push_subscriptions` (created with their indexes on first start); 1000 starting coins; logins last 30 days. Saved games older than 30 days, chess included (`games` and `chess_games`), are deleted once a month on the first check from the 1st IST (`clearOldGamesMonthly`, claimed via `settings.gamesClearedMonth`; never games the head-to-head totals haven't counted yet); wins, losses and ratings live on the accounts forever; private messages are deleted after 180 days (`DM_KEEP_DAYS`, a MongoDB TTL index). Every 5 minutes one `[health]` line logs memory, rooms and sockets.
 
 ## Friend-invite notifications (Web Push)
 
@@ -270,7 +270,7 @@ handshake; a game won't start while a seated person's app lacks it ("must update
   rapid, classical (Standard) and one per variant. Aborted games count for nothing and aren't kept.
 - Storage (`services/chess.ts`): `chess_ratings` (one document per account: `perfs.<perf>` = `ChessRating` with W/L/D, peak,
   streaks and a history point per rated game; `applied` game ids and `rev` guard every write) and `chess_games` (UCI moves, the
-  start FEN, players with ratings before/after, result, perf, opening; each account keeps its newest 100). The PGN is stored only
+  start FEN, players with ratings before/after, result, perf, opening; each account keeps its newest 30 (`CHESS_GAMES_KEEP`), none older than 30 days). The PGN is stored only
   in older games; newer ones get it rebuilt from the moves when read (`pgnOf` in `services/chess.ts`). Both ratings and the game are
   written in one transaction on replica sets (Atlas); a standalone server falls back to guarded writes.
 - Counters `stats.perGame.chess.moves` and `mates`. Announcer: "Checkmate. Asha wins with White 🎉", "Draw agreed. It's a draw 🤝",
@@ -387,7 +387,7 @@ All bodies are JSON. Protected routes need `Authorization: Bearer <token>` (the 
 | `POST /api/auth/logout` | logged in | – | 204, token revoked |
 | `GET /api/me` | logged in | – | `{ user, bonus, friendRequests }` (bonus = daily +200 if just paid) |
 | `GET /api/me/games` | logged in | `?limit=20` | `{ games }` most recent first, with per-game stats and coins (`hasReplay` when a replay was saved) |
-| `GET /api/me/games/:id/replay` | a player of that game, or admin | – | `ReplayResponse`: players and up to 800 steps (lines, turn, card counts, pile, Bluff claim/call, Crazy 7 top card; Bluff's real cards only when lies weren't secret); games with no player who has an account keep no replay; 404 for others, older games, or games older than `REPLAY_KEEP_DAYS` (30; the server clears them every 6 hours, `GameRecorder.clearOldReplays`) |
+| `GET /api/me/games/:id/replay` | a player of that game, or admin | – | `ReplayResponse`: players and up to 800 steps (lines, turn, card counts, pile, Bluff claim/call, Crazy 7 top card; Bluff's real cards only when lies weren't secret); games with no player who has an account keep no replay; 404 for others, older games, or games older than `REPLAY_KEEP_DAYS` (7; the server clears them every 6 hours, `GameRecorder.clearOldReplays`) |
 | `GET /api/me/overview` | logged in | – | `{ coinRank, players, friends, loginBonusToday, gameBonusToday }` for the profile page |
 | `GET /api/me/missions` | logged in | – | `MissionsResponse`: today's and this week's missions (`{ id, progress, done }`), `rerollLeft`, `dailyResetAt`, `weeklyResetAt`; a new day or week gets a fresh set |
 | `GET /api/me/league` | logged in | – | `LeagueResponse`: this week's board of me and my friends, the crowns, last week's final board, `resetAt`, `hidden` |

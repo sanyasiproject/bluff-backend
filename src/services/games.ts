@@ -29,7 +29,7 @@ import { boostOf } from './shop.js';
 import { statsOf } from './users.js';
 
 /** how long saved games are kept, in days */
-export const GAME_KEEP_DAYS = { stopped: 30, finished: 180 } as const;
+export const GAME_KEEP_DAYS = { stopped: 30, finished: 30 } as const;
 
 /** a friendship's key: both user ids sorted and joined, as in services/friends.ts */
 const pairKey = (a: string, b: string) => [a, b].sort().join('_');
@@ -472,20 +472,26 @@ export class GameRecorder {
   }
 
   /**
-   * deletes stopped games after GAME_KEEP_DAYS.stopped and the rest after GAME_KEEP_DAYS.finished; never chess games or finished
-   * games the head-to-head totals haven't counted yet (stats, levels and leaderboards live on the accounts)
+   * deletes stopped games after GAME_KEEP_DAYS.stopped, the rest after GAME_KEEP_DAYS.finished and chess games older than that;
+   * never finished games the head-to-head totals haven't counted yet (stats, ratings and leaderboards live on the accounts)
    */
   async clearOldGames(now = new Date()): Promise<number> {
     const before = (days: number) => new Date(now.getTime() - days * 86_400_000);
-    const notChess = { 'config.game': { $ne: 'chess' as const } };
-    const stopped = await this.cols.games.deleteMany({ status: 'ended_early', endedAt: { $lt: before(GAME_KEEP_DAYS.stopped) }, ...notChess });
+    const stopped = await this.cols.games.deleteMany({ status: 'ended_early', endedAt: { $lt: before(GAME_KEEP_DAYS.stopped) } });
     const finished = await this.cols.games.deleteMany({
       status: 'finished',
       endedAt: { $lt: before(GAME_KEEP_DAYS.finished) },
-      ...notChess,
       $or: [{ rivalsCounted: true }, { durationSec: { $lt: MIN_REWARD_GAME_SEC } }],
     });
-    return stopped.deletedCount + finished.deletedCount;
+    const chess = await this.cols.chessGames.deleteMany({ endedAt: { $lt: before(GAME_KEEP_DAYS.finished) } });
+    return stopped.deletedCount + finished.deletedCount + chess.deletedCount;
+  }
+
+  /** clearOldGames once per IST month (the first check on or after the 1st), claimed on the settings so only one server runs it; null when already done */
+  async clearOldGamesMonthly(now = new Date()): Promise<number | null> {
+    const month = istDay(now).slice(0, 7);
+    const claim = await this.cols.settings.updateOne({ _id: 'app', gamesClearedMonth: { $ne: month } }, { $set: { gamesClearedMonth: month } });
+    return claim.modifiedCount === 0 ? null : this.clearOldGames(now);
   }
 
   /** a saved game's replay for someone who played in it (or an admin); null when it isn't theirs or has none */

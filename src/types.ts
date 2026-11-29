@@ -2354,7 +2354,7 @@ export interface ShopLook {
 /** steps kept per game; later moves overwrite the last step so the end still shows */
 export const REPLAY_MAX_STEPS = 800;
 /** a saved game keeps its replay this many days; then only the result stays */
-export const REPLAY_KEEP_DAYS = 30;
+export const REPLAY_KEEP_DAYS = 7;
 
 /** one seat in a replay, in table order */
 export interface ReplayPlayer {
@@ -3572,7 +3572,7 @@ export interface ChessGameRecord extends ChessGameSummary {
 }
 
 /** how many finished chess games each account keeps */
-export const CHESS_GAMES_KEEP = 100;
+export const CHESS_GAMES_KEEP = 30;
 
 // ─── Carrom ───────────────────────────────────────────────────────────────────────────────
 

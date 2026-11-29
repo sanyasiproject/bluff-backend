@@ -22,8 +22,8 @@ import { startLivePersist, type PersistTimes } from './persist/index.js';
 const SEASON_CHECK_MS = 60_000;
 /** how often old replays are cleared */
 const REPLAY_SWEEP_MS = 6 * 60 * 60_000;
-/** how often old saved games are deleted */
-const GAME_SWEEP_MS = 24 * 60 * 60_000;
+/** how often the server checks whether this month's old-games clean-up is due */
+const GAME_SWEEP_MS = 6 * 60 * 60_000;
 /** how often one line of memory, room and socket counts is logged */
 const HEALTH_LOG_MS = 5 * 60_000;
 
@@ -135,11 +135,11 @@ export function createBluffServer(deps: ServerDeps = {}) {
   clearReplays();
   const replayTimer = setInterval(clearReplays, REPLAY_SWEEP_MS);
   replayTimer.unref();
-  // stopped games after 30 days and the rest after 180, once a day, so the games collection stays small
+  // games older than 30 days (chess too) are deleted once a month, on the first check from the 1st (IST)
   const clearGames = () =>
     void store?.games
-      .clearOldGames()
-      .then((n) => n > 0 && console.log(`[games] deleted ${n} old games`))
+      .clearOldGamesMonthly()
+      .then((n) => n !== null && console.log(`[games] monthly clean-up deleted ${n} old games`))
       .catch((err: Error) => console.error('[games] could not delete old games:', err.message));
   const gamesTimer = setInterval(clearGames, GAME_SWEEP_MS);
   gamesTimer.unref();

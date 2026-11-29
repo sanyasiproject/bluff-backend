@@ -76,26 +76,52 @@ describe.skipIf(!MONGO)('server health (MongoDB)', () => {
     expect(indexes.some((i) => JSON.stringify(i.key) === '{"userId":1}')).toBe(true);
   });
 
-  it('deletes old stopped and plain games, keeping chess, recent ones and games not yet in the head-to-head totals', async () => {
+  it('deletes games older than 30 days, chess too, keeping recent ones and games not yet in the head-to-head totals', async () => {
     const client = new MongoClient(MONGO!);
     await client.connect();
     const games = client.db(DB).collection('games');
+    const chessGames = client.db(DB).collection('chess_games');
     const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000);
     const base = { roomCode: 'OLDG', players: [], awards: [], config: { game: 'bluff' } };
     const docs = [
       { tag: 'stopped-old', status: 'ended_early', endedAt: daysAgo(40), durationSec: 50 },
       { tag: 'stopped-new', status: 'ended_early', endedAt: daysAgo(10), durationSec: 50 },
-      { tag: 'finished-old-counted', status: 'finished', endedAt: daysAgo(200), durationSec: 300, rivalsCounted: true },
-      { tag: 'finished-old-short', status: 'finished', endedAt: daysAgo(200), durationSec: 5 },
+      { tag: 'finished-old-counted', status: 'finished', endedAt: daysAgo(31), durationSec: 300, rivalsCounted: true },
+      { tag: 'finished-old-short', status: 'finished', endedAt: daysAgo(40), durationSec: 5 },
       { tag: 'finished-old-uncounted', status: 'finished', endedAt: daysAgo(200), durationSec: 300 },
-      { tag: 'finished-new', status: 'finished', endedAt: daysAgo(100), durationSec: 300, rivalsCounted: true },
-      { tag: 'chess-old', status: 'ended_early', endedAt: daysAgo(400), durationSec: 50, config: { game: 'chess' } },
+      { tag: 'finished-new', status: 'finished', endedAt: daysAgo(29), durationSec: 300, rivalsCounted: true },
+      { tag: 'chess-old', status: 'finished', endedAt: daysAgo(400), durationSec: 300, rivalsCounted: true, config: { game: 'chess' } },
     ];
     await games.insertMany(docs.map((d) => ({ _id: new ObjectId(), ...base, startedAt: d.endedAt, ...d })));
-    expect(await store.games.clearOldGames()).toBe(3);
+    await chessGames.insertMany([
+      { _id: new ObjectId(), tag: 'chess-list-old', userIds: [], endedAt: daysAgo(31) },
+      { _id: new ObjectId(), tag: 'chess-list-new', userIds: [], endedAt: daysAgo(5) },
+    ]);
+    expect(await store.games.clearOldGames()).toBe(5);
     const left = (await games.find({ roomCode: 'OLDG' }).toArray()).map((g) => g.tag).sort();
+    const chessLeft = (await chessGames.find({ tag: /^chess-list/ }).toArray()).map((g) => g.tag);
     await client.close();
-    expect(left).toEqual(['chess-old', 'finished-new', 'finished-old-uncounted', 'stopped-new']);
+    expect(left).toEqual(['finished-new', 'finished-old-uncounted', 'stopped-new']);
+    expect(chessLeft).toEqual(['chess-list-new']);
+  });
+
+  it('runs the old-games clean-up once per IST month', async () => {
+    const client = new MongoClient(MONGO!);
+    await client.connect();
+    const games = client.db(DB).collection('games');
+    const at = (iso: string) => new Date(iso);
+    const old = () => games.insertOne({ _id: new ObjectId(), roomCode: 'MONTH', players: [], awards: [], config: { game: 'bluff' }, status: 'ended_early', startedAt: at('2026-01-01T00:00:00Z'), endedAt: at('2026-01-01T00:00:00Z'), durationSec: 50 });
+    await old();
+    // 1 Apr 00:30 IST is still 31 Mar in UTC
+    const left = () => games.countDocuments({ roomCode: 'MONTH' });
+    expect(await store.games.clearOldGamesMonthly(at('2030-03-31T19:00:00Z'))).not.toBeNull();
+    expect(await left()).toBe(0);
+    await old();
+    expect(await store.games.clearOldGamesMonthly(at('2030-04-20T10:00:00Z'))).toBeNull();
+    expect(await left()).toBe(1);
+    expect(await store.games.clearOldGamesMonthly(at('2030-05-01T10:00:00Z'))).toBe(1);
+    expect(await left()).toBe(0);
+    await client.close();
   });
 
   it('a logout ends that login’s game connection only; blocking ends them all', async () => {

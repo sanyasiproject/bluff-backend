@@ -284,6 +284,8 @@ export interface SettingsDoc {
   nextSeasonBookedAt?: Date | null;
   /** every older game has been added to rival_tallies */
   rivalsBackfilled?: boolean;
+  /** IST month ("YYYY-MM") the monthly old-games clean-up last ran */
+  gamesClearedMonth?: string;
   /** remote switches (src/switches.ts); missing: every game on and shown, no banner, no maintenance */
   games?: Partial<Record<GameKind, GameSwitch>>;
   banner?: AppBanner | null;
