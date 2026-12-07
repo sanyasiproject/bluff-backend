@@ -34,7 +34,7 @@ export function aheadOf(x: Seat, y: Seat): number {
   return 0;
 }
 
-/** what one saved game adds to each pair of accounts in it: finished, a minute or more, both seated as people */
+/** what one saved game adds to each pair of accounts in it: finished, 15 seconds or more, both seated as people */
 export function tallyOps(game: Pick<GameDoc, 'status' | 'durationSec' | 'players' | 'catches'>): AnyBulkWriteOperation<RivalTallyDoc>[] {
   if (game.status !== 'finished' || game.durationSec < MIN_REWARD_GAME_SEC) return [];
   const people = game.players.filter((p) => p.userId && !p.kicked && !p.bot);

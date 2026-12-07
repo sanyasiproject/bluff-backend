@@ -124,7 +124,9 @@ export class Crazy7Bots {
 
   /** lets go of rooms that closed without a word */
   prune(): void {
-    for (const room of [...this.tables.keys()]) if (!this.isOpen(room)) this.forget(room);
+    // rooms without bots still hold stand-ins and chat timers
+    const rooms = new Set([...this.tables.keys(), ...this.standins.keys(), ...this.chatTimers.keys()]);
+    for (const room of rooms) if (!this.isOpen(room)) this.forget(room);
   }
 
   stop(): void {

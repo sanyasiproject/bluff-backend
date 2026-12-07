@@ -113,7 +113,7 @@ describe.skipIf(!MONGO)('presets and PIN invites (MongoDB)', () => {
     expect(await send(hs, 'room:pin', { pin: '2468' })).toEqual({ ok: true });
     expect(await send(hs, 'friend:invite', { userId: b.id })).toEqual({ ok: true });
     await new Promise((r) => setTimeout(r, 200));
-    expect(invites).toEqual([{ fromId: a.id, fromName: 'Host', code, pin: '2468' }]);
+    expect(invites).toEqual([{ fromId: a.id, fromName: 'Host', code, game: 'bluff', pin: '2468' }]);
     expect(await send(fs, 'room:join', { code })).toEqual({ ok: false, error: PIN_TEXT.needed });
     expect(await send(fs, 'room:join', { code, pin: invites[0].pin })).toMatchObject({ ok: true });
     await new Promise((r) => setTimeout(r, 100));

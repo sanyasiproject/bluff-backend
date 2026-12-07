@@ -368,11 +368,11 @@ describe.skipIf(!MONGO)('missions (MongoDB)', () => {
     expect(xpOf(me.stats)).toBe(81 + 135);
     expect(levelOf(me.stats)).toBe(2);
 
-    // under a minute, or stopped: nothing moves and the card pays nothing
+    // under 15 seconds, or stopped: nothing moves and the card pays nothing
     const short = await play([
       { memberId: 'ana', userId: ana.id, won: true, place: 1, secret: { id: 'catch2', done: true } },
       { memberId: 'bo', userId: bo.id, loser: true },
-    ], { seconds: 30 });
+    ], { seconds: 10 });
     expect(short.get('ana')).toMatchObject({ counted: false, xp: 70, secretXp: 0, missionsDone: [] });
     const stopped = await play([
       { memberId: 'ana', userId: ana.id, secret: { id: 'catch2', done: true } },

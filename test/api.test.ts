@@ -506,7 +506,7 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     other.socket.disconnect();
   });
 
-  it('pays the daily game ladder at 1, 3, 5… games, skips games under a minute, and restarts each day', async () => {
+  it('pays the daily game ladder at 1, 3, 5… games, skips games under 15 seconds, and restarts each day', async () => {
     const reg = await register('ladder_l');
     await noMissionPay('ladder_l');
     const userId = reg.body.user.id as string;
@@ -529,7 +529,7 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
 
     // winning a game with no bluffs or calls: +20 for playing, +50 for winning
     expect((await save(90)).get('m1')).toMatchObject({ bonus: 100, gamesToday: 1, counted: true, coins: 1300, xp: 70 });
-    expect((await save(30)).get('m1')).toMatchObject({ bonus: 0, gamesToday: 1, counted: false, coins: 1300 });
+    expect((await save(10)).get('m1')).toMatchObject({ bonus: 0, gamesToday: 1, counted: false, coins: 1300 });
     expect((await save(90)).get('m1')).toMatchObject({ bonus: 0, gamesToday: 2, counted: true });
     const third = await save(90);
     expect(third.get('m1')).toMatchObject({ bonus: 300, gamesToday: 3, coins: 1600, level: expect.any(Number) });
@@ -607,7 +607,8 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
 
     let kicked = false;
     other.socket.on('room:kicked', () => (kicked = true));
-    await send(host, 'room:config', { decks: 1, bluffRule: 'all', stake: 100 });
+    // a casual table: on staked ones the host can't remove a player mid-game (test/vote-rules.test.ts)
+    await send(host, 'room:config', { decks: 1, bluffRule: 'all', stake: 0 });
     await send(host, 'room:start');
     await until(() => other.state?.phase === 'playing');
     expect(await send(host, 'room:kick', { memberId: otherId })).toEqual({ ok: true });
@@ -645,7 +646,7 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     const { code } = await send(aSocket, 'room:create', {});
     expect(await send(aSocket, 'friend:invite', { userId: b.body.user.id })).toEqual({ ok: true });
     await until(() => invites.length === 1);
-    expect(invites[0]).toEqual({ fromId: a.body.user.id, fromName: 'Fa', code });
+    expect(invites[0]).toEqual({ fromId: a.body.user.id, fromName: 'Fa', code, game: 'bluff' });
     const friendB = async () => ((await api().get('/api/friends').set(authA)).body as FriendsResponse).friends[0];
     expect((await friendB()).inRoom).toBeNull();
 
@@ -897,7 +898,7 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     expect(sent[0]).toMatchObject({ endpoint: phone.endpoint, ttl: 600 });
     expect(JSON.parse(sent[0].payload)).toEqual({
       kind: 'invite',
-      title: `${host.user.displayName} invited you to Bluff`,
+      title: `${host.user.displayName} invited you to play Bluff`,
       body: `Tap to join room ${code}`,
       url: `/?room=${code}`,
       tag: `invite-${host.user.id}`,

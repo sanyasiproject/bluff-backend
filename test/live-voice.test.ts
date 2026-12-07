@@ -7,7 +7,7 @@ import type { MemberAccount } from '../src/models.js';
 import { Room } from '../src/rooms.js';
 import { createBluffServer } from '../src/server.js';
 import { createStore, type Store } from '../src/services/store.js';
-import { DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, RTC_MAX_SDP, type LiveVoiceJoin, type RoomView, type RtcSignal } from '../src/types.js';
+import { DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, RTC_MAX_SDP, WATCH_TALK_TEXT, type LiveVoiceJoin, type RoomView, type RtcSignal } from '../src/types.js';
 import { parseRtcSignal } from '../src/validate.js';
 
 const account = (name: string): MemberAccount => ({
@@ -34,7 +34,13 @@ describe('live voice rules', () => {
     const watcher = r.addMember('Meena', account('Meena'), true);
     for (const m of [asha, guest, watcher]) m.socketId = `s-${m.id}`;
     expect(() => r.setLive(guest.id, true)).toThrow('Log in to talk');
-    expect(() => r.setLive(watcher.id, true)).toThrow('Only players in the game can talk');
+    // watchers talk only while the host lets them
+    r.setWatchTalk(asha.id, false);
+    expect(() => r.setLive(watcher.id, true)).toThrow(WATCH_TALK_TEXT.refused);
+    r.setWatchTalk(asha.id, true);
+    r.setLive(watcher.id, true);
+    expect(r.isLive(watcher.id)).toBe(true);
+    r.setLive(watcher.id, false);
     r.setLive(asha.id, true);
     expect(r.isLive(asha.id)).toBe(true);
     // offline for now: not in it, and back in once connected again
@@ -155,8 +161,9 @@ describe.skipIf(!MONGO)('live voice through the server', () => {
     expect(meena.signals).toEqual([]);
     expect(guest.signals).toEqual([]);
 
-    // watchers and guests can't join or be reached
-    expect(await send(meena, 'voice:live', { on: true })).toMatchObject({ ok: false, error: 'Only players in the game can talk. Watchers just watch' });
+    // muted watchers and guests can't join or be reached
+    expect((await send(asha, 'room:watchTalk', { on: false })).ok).toBe(true);
+    expect(await send(meena, 'voice:live', { on: true })).toMatchObject({ ok: false, error: WATCH_TALK_TEXT.refused });
     expect(await send(guest, 'voice:live', { on: true })).toMatchObject({ ok: false, error: 'Log in to talk' });
     expect(await send(asha, 'rtc:signal', { to: meenaId, sdp: OFFER })).toMatchObject({ ok: false, error: 'They left live voice' });
     expect(await send(guest, 'rtc:signal', { to: ashaId, sdp: OFFER })).toMatchObject({ ok: false, error: 'Turn live voice on first' });

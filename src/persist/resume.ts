@@ -24,6 +24,9 @@ export function prepareRestored(room: Room, now = Date.now()): void {
   if (Array.isArray(r.watchRequests)) r.watchRequests = [];
   // a remove vote's timer is gone with the old server
   room.vote = null;
+  // rooms saved before escrow: no game id, nothing held
+  room.gameId ??= '';
+  room.held ??= new Map();
 }
 
 

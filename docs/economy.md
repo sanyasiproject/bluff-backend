@@ -24,14 +24,15 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 
 | Reason | Where | Amount |
 |---|---|---|
-| `stake` | `GameRecorder.settleStake` | the stake (50 to 10 lakh) of each person in a finished staked game; lost to a bot it is gone |
+| `stake` | `StakeEscrow.hold` (at Start), `GameRecorder.settleStake` (older games without a hold) | the stake (50 to 10 lakh) of each person, held when a staked game starts; lost to a bot it is gone. A held stake that comes back (stopped game, removed player, orphan after 6 h, a start that failed) is `stake` (in) via `StakeEscrow.refund` |
 | `bet` (out) | `GameRecorder.settleBets` | a lost bet; lost to a bot it is gone |
 | `shop` | `ShopService.buy` | rentals 300–6,000 (looks 1,000–5,000 a week, XP boosts 500–6,000, Coin Magnet 2,000 a week, Rank Shield 300) |
 | `gift` (out) | `UserService.giftCoins` | the same coins the friend gets |
 | `admin` (out) | `UserService.adjustCoins` | any amount, audited |
 
 Not coins: level-ups, ranked points, league, rivals and chess ratings pay none. Stopped games move nothing.
-Balances never go below zero (a stake or bet takes what is left).
+Balances never go below zero (a bet takes what is left; a stake is held in full at Start or the start is refused).
+While a staked game runs its players can't buy in the shop or gift coins (`Finish your staked game first`).
 
 ## Transfers and new money
 
@@ -47,7 +48,7 @@ bets lost to bots).
   So balances grow every day: the economy inflates by design.
 - **Coin Magnet pays for itself:** 2,000 a week for +25% of the ladder and missions (about 3,000–4,600 more a week for an active player).
 - **The spin's 10,000 slice** (1 in 100) is 23% of the spin's expected value and 10× a day's login reward.
-- **The ladder's late steps** (20 and 50 games: 7,000 coins) reward grinding; games under 60 s don't count, bots do.
+- **The ladder's late steps** (20 and 50 games: 7,000 coins) reward grinding; games under 15 s don't count, bots do.
 - **Bots mint coins:** beating Expert bots at a 1,000 stake pays up to 3,000 new coins a game.
 - **Stakes go to 10 lakh** while a new account holds 1,200, so the top stakes only make sense for the richest; watch the top-1% share.
 

@@ -7,20 +7,20 @@ import { createBluffServer } from '../src/server.js';
 import { SettingsService } from '../src/services/settings.js';
 import { createStore, type Store } from '../src/services/store.js';
 import { parseSettingsPatch, Switches } from '../src/switches.js';
-import { SETTINGS_EVENT, type AdminSettingsResponse, type DmHistoryResponse, type DmUnreadResponse, type PublicSettings, type PublicUser } from '../src/types.js';
+import { SETTINGS_EVENT, type AdminSettingsResponse, type DmHistoryResponse, type DmUnreadResponse, type PublicSettings, type PublicUser, type RoomView } from '../src/types.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (a throwaway database is created and dropped)
 const MONGO = process.env.TEST_MONGODB_URI;
 const DB = `bluff_test_chat_switches_${Date.now()}`;
 const NAMES = { db: DB, users: 'users', sessions: 'sessions', games: 'games', audit: 'audit_log', friends: 'friends', settings: 'settings' };
 const ADMIN_KEY = 'test-admin-key-chat-switches';
-const ALL_ON = { room: true, quick: true, dm: true };
+const ALL_ON = { room: true, quick: true, dm: true, voice: true };
 
 type Res = { ok: boolean; error?: string; code?: string };
 
 describe('chat switches: parsing and defaults', () => {
   it('refuses bad chat patches and keeps valid ones', () => {
-    for (const b of [{ chat: 1 }, { chat: { room: 'off' } }, { chat: { voice: false } }, { chat: {} }]) expect(() => parseSettingsPatch(b), JSON.stringify(b)).toThrow();
+    for (const b of [{ chat: 1 }, { chat: { room: 'off' } }, { chat: { video: false } }, { chat: {} }]) expect(() => parseSettingsPatch(b), JSON.stringify(b)).toThrow();
     expect(parseSettingsPatch({ chat: { room: false, dm: true } })).toEqual({ chat: { room: false, dm: true } });
   });
 
@@ -31,7 +31,7 @@ describe('chat switches: parsing and defaults', () => {
     const { next, changes } = sw.preview({ chat: { quick: false, dm: true } });
     expect(changes).toEqual(['chat.quick: true → false']);
     sw.set(next);
-    expect(sw.chat()).toEqual({ room: true, quick: false, dm: true });
+    expect(sw.chat()).toEqual({ room: true, quick: false, dm: true, voice: true });
     expect(sw.preview({ chat: { quick: false } }).changes).toEqual([]);
     // an older state without chat
     sw.set({ games: {} });
@@ -120,7 +120,7 @@ describe.skipIf(!MONGO)('chat switches over the API, sockets and private message
     const heard: PublicSettings[] = [];
     await client(heard);
     await until(() => heard.length === 1);
-    for (const f of ['room', 'quick', 'dm'] as const) {
+    for (const f of ['room', 'quick', 'dm', 'voice'] as const) {
       const off = (await put({ [f]: false }).expect(200)).body as AdminSettingsResponse;
       expect(off.settings.chat).toEqual({ ...ALL_ON, [f]: false });
       expect(off.audit[0].changes).toEqual([`chat.${f}: true → false`]);
@@ -178,6 +178,34 @@ describe.skipIf(!MONGO)('chat switches over the API, sockets and private message
     expect((await dm(a, b, 'back on')).status).toBe(201);
   });
 
+  it('voice off: live voice is refused, everyone in it drops at once, and it comes back when on', async () => {
+    const login = async () => {
+      const { token } = await account();
+      const s = connect(url, { transports: ['websocket'], forceNew: true, auth: { token } });
+      await new Promise<void>((resolve) => s.once('connect', () => resolve()));
+      sockets.push(s);
+      return s;
+    };
+    const [a, b] = [await login(), await login()];
+    let seen: RoomView | null = null;
+    b.on('state', (v: RoomView) => (seen = v));
+    const made = await send(a, 'room:create', {});
+    expect((await send(b, 'room:join', { code: made.code })).ok).toBe(true);
+    expect((await send(a, 'voice:live', { on: true })).ok).toBe(true);
+    await until(() => !!seen?.players.some((p) => p.live));
+    const off = (await put({ voice: false }).expect(200)).body as AdminSettingsResponse;
+    expect(off.settings.chat.voice).toBe(false);
+    expect(off.audit[0].changes).toEqual(['chat.voice: true → false']);
+    // dropped for everyone without anyone asking
+    await until(() => !!seen && !seen.players.some((p) => p.live));
+    expect(await send(a, 'voice:live', { on: true })).toMatchObject({ ok: false, error: 'Voice is turned off for now' });
+    expect(await send(b, 'rtc:signal', { to: seen!.players[0].id, sdp: { type: 'offer', sdp: 'x' } })).toMatchObject({ ok: false, error: 'Voice is turned off for now' });
+    // leaving voice is always fine
+    expect((await send(a, 'voice:live', { on: false })).ok).toBe(true);
+    await put({ voice: true }).expect(200);
+    expect((await send(a, 'voice:live', { on: true })).ok).toBe(true);
+  });
+
   it('an older settings document without chat (or with only some switches) means all on, or the rest on', async () => {
     const cols = store.users['cols'];
     await cols.settings.updateOne({ _id: 'app' }, { $unset: { chat: '' } });
@@ -188,7 +216,7 @@ describe.skipIf(!MONGO)('chat switches over the API, sockets and private message
     await cols.settings.updateOne({ _id: 'app' }, { $set: { chat: { quick: false } } });
     const partial = new SettingsService(cols);
     await partial.load();
-    expect(partial.switches.chat()).toEqual({ room: true, quick: false, dm: true });
-    expect(partial.switches.publicView().chat).toEqual({ room: true, quick: false, dm: true });
+    expect(partial.switches.chat()).toEqual({ room: true, quick: false, dm: true, voice: true });
+    expect(partial.switches.publicView().chat).toEqual({ room: true, quick: false, dm: true, voice: true });
   });
 });

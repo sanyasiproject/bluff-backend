@@ -2,7 +2,7 @@ import { shopWearOf } from './shop.js';
 import { MongoServerError, ObjectId, type WithId } from 'mongodb';
 import type { Collections, FriendDoc, UserDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
-import { levelOf, type FriendView, type PlayerSearchResult, type PublicProfile } from '../types.js';
+import { levelOf, type AdminFriend, type AdminFriendsResponse, type FriendView, type PlayerSearchResult, type PublicProfile } from '../types.js';
 import { rankBadgeOf, seasonsPlayed } from './ranked.js';
 import { avatarOf, escapeRegex, lastSeenOf, statsOf } from './users.js';
 
@@ -18,7 +18,7 @@ export class FriendService {
     const links = await this.cols.friends.find({ $or: [{ requester: me }, { recipient: me }] }).toArray();
     const otherOf = (f: FriendDoc) => (f.requester.equals(me) ? f.recipient : f.requester);
     const users = await this.cols.users
-      .find({ _id: { $in: links.map(otherOf) } }, { projection: { username: 1, displayName: 1, stats: 1, avatar: 1, lastSeenAt: 1, lastLoginAt: 1 } })
+      .find({ _id: { $in: links.map(otherOf) }, blocked: { $ne: true } }, { projection: { username: 1, displayName: 1, stats: 1, avatar: 1, lastSeenAt: 1, lastLoginAt: 1 } })
       .toArray();
     const byId = new Map(users.map((u) => [u._id.toHexString(), u]));
     const view = (f: FriendDoc): FriendView[] => {
@@ -57,10 +57,12 @@ export class FriendService {
     const existing = await this.cols.friends.findOne({ pair });
     if (existing?.status === 'accepted') throw new ApiError(409, 'You are already friends');
     if (existing?.requester.equals(other._id)) {
+      await this.assertAllowed(me._id, other._id);
       await this.cols.friends.updateOne({ _id: existing._id }, { $set: { status: 'accepted', acceptedAt: new Date() } });
       return { result: 'accepted', otherId: other._id };
     }
     if (existing) throw new ApiError(409, 'Request already sent');
+    await this.assertAllowed(me._id, other._id);
     try {
       await this.cols.friends.insertOne({
         _id: new ObjectId(),
@@ -78,6 +80,7 @@ export class FriendService {
   }
 
   async accept(me: ObjectId, otherId: ObjectId): Promise<void> {
+    await this.assertAllowed(me, otherId);
     const res = await this.cols.friends.updateOne(
       { pair: pairOf(me, otherId), recipient: me, status: 'pending' },
       { $set: { status: 'accepted', acceptedAt: new Date() } },
@@ -88,6 +91,71 @@ export class FriendService {
   /** declines, cancels or unfriends, whichever applies */
   async remove(me: ObjectId, otherId: ObjectId): Promise<void> {
     await this.cols.friends.deleteOne({ pair: pairOf(me, otherId) });
+  }
+
+  /** an admin's friend bans: either account banned from friends, or this pair blocked */
+  private async assertAllowed(me: ObjectId, otherId: ObjectId): Promise<void> {
+    const users = await this.cols.users.find({ _id: { $in: [me, otherId] } }, { projection: { friendBan: 1, friendBlocks: 1 } }).toArray();
+    const mine = users.find((u) => u._id.equals(me));
+    const theirs = users.find((u) => u._id.equals(otherId));
+    if (mine?.friendBan) throw new ApiError(403, "You can't add friends right now");
+    if (theirs?.friendBan) throw new ApiError(403, "This player can't add friends right now");
+    if (mine?.friendBlocks?.some((id) => id.equals(otherId)) || theirs?.friendBlocks?.some((id) => id.equals(me))) {
+      throw new ApiError(403, "You can't be friends with this player");
+    }
+  }
+
+  /** admin: an account's friends, requests both ways and bans */
+  async adminList(userId: ObjectId): Promise<AdminFriendsResponse> {
+    const user = await this.cols.users.findOne({ _id: userId }, { projection: { friendBan: 1, friendBlocks: 1 } });
+    if (!user) throw new ApiError(404, 'User not found');
+    const links = await this.cols.friends.find({ $or: [{ requester: userId }, { recipient: userId }] }).toArray();
+    const otherOf = (f: FriendDoc) => (f.requester.equals(userId) ? f.recipient : f.requester);
+    const blocks = user.friendBlocks ?? [];
+    const people = await this.cols.users
+      .find({ _id: { $in: [...links.map(otherOf), ...blocks] } }, { projection: { username: 1, displayName: 1, avatar: 1 } })
+      .toArray();
+    const byId = new Map(people.map((u) => [u._id.toHexString(), u]));
+    const person = (id: ObjectId, since: Date | null | undefined): AdminFriend[] => {
+      const u = byId.get(id.toHexString());
+      return u ? [{ id: u._id.toHexString(), username: u.username, displayName: u.displayName, avatar: avatarOf(u), since: since?.toISOString() ?? null }] : [];
+    };
+    const ofLink = (f: FriendDoc) => person(otherOf(f), f.acceptedAt ?? f.createdAt);
+    const byName = (a: AdminFriend, b: AdminFriend) => a.displayName.localeCompare(b.displayName);
+    return {
+      friends: links.filter((f) => f.status === 'accepted').flatMap(ofLink).sort(byName),
+      incoming: links.filter((f) => f.status === 'pending' && f.recipient.equals(userId)).flatMap(ofLink).sort(byName),
+      outgoing: links.filter((f) => f.status === 'pending' && f.requester.equals(userId)).flatMap(ofLink).sort(byName),
+      blocked: blocks.flatMap((id) => person(id, null)).sort(byName),
+      friendBan: !!user.friendBan,
+    };
+  }
+
+  /** admin: removes a friendship or a request between two accounts; false when there was none */
+  async adminRemove(userId: ObjectId, otherId: ObjectId): Promise<boolean> {
+    const res = await this.cols.friends.deleteOne({ pair: pairOf(userId, otherId) });
+    return res.deletedCount > 0;
+  }
+
+  /** admin: no new friends for this account; its open requests both ways are dropped (returns who they were with) */
+  async setFriendBan(userId: ObjectId, on: boolean): Promise<ObjectId[]> {
+    const res = await this.cols.users.updateOne({ _id: userId }, on ? { $set: { friendBan: true } } : { $unset: { friendBan: '' } });
+    if (res.matchedCount === 0) throw new ApiError(404, 'User not found');
+    if (!on) return [];
+    const open = await this.cols.friends.find({ status: 'pending', $or: [{ requester: userId }, { recipient: userId }] }).toArray();
+    if (open.length > 0) await this.cols.friends.deleteMany({ _id: { $in: open.map((f) => f._id) } });
+    return open.map((f) => (f.requester.equals(userId) ? f.recipient : f.requester));
+  }
+
+  /** admin: these two can never be friends (kept on both accounts), or allowed again; blocking ends their friendship or request */
+  async setFriendBlock(userId: ObjectId, otherId: ObjectId, on: boolean): Promise<{ hadLink: boolean }> {
+    if (userId.equals(otherId)) throw new ApiError(400, 'Pick someone else');
+    const both = await this.cols.users.countDocuments({ _id: { $in: [userId, otherId] } });
+    if (both < 2) throw new ApiError(404, 'User not found');
+    const change = (a: ObjectId, b: ObjectId) =>
+      this.cols.users.updateOne({ _id: a }, on ? { $addToSet: { friendBlocks: b } } : { $pull: { friendBlocks: b } });
+    await Promise.all([change(userId, otherId), change(otherId, userId)]);
+    return { hadLink: on ? await this.adminRemove(userId, otherId) : false };
   }
 
   /** requests waiting for me to accept */
@@ -167,8 +235,14 @@ export class FriendService {
     };
   }
 
+  /** accepted friends, blocked accounts left out like in the list */
   async countFor(me: ObjectId): Promise<number> {
-    return this.cols.friends.countDocuments({ status: 'accepted', $or: [{ requester: me }, { recipient: me }] });
+    const links = await this.cols.friends
+      .find({ status: 'accepted', $or: [{ requester: me }, { recipient: me }] }, { projection: { requester: 1, recipient: 1 } })
+      .toArray();
+    if (links.length === 0) return 0;
+    const others = links.map((f) => (f.requester.equals(me) ? f.recipient : f.requester));
+    return this.cols.users.countDocuments({ _id: { $in: others }, blocked: { $ne: true } });
   }
 
   async areFriends(a: string, b: string): Promise<boolean> {

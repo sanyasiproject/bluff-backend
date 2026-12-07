@@ -32,7 +32,10 @@ export class SettingsService {
   /** remote switches (games, banner, maintenance), loaded at boot */
   readonly switches = new Switches();
 
-  constructor(private readonly cols: Collections) {}
+  constructor(private readonly cols: Collections) {
+    // every app sees the season on now and the next one once booked
+    this.switches.seasonInfo = () => ({ number: this.season, startedAt: seasonStartedAt?.toISOString() ?? null, nextAt: seasonNextAt?.toISOString() ?? null });
+  }
 
   /** reads the saved settings once at startup; both switches are on until an admin turns them off */
   async load(now = new Date()): Promise<void> {
@@ -54,7 +57,7 @@ export class SettingsService {
     const doc = await this.cols.settings.findOne({ _id: 'app' });
     this.guests = doc?.guestsAllowed ?? true;
     this.invites = doc?.pushInvites ?? true;
-    this.switches.set({ games: doc?.games, banner: doc?.banner, maintenance: doc?.maintenance, chat: doc?.chat, updatedAt: doc?.games || doc?.banner || doc?.maintenance || doc?.chat ? doc.updatedAt : null });
+    this.switches.set({ games: doc?.games, banner: doc?.banner, maintenance: doc?.maintenance, chat: doc?.chat, blockedWords: doc?.blockedWords, updatedAt: doc?.games || doc?.banner || doc?.maintenance || doc?.chat ? doc.updatedAt : null });
     this.setSeason(doc?.rankedSeason ?? 1, doc?.rankedSeasonStartedAt ?? now, doc?.nextSeasonAt ?? null, doc?.nextSeasonBookedAt ?? null);
     // the season now on has its own document, like every later one
     await this.cols.seasons.updateOne(
@@ -97,6 +100,8 @@ export class SettingsService {
       banner: this.switches.saved.banner,
       maintenance: this.switches.saved.maintenance,
       chat: this.switches.chat(),
+      // admins only: never in PublicSettings
+      blockedWords: [...(this.switches.saved.blockedWords ?? [])],
       updatedBy: by?.displayName ?? null,
       updatedAt: doc?.updatedAt.toISOString() ?? null,
     };
@@ -119,7 +124,7 @@ export class SettingsService {
     if (changes.length === 0) return [];
     await this.cols.settings.updateOne(
       { _id: 'app' },
-      { $set: { games: next.games, banner: next.banner, maintenance: next.maintenance, chat: next.chat ?? {}, updatedBy: by, updatedAt: now } },
+      { $set: { games: next.games, banner: next.banner, maintenance: next.maintenance, chat: next.chat ?? {}, blockedWords: next.blockedWords ?? [], updatedBy: by, updatedAt: now } },
       { upsert: true },
     );
     this.switches.set(next);

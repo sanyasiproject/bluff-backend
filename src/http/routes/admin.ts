@@ -3,16 +3,18 @@ import { ObjectId } from 'mongodb';
 import { sameSecret } from '../../auth/tokens.js';
 import type { AdminLive } from '../../adminLive.js';
 import type { Actor } from '../../db/documents.js';
+import type { PlayerLook } from '../../models.js';
 import type { Store } from '../../services/store.js';
 import { parseGiftRequest } from '../../services/gifts.js';
 import type { SettingsChange } from '../../services/settings.js';
 import type { UserChanges } from '../../services/users.js';
 import { parseSettingsPatch } from '../../switches.js';
-import { ANALYTICS_DAYS, type AdminSettingsResponse, type AdminStats, type AdminUserDetail, type AnalyticsDays, type AppSettings } from '../../types.js';
+import { ANALYTICS_DAYS, BLOCKED_NAME_WARNING, DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, GAME_PAGE_SIZE, type AdminResetCodeResponse, type AdminUserChangeResponse, type AdminSettingsResponse, type AdminStats, type AdminUserDetail, type AnalyticsDays, type AppSettings, type AdminFriendsResponse, type GamePage } from '../../types.js';
 import {
   asPayload,
   parseCoinAmount,
   parseFlag,
+  parseGameFilter,
   parseName,
   parsePassword,
   parseQueryInt,
@@ -23,8 +25,23 @@ import {
 } from '../../validate.js';
 import { ApiError } from '../errors.js';
 import { ah, bearerToken, currentUser, requireAdmin, type rateLimit } from '../middleware.js';
+import type { NotifyFriends } from './friends.js';
+import type { DmCleared } from './messages.js';
 
 const actorOf = (res: Response): Actor => ({ userId: currentUser(res)._id, via: 'admin' });
+
+/** friend changes made by an admin reach both people's open apps */
+export interface FriendHooks {
+  notify: NotifyFriends;
+  onDmCleared: DmCleared;
+}
+
+/** a user id in the path, or 404 */
+const pathId = (value: unknown): ObjectId => {
+  const id = String(value);
+  if (!/^[0-9a-f]{24}$/i.test(id)) throw new ApiError(404, 'User not found');
+  return new ObjectId(id);
+};
 
 export function adminRoutes(
   store: Store,
@@ -34,6 +51,9 @@ export function adminRoutes(
   signOut: (userId: string, token?: string) => void = () => {},
   adminLive?: () => AdminLive,
   onSwitchesChanged: () => void = () => {},
+  friendHooks: FriendHooks = { notify: () => {}, onDmCleared: () => {} },
+  /** a renamed player's seat in a live room shows the new name at once */
+  onLookChanged: (userId: string, look: PlayerLook) => void = () => {},
 ): Router {
   const r = Router();
   const admin = requireAdmin(store);
@@ -177,9 +197,93 @@ export function adminRoutes(
     ah(async (req, res) => {
       const { user, history, historyTotal, activeSessions } = await store.users.adminView(String(req.params.id));
       const id = new ObjectId(user.id);
-      const [games, friends] = await Promise.all([store.games.recentFor(id, 10), store.friends.countFor(id)]);
-      const detail: AdminUserDetail = { user, games, history, historyTotal, friends, activeSessions };
+      const [gamePage, friends] = await Promise.all([store.games.pageFor(id, 1, GAME_PAGE_SIZE, null), store.friends.countFor(id)]);
+      const detail: AdminUserDetail = { user, games: gamePage.games, gamePage, history, historyTotal, friends, activeSessions };
       res.json(detail);
+    }),
+  );
+
+  // an account's friends, open requests and friend bans
+  r.get(
+    '/users/:id/friends',
+    ...admin,
+    ah(async (req, res) => {
+      const body: AdminFriendsResponse = await store.friends.adminList(pathId(req.params.id));
+      res.json(body);
+    }),
+  );
+
+  /** a name for the history line */
+  const nameOf = async (id: ObjectId) => (await store.users.usernameOf(id)) ?? 'someone';
+
+  // ends a friendship or request between the account and another; their chat goes too, as when a player unfriends
+  r.post(
+    '/users/:id/friends/:otherId/remove',
+    ...admin,
+    ah(async (req, res) => {
+      const id = pathId(req.params.id);
+      const other = pathId(req.params.otherId);
+      if (!(await store.friends.adminRemove(id, other))) throw new ApiError(404, 'They are not friends');
+      await store.messages.clearChat(id.toHexString(), other.toHexString());
+      friendHooks.onDmCleared({ by: id.toHexString(), other: other.toHexString() });
+      friendHooks.notify(id.toHexString());
+      friendHooks.notify(other.toHexString());
+      const detail = `Friend removed: @${await nameOf(other)}`;
+      await store.users.logAdmin(id, 'friends', actorOf(res), detail);
+      await store.users.logAdmin(other, 'friends', actorOf(res), `Friend removed: @${await nameOf(id)}`);
+      res.status(204).end();
+    }),
+  );
+
+  // no new friends for this account (friends it has stay); its open requests are dropped
+  r.post(
+    '/users/:id/friend-ban',
+    ...admin,
+    ah(async (req, res) => {
+      const id = pathId(req.params.id);
+      const on = parseFlag(asPayload(req.body).on, 'on');
+      const dropped = await store.friends.setFriendBan(id, on);
+      friendHooks.notify(id.toHexString());
+      for (const other of dropped) friendHooks.notify(other.toHexString());
+      await store.users.logAdmin(id, 'friends', actorOf(res), on ? 'Friend requests turned off' : 'Friend requests turned on');
+      res.json(await store.friends.adminList(id));
+    }),
+  );
+
+  // these two can never be friends (or may again); blocking ends their friendship or request and its chat
+  r.post(
+    '/users/:id/friend-blocks',
+    ...admin,
+    ah(async (req, res) => {
+      const id = pathId(req.params.id);
+      const b = asPayload(req.body);
+      const other = pathId(b.otherId);
+      const block = parseFlag(b.block, 'block');
+      const { hadLink } = await store.friends.setFriendBlock(id, other, block);
+      if (hadLink) {
+        await store.messages.clearChat(id.toHexString(), other.toHexString());
+        friendHooks.onDmCleared({ by: id.toHexString(), other: other.toHexString() });
+      }
+      friendHooks.notify(id.toHexString());
+      friendHooks.notify(other.toHexString());
+      const [mine, theirs] = [await nameOf(id), await nameOf(other)];
+      const what = block ? "Can't be friends with" : 'May be friends again with';
+      await store.users.logAdmin(id, 'friends', actorOf(res), `${what} @${theirs}`);
+      await store.users.logAdmin(other, 'friends', actorOf(res), `${what} @${mine}`);
+      res.json(await store.friends.adminList(id));
+    }),
+  );
+
+  // one page of an account's saved games, optionally one game only
+  r.get(
+    '/users/:id/games',
+    ...admin,
+    ah(async (req, res) => {
+      const id = String(req.params.id);
+      if (!/^[0-9a-f]{24}$/i.test(id)) throw new ApiError(404, 'User not found');
+      const page = parseQueryInt(req.query.page, 1, 100_000) || 1;
+      const result: GamePage = await store.games.pageFor(new ObjectId(id), page, GAME_PAGE_SIZE, parseGameFilter(req.query.game));
+      res.json(result);
     }),
   );
 
@@ -204,10 +308,17 @@ export function adminRoutes(
       if (b.role !== undefined) changes.role = parseRole(b.role);
       if (b.blocked !== undefined) changes.blocked = parseFlag(b.blocked, 'Blocked');
       if (Object.keys(changes).length === 0) throw new ApiError(400, 'Nothing to change');
+      if (b.lockName !== undefined && parseFlag(b.lockName, 'Lock name') && changes.displayName !== undefined) changes.lockName = true;
       const user = await store.users.update(String(req.params.id), changes, actorOf(res));
       // a blocked account's open apps are cut off at once
       if (changes.blocked) signOut(String(req.params.id));
-      res.json({ user });
+      if (changes.displayName !== undefined) {
+        onLookChanged(user.id, { avatar: user.avatar, back: user.cardBack ?? DEFAULT_CARD_BACK, table: user.tableTheme ?? DEFAULT_TABLE_THEME, name: user.displayName });
+      }
+      // admins may use any name; they're only told when it has a blocked word
+      const body: AdminUserChangeResponse = { user };
+      if (changes.displayName !== undefined && store.settings.switches.words.hasBlocked(changes.displayName)) body.warning = BLOCKED_NAME_WARNING;
+      res.json(body);
     }),
   );
 
@@ -243,6 +354,32 @@ export function adminRoutes(
       // logged out everywhere, game connections too
       signOut(String(req.params.id));
       res.status(204).end();
+    }),
+  );
+
+  // forgot password: a 6-digit code for one player, shown once to send on WhatsApp; off deletes it
+  r.post(
+    '/users/:id/reset-code',
+    ...admin,
+    ah(async (req, res) => {
+      const on = parseFlag(asPayload(req.body).on, 'on');
+      const body: AdminResetCodeResponse = await store.users.setResetCode(String(req.params.id), on, actorOf(res));
+      res.set('Cache-Control', 'no-store');
+      res.json(body);
+    }),
+  );
+
+  // erases a player's personal data for good; the username typed again confirms it
+  r.post(
+    '/users/:id/delete',
+    ...admin,
+    ah(async (req, res) => {
+      const confirm = asPayload(req.body).confirm;
+      const user = await store.users.deleteAccount(String(req.params.id), typeof confirm === 'string' ? confirm : '', actorOf(res));
+      // every open app of theirs is cut off, and a seat they still hold shows the deleted name
+      signOut(user.id);
+      onLookChanged(user.id, { avatar: null, back: DEFAULT_CARD_BACK, table: DEFAULT_TABLE_THEME, name: user.displayName });
+      res.json({ user });
     }),
   );
 

@@ -36,7 +36,7 @@ if (MONGODB_URI) {
 process.on('unhandledRejection', (reason) => console.error('[process] unhandled rejection:', reason));
 process.on('uncaughtException', (err) => console.error('[process] uncaught exception:', err));
 
-const { httpServer, close, restarting, pending } = createBluffServer({ store, adminApiKey: ADMIN_API_KEY, persistRooms: true });
+const { httpServer, close, restarting, freeze, pending } = createBluffServer({ store, adminApiKey: ADMIN_API_KEY, persistRooms: true });
 
 // saved rooms load when their players rejoin (a deploy's old server saves last); this only counts them
 await restoreRooms();
@@ -63,6 +63,12 @@ const shutdown = async () => {
     restarting();
   } catch (err) {
     console.error('[shutdown] could not tell the apps:', err);
+  }
+  // no more moves or bot turns here: the next server carries on from the final save
+  try {
+    freeze();
+  } catch (err) {
+    console.error('[shutdown] could not freeze rooms:', err);
   }
   const cap = new Promise((r) => setTimeout(r, SHUTDOWN_WAIT_MS).unref());
   const work = (async () => {

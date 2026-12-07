@@ -7,9 +7,12 @@ import { dartsModule } from './darts/module.js';
 import { dotsModule } from './dots/module.js';
 import { fruitModule } from './fruit/module.js';
 import { gomokuModule } from './gomoku/module.js';
+import { gotiModule } from './goti/module.js';
+import { kancheModule } from './kanche/module.js';
 import { ludoModule } from './ludo/module.js';
 import { rmcsModule } from './rmcs/module.js';
 import { seabattleModule } from './seabattle/module.js';
+import { sikkaModule } from './sikka/module.js';
 import { snakesModule } from './snakes/module.js';
 import { spikesModule } from './spikes/module.js';
 import { utttModule } from './uttt/module.js';
@@ -34,6 +37,9 @@ export const MODULES: Record<PluggedKind, GameModule<any>> = {
   gomoku: gomokuModule,
   uttt: utttModule,
   wordhunt: wordhuntModule,
+  sikka: sikkaModule,
+  goti: gotiModule,
+  kanche: kancheModule,
 };
 
 export const moduleOf = (kind: PluggedKind): GameModule<PluggedGame> => MODULES[kind];

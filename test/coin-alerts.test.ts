@@ -164,4 +164,34 @@ describe.skipIf(!MONGO)('coin farming alerts', () => {
     expect(later).not.toBe(first);
     expect(later.alerts.some((a) => a.kind === 'gain' && a.who.name === 'Asha')).toBe(true);
   });
+
+  it('stake funnelling: many new accounts each losing their stakes to one account', async () => {
+    const young = async (name: string, daysOld: number) => {
+      const _id = new ObjectId();
+      await cols.users.insertOne({ _id, username: name.toLowerCase(), displayName: name, passwordHash: 'x', role: 'user', coins: 0, stats: {} as never, createdAt: new Date(now.getTime() - daysOld * DAY_MS), lastLoginAt: null });
+      ids.set(name, _id);
+      return _id;
+    };
+    for (const n of ['Hub', 'Hub2', 'Hub3', 'Spread']) await account(n);
+    const games: GameDoc[] = [];
+    // Hub: 4 alts a day or two old, one game each, all lost to Hub
+    for (let i = 0; i < 4; i++) games.push(game([{ id: await young(`Alt${i}`, 2), d: -1000 }, { id: id('Hub'), d: 1000 }]));
+    // Hub2: only 2 young accounts
+    for (let i = 0; i < 2; i++) games.push(game([{ id: await young(`Two${i}`, 2), d: -1000 }, { id: id('Hub2'), d: 1000 }]));
+    // Hub3: the losers were older than 7 days when they played
+    for (let i = 0; i < 4; i++) games.push(game([{ id: await young(`Aged${i}`, 20), d: -1000 }, { id: id('Hub3'), d: 1000 }]));
+    // new players who lose to many different people are not a funnel
+    for (let i = 0; i < 4; i++) {
+      const p = await young(`New${i}`, 3);
+      for (let j = 0; j < 4; j++) games.push(game([{ id: p, d: -250 }, { id: id(j % 2 ? 'Spread' : `Crowd${j}`), d: 250 }], { stake: 250 }));
+    }
+    await cols.games.insertMany(games);
+    const r = await new CoinAlertService(cols).report(new Date(now.getTime() + 60_000));
+    const stakes = r.alerts.filter((a): a is Extract<CoinAlert, { kind: 'funnel' }> => a.kind === 'funnel' && a.via === 'stakes');
+    expect(stakes.map((a) => a.to.name)).toEqual(['Hub']);
+    expect(stakes[0]).toMatchObject({ received: 4000, given: 0, givers: 4, oneWay: 1 });
+    expect(stakes[0].from.map((p) => p.name).sort()).toEqual(['Alt0', 'Alt1', 'Alt2', 'Alt3']);
+    // gift funnels stay as they were
+    expect(r.alerts.filter((a) => a.kind === 'funnel' && a.via !== 'stakes').map((a) => (a as Extract<CoinAlert, { kind: 'funnel' }>).to.name)).toEqual(['Funnel']);
+  });
 });

@@ -1,4 +1,4 @@
-import { ObjectId, type Collection, type WithId } from 'mongodb';
+import { ObjectId, type Collection, type UpdateFilter, type WithId } from 'mongodb';
 import type { Actor, Collections, UserDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
 import {
@@ -16,7 +16,7 @@ import {
 import { asPayload } from '../validate.js';
 import { coinLedger } from './coinLedger.js';
 
-/** admin gift ids kept on each account (users.giftsClaimed), newest last */
+/** admin gift ids kept on each account (users.giftsClaimed), newest last; ended gifts are pruned first */
 export const GIFT_KEEP_CLAIMED = 20;
 /** gifts that can be claimable at once; below GIFT_KEEP_CLAIMED so a live gift never drops off an account's list */
 export const MAX_LIVE_GIFTS = 10;
@@ -168,6 +168,8 @@ export class GiftService {
       if (me.blocked) return { user: me, paid: [] };
       const due = dueFor(me, live, now);
       if (due.length === 0) return { user: me, paid: [] };
+      // ended gifts leave the list first, so only live ones fill it and none drops off while it can still pay
+      await this.pruneClaimed(me, live, now);
       const ids = due.map((g) => g.id);
       const total = due.reduce((s, g) => s + g.coins, 0);
       const updated = await this.cols.users.findOneAndUpdate(
@@ -185,6 +187,17 @@ export class GiftService {
       me = fresh;
     }
     return { user: me, paid: [] };
+  }
+
+  /** drops claimed ids whose gift has stopped, expired or gone (checked in the database, never from memory alone) */
+  private async pruneClaimed(user: WithId<UserDoc>, live: LiveGift[], now: Date): Promise<void> {
+    const liveIds = new Set(live.map((g) => g.id.toHexString()));
+    const unsure = (user.giftsClaimed ?? []).filter((x) => !liveIds.has(x.toHexString()));
+    if (unsure.length === 0) return;
+    const still = await this.gifts.find({ _id: { $in: unsure }, stoppedAt: { $exists: false }, expiresAt: { $gt: now } }, { projection: { _id: 1 } }).toArray();
+    const keep = new Set(still.map((g) => g._id.toHexString()));
+    const ended = unsure.filter((x) => !keep.has(x.toHexString()));
+    if (ended.length > 0) await this.cols.users.updateOne({ _id: user._id }, { $pull: { giftsClaimed: { $in: ended } } } as UpdateFilter<UserDoc>);
   }
 
   /** gifts still claimable, from memory for GIFT_CACHE_MS */

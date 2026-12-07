@@ -118,11 +118,12 @@ export class BotDriver {
 
   /** after any change: plan what each bot does next */
   wake(room: Room): void {
+    // a closed room never gets new stand-ins or timers
+    if (!this.isOpen(room)) return this.forget(room);
     // people's stand-ins start watching from the deal
     if ((room.config.turnTimer || room.strict) && room.game && !room.game.over) for (const seat of this.standinsOf(room).values()) this.memoryOf(room, seat);
     const seats = this.tables.get(room) ?? this.adoptBots(room);
     if (!seats) return;
-    if (!this.isOpen(room)) return this.forget(room);
     for (const [id, seat] of seats) {
       if (room.members.some((m) => m.id === id)) continue;
       this.cancel(seat);
@@ -173,7 +174,9 @@ export class BotDriver {
 
   /** lets go of rooms that closed without a word (idle or emptied by the sweep) */
   prune(): void {
-    for (const room of [...this.tables.keys()]) if (!this.isOpen(room)) this.forget(room);
+    // rooms without bots still hold stand-ins, play times and chat timers
+    const rooms = new Set([...this.tables.keys(), ...this.standins.keys(), ...this.playedAt.keys(), ...this.chatTimers.keys()]);
+    for (const room of rooms) if (!this.isOpen(room)) this.forget(room);
   }
 
   stop(): void {

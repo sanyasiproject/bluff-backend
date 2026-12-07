@@ -45,8 +45,10 @@ export function asPayload(input: unknown): Payload {
 }
 
 export function parseName(value: unknown): string {
-  const name = typeof value === 'string' ? value.replace(/\p{Cc}/gu, '').replace(/\s+/g, ' ').trim() : '';
+  // control, format (zero-width, right-to-left), private-use and unassigned characters go
+  const name = typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/gu, '').replace(/\s+/g, ' ').trim() : '';
   if (name.length < 1 || name.length > 16) throw new GameError('Name must be 1 to 16 characters');
+  if (!/[\p{L}\p{N}]/u.test(name)) throw new GameError('Use at least one letter or number');
   return name;
 }
 
@@ -327,6 +329,14 @@ export function parseReason(value: unknown): string {
 export function parseQueryInt(value: unknown, fallback: number, max: number): number {
   const n = typeof value === 'string' ? Number(value) : NaN;
   return Number.isInteger(n) && n >= 0 && n <= max ? n : fallback;
+}
+
+/** game history filter: one catalog game, or null (every game) when missing, empty or 'all' */
+export function parseGameFilter(value: unknown): GameKind | null {
+  if (value === undefined || value === '' || value === 'all') return null;
+  const game = GAME_CATALOG.find((g) => g.kind === value);
+  if (!game) throw new GameError('Unknown game');
+  return game.kind;
 }
 
 export function parseSearch(value: unknown): string {

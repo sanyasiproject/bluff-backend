@@ -9,6 +9,11 @@ export interface CrashHandler {
 
 const handlers = new Set<CrashHandler>();
 
+/** rooms frozen for a shutdown: their timers and callbacks do nothing more, so the last save is the final state */
+const frozen = new WeakSet<Room>();
+export const freezeRoom = (room: Room): void => void frozen.add(room);
+export const isFrozen = (room: Room): boolean => frozen.has(room);
+
 /** unexpected errors caught since start (admin Stats) */
 let caught = 0;
 export const caughtErrors = (): number => caught;
@@ -26,6 +31,7 @@ function describe(room: Room, err: unknown, where: string): string {
 
 /** runs game code from a timer or callback: an unexpected error stops only this room's game and never escapes */
 export function safe(room: Room, where: string, fn: () => void): void {
+  if (frozen.has(room)) return;
   try {
     fn();
   } catch (err) {

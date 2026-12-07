@@ -346,8 +346,8 @@ describe.skipIf(!MONGO)('weekly friends league (MongoDB)', () => {
     expect(await leagueOf(di)).toBeUndefined();
     expect(await leagueOf(cy)).toBeUndefined();
 
-    // under a minute, or stopped before the end: nothing
-    await play([{ memberId: 'ana', userId: ana.id, won: true, place: 1 }, { memberId: 'bo', userId: bo.id }], { seconds: 30 });
+    // under 15 seconds, or stopped before the end: nothing
+    await play([{ memberId: 'ana', userId: ana.id, won: true, place: 1 }, { memberId: 'bo', userId: bo.id }], { seconds: 10 });
     await play([{ memberId: 'ana', userId: ana.id }, { memberId: 'bo', userId: bo.id }], { status: 'ended_early' });
     expect([(await thisWeekOf(ana))?.games, (await thisWeekOf(bo))?.games]).toEqual([1, 1]);
 

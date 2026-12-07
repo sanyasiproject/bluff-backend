@@ -15,7 +15,7 @@ import { adminRoomRoutes } from './routes/adminRooms.js';
 import { authRoutes } from './routes/auth.js';
 import { chessRoutes } from './routes/chess.js';
 import { friendRoutes, type NotifyFriends, type RoomOfUser } from './routes/friends.js';
-import { meRoutes } from './routes/me.js';
+import { meRoutes, type MeStakes } from './routes/me.js';
 import { messageRoutes, type DeliverDm, type DmCleared, type DmDeleted, type DmRead } from './routes/messages.js';
 import { playerRoutes } from './routes/players.js';
 import { pushRoutes } from './routes/push.js';
@@ -30,6 +30,8 @@ export interface ApiOptions {
   notifyFriends?: NotifyFriends;
   /** which room a user is in, so friends already playing aren't offered an invite */
   roomOfUser?: RoomOfUser;
+  /** staked games: shop buys refused mid-game, held stakes of games gone given back */
+  stakes?: MeStakes;
   /** an admin changed an app-wide setting */
   onSettingsChanged?: (settings: AppSettings) => void;
   /** a player picked a new avatar, card back or table: rooms they're in show it at once */
@@ -83,7 +85,7 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     const limited = rateLimit(opts.authAttempts ?? 20, 15 * 60_000);
     const signOut = opts.onSignOut ?? (() => {});
     app.use('/api/auth', authRoutes(store, limited, signOut));
-    app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {})));
+    app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {}), opts.stakes));
     // search, profiles and friend requests: 20 a minute per user, shared
     const social = userRateLimit(20, 60_000);
     app.use('/api/friends', friendRoutes(store, opts.presence, opts.notifyFriends ?? (() => {}), opts.roomOfUser ?? (() => null), social, opts.onDmCleared ?? (() => {})));
@@ -91,7 +93,7 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     app.use('/api/players', playerRoutes(store, opts.presence, social));
     app.use('/api/push', pushRoutes(store, social));
     app.use('/api/chess', chessRoutes(store));
-    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut, opts.adminLive, opts.onSwitchesChanged ?? (() => {})));
+    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut, opts.adminLive, opts.onSwitchesChanged ?? (() => {}), { notify: opts.notifyFriends ?? (() => {}), onDmCleared: opts.onDmCleared ?? (() => {}) }, opts.onLookChanged ?? (() => {})));
     app.use('/api/admin/rooms', adminRoomRoutes(store, opts.adminRooms ?? (() => null)));
   } else {
     app.use('/api', (_req, _res, next) => next(new ApiError(503, 'Accounts are not set up on this server')));
@@ -109,7 +111,7 @@ const cors: RequestHandler = (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', origin);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
     res.setHeader('Access-Control-Max-Age', '600');
   }
   if (req.method === 'OPTIONS') {

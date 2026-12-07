@@ -1,6 +1,7 @@
+import { randomInt } from 'node:crypto';
 import { coinLedger } from './coinLedger.js';
 import { shopWearOf } from './shop.js';
-import { MongoServerError, ObjectId, type AnyBulkWriteOperation, type Filter, type WithId } from 'mongodb';
+import { MongoServerError, ObjectId, type AnyBulkWriteOperation, type Filter, type UpdateFilter, type WithId } from 'mongodb';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
 import { hashToken, newToken } from '../auth/tokens.js';
 import { istDay } from '../days.js';
@@ -12,6 +13,8 @@ import { rankBadgeOf, rankViewOf, seasonsPlayed } from './ranked.js';
 import {
   cardBackOf,
   DAILY_GIFT_LIMIT,
+  DELETE_TEXT,
+  DELETED_NAME,
   DEFAULT_CARD_BACK,
   DEFAULT_TABLE_THEME,
   HISTORY_PAGE_SIZE,
@@ -20,6 +23,9 @@ import {
   loginRewardOf,
   NAME_CHANGE_DAYS,
   parseAvatar,
+  RESET_CODE,
+  RESET_TEXT,
+  type AdminResetCodeResponse,
   type AdminUser,
   type AuditEntry,
   type AuthResponse,
@@ -108,9 +114,29 @@ const yesterday = () => istDay(new Date(Date.now() - 86_400_000));
 export const loginStreakOf = (u: Pick<UserDoc, 'loginStreak' | 'lastLoginBonusDay'>): number =>
   u.lastLoginBonusDay === istDay() || u.lastLoginBonusDay === yesterday() ? (u.loginStreak ?? 1) : 0;
 
-export function toAdminUser(u: WithId<UserDoc>): AdminUser {
-  return { ...toPublicUser(u), lastLoginAt: u.lastLoginAt?.toISOString() ?? null, blocked: u.blocked ?? false };
+export function toAdminUser(u: WithId<UserDoc>, now = Date.now()): AdminUser {
+  const until = u.resetCode?.until;
+  return {
+    ...toPublicUser(u),
+    lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
+    blocked: u.blocked ?? false,
+    resetCodeUntil: until && until.getTime() > now ? until.toISOString() : null,
+    deleted: !!u.deletedAt,
+  };
 }
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** a time in India for history lines: "8 Dec, 9:30 pm" */
+export function istTimeText(d: Date): string {
+  const t = new Date(d.getTime() + 330 * 60_000);
+  const h = t.getUTCHours();
+  const m = String(t.getUTCMinutes()).padStart(2, '0');
+  return `${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]}, ${h % 12 || 12}:${m} ${h < 12 ? 'am' : 'pm'}`;
+}
+
+/** what a reset code is hashed with: tied to the account, so one hash can't be tried on another */
+const codeSecret = (userId: ObjectId, code: string) => `${userId.toHexString()}:${code}`;
 
 /** fields an admin can change on an account */
 export interface UserChanges {
@@ -119,6 +145,8 @@ export interface UserChanges {
   username?: string;
   role?: Role;
   blocked?: boolean;
+  /** with a new displayName: the player can't change it for NAME_CHANGE_DAYS */
+  lockName?: boolean;
 }
 
 const roleName = (r: Role) => (r === 'admin' ? 'admin' : 'player');
@@ -140,6 +168,8 @@ export function nameWordsOf(name: string): string[] {
 export class UserService {
   // hashed once so a login for an unknown username takes as long as a wrong password
   private dummyHash = hashPassword('not-a-real-password');
+  // the same for a reset code that can't be right (no account, no code, expired)
+  private dummyCodeHash = hashPassword('000000000000000000000000:000000');
 
   constructor(
     private readonly cols: Collections,
@@ -197,7 +227,7 @@ export class UserService {
     const user = await this.cols.users.findOne({ username });
     const ok = await verifyPassword(password, user?.passwordHash ?? (await this.dummyHash));
     // one message for both cases, so nobody can probe which usernames exist
-    if (!user || !ok) throw new ApiError(401, 'Wrong username or password');
+    if (!user || !ok || user.deletedAt) throw new ApiError(401, 'Wrong username or password');
     if (user.blocked) throw new ApiError(403, 'This account is blocked. Ask an admin');
     await this.cols.users.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
     const daily = await this.claimLoginBonus(user);
@@ -332,7 +362,10 @@ export class UserService {
     const notes: string[] = [];
     if (changes.displayName !== undefined && changes.displayName !== user.displayName) {
       set.displayName = changes.displayName;
-      notes.push(`Name: ${user.displayName} → ${changes.displayName}`);
+      set.nameWords = nameWordsOf(changes.displayName);
+      // a locked name: the player waits NAME_CHANGE_DAYS as after their own change
+      if (changes.lockName) set.nameChangedAt = new Date();
+      notes.push(`Name: ${user.displayName} → ${changes.displayName}${changes.lockName ? ` (locked ${NAME_CHANGE_DAYS} days)` : ''}`);
     }
     // everything links accounts by id, so a new username only changes how they log in and are found
     if (changes.username !== undefined && changes.username !== user.username) {
@@ -370,6 +403,143 @@ export class UserService {
     if (res.matchedCount === 0) throw new ApiError(404, 'User not found');
     await this.cols.sessions.deleteMany({ userId: _id });
     await this.audit(_id, 'password', by, { detail: 'Password reset, logged out everywhere' });
+  }
+
+  /** forgot password: an admin turns a one-time 6-digit code on (any old one ends) or off; the code is answered once and only its hash is kept */
+  async setResetCode(userId: string, on: boolean, by: Actor, now = new Date()): Promise<AdminResetCodeResponse> {
+    const _id = objectId(userId);
+    const user = await this.cols.users.findOne({ _id }, { projection: { role: 1, deletedAt: 1 } });
+    if (!user || user.deletedAt) throw new ApiError(404, 'User not found');
+    if (user.role === 'admin') throw new ApiError(400, RESET_TEXT.adminOnly);
+    if (!on) {
+      await this.cols.users.updateOne({ _id }, { $unset: { resetCode: '' } });
+      await this.audit(_id, 'password', by, { detail: RESET_TEXT.off });
+      return { code: null, until: null };
+    }
+    const code = String(randomInt(0, 10 ** RESET_CODE.digits)).padStart(RESET_CODE.digits, '0');
+    const until = new Date(now.getTime() + RESET_CODE.hours * 3_600_000);
+    const hash = await hashPassword(codeSecret(_id, code));
+    const res = await this.cols.users.updateOne({ _id, deletedAt: { $exists: false } }, { $set: { resetCode: { hash, until, tries: 0 } } });
+    if (res.matchedCount === 0) throw new ApiError(404, 'User not found');
+    await this.audit(_id, 'password', by, { detail: RESET_TEXT.made(istTimeText(until)) });
+    return { code, until: until.toISOString() };
+  }
+
+  /**
+   * a player sets a new password with the admin's code. Every failure is the same text and about the same time;
+   * a wrong code counts a try and the code ends at RESET_CODE.tries. Success logs out every device and logs in here
+   */
+  async resetPassword(username: string, code: string, password: string, now = new Date()): Promise<AuthResponse> {
+    const user = /^\d{6}$/.test(code) ? await this.cols.users.findOne({ username }) : null;
+    const rc = user?.resetCode;
+    const usable = !!user && !!rc && !user.blocked && !user.deletedAt && user.role !== 'admin' && rc.until > now && rc.tries < RESET_CODE.tries;
+    // the try is counted before the check, so guesses sent at once can't go past the limit; no code: the same write, matching nothing
+    const zero = new ObjectId('000000000000000000000000');
+    const counted = await this.cols.users.findOneAndUpdate(
+      { _id: usable ? user!._id : zero, 'resetCode.hash': usable ? rc!.hash : '', 'resetCode.tries': { $lt: RESET_CODE.tries }, 'resetCode.until': { $gt: now } },
+      { $inc: { 'resetCode.tries': 1 } },
+      { returnDocument: 'after', projection: { resetCode: 1 } },
+    );
+    const ok = await verifyPassword(codeSecret(user?._id ?? zero, code), usable && counted ? rc!.hash : await this.dummyCodeHash);
+    if (!usable || !user || !rc || !counted?.resetCode) throw new ApiError(400, RESET_TEXT.wrong);
+    if (!ok) {
+      // too many wrong tries: the code ends; the admin makes a new one
+      if (counted.resetCode.tries >= RESET_CODE.tries) {
+        await this.cols.users.updateOne({ _id: user._id, 'resetCode.hash': rc.hash }, { $unset: { resetCode: '' } });
+      }
+      throw new ApiError(400, RESET_TEXT.wrong);
+    }
+    // one guarded write: the same code can't be used twice, and a code turned off or used up meanwhile fails
+    const done = await this.cols.users.findOneAndUpdate(
+      {
+        _id: user._id,
+        'resetCode.hash': rc.hash,
+        'resetCode.until': { $gt: now },
+        // this try is already counted
+        'resetCode.tries': { $lte: RESET_CODE.tries },
+        blocked: { $ne: true },
+        deletedAt: { $exists: false },
+      },
+      { $set: { passwordHash: await hashPassword(password), lastLoginAt: now }, $unset: { resetCode: '' } },
+      { returnDocument: 'after' },
+    );
+    if (!done) throw new ApiError(400, RESET_TEXT.wrong);
+    await this.cols.sessions.deleteMany({ userId: user._id });
+    await this.cols.audit.insertOne({ _id: new ObjectId(), action: 'password', targetUserId: user._id, byUserId: user._id, via: 'player', detail: RESET_TEXT.audit, createdAt: now });
+    const daily = await this.claimLoginBonus(done);
+    return { token: await this.createSession(user._id), user: toPublicUser(daily.user), bonus: daily.bonus };
+  }
+
+  /**
+   * erases an account's personal data for good: name, password, looks, friends, messages, phones, presets; login is blocked.
+   * Saved games keep their rows, coins and stats with the name taken out; the coin ledger is untouched
+   */
+  async deleteAccount(userId: string, confirm: string, by: Actor, now = new Date()): Promise<AdminUser> {
+    const _id = objectId(userId);
+    if (by.userId?.equals(_id)) throw new ApiError(400, DELETE_TEXT.self);
+    const user = await this.cols.users.findOne({ _id });
+    if (!user) throw new ApiError(404, 'User not found');
+    if (user.deletedAt) return toAdminUser(user);
+    if (user.role === 'admin') throw new ApiError(400, DELETE_TEXT.admin);
+    if (confirm.trim().toLowerCase() !== user.username) throw new ApiError(400, DELETE_TEXT.confirm);
+    const hex = _id.toHexString();
+    const erase = (username: string): UpdateFilter<UserDoc> => ({
+      $set: { username, displayName: DELETED_NAME, nameWords: [], blocked: true, deletedAt: now },
+      $unset: {
+        passwordHash: '', avatar: '', cardBack: '', tableTheme: '', habits: '', shop: '', giftsClaimed: '', resetCode: '',
+        tutorials: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '',
+      },
+    });
+    let updated: WithId<UserDoc> | null;
+    try {
+      updated = await this.cols.users.findOneAndUpdate({ _id, role: { $ne: 'admin' } }, erase(`deleted_${hex.slice(-6)}`), { returnDocument: 'after' });
+    } catch (err) {
+      // two ids ending alike: the whole id keeps it unique
+      if (!(err instanceof MongoServerError && err.code === 11000)) throw err;
+      updated = await this.cols.users.findOneAndUpdate({ _id, role: { $ne: 'admin' } }, erase(`deleted_${hex}`), { returnDocument: 'after' });
+    }
+    if (!updated) throw new ApiError(400, DELETE_TEXT.admin);
+    await Promise.all([
+      this.cols.sessions.deleteMany({ userId: _id }),
+      this.cols.friends.deleteMany({ $or: [{ requester: _id }, { recipient: _id }] }),
+      this.cols.users.updateMany({ friendBlocks: _id }, { $pull: { friendBlocks: _id } }),
+      this.cols.messages.deleteMany({ $or: [{ from: _id }, { to: _id }] }),
+      this.cols.push.deleteMany({ userId: _id }),
+      this.cols.presets.deleteMany({ userId: _id }),
+      // saved games: their seat, and lines that named them, show the deleted name
+      this.scrubGames(_id),
+      this.cols.chessGames.updateMany({ 'players.w.userId': hex }, { $set: { 'players.w.name': DELETED_NAME } }),
+      this.cols.chessGames.updateMany({ 'players.b.userId': hex }, { $set: { 'players.b.name': DELETED_NAME } }),
+    ]);
+    await this.audit(_id, 'delete', by, { detail: DELETE_TEXT.audit });
+    return toAdminUser(updated);
+  }
+
+  /** a deleted account's saved games: its seats, winner/loser lines, awards and replay (players and step lines) show DELETED_NAME;
+   * a name another seat in that game also has is left in awards and replay, since it can't be told apart */
+  private async scrubGames(_id: ObjectId): Promise<void> {
+    const games = this.cols.games.find({ 'players.userId': _id }, { projection: { players: 1, winnerName: 1, loserName: 1, awards: 1, replay: 1 } });
+    for await (const g of games) {
+      const mine = g.players.flatMap((p, i) => (p.userId?.equals(_id) ? [i] : []));
+      const shared = (n: string) => g.players.some((p, i) => !mine.includes(i) && p.name === n);
+      const clear = [...new Set(mine.map((i) => g.players[i].name))].filter((n) => n !== DELETED_NAME && !shared(n));
+      const swap = (line: string) => clear.reduce((t, n) => t.replace(nameInText(n), DELETED_NAME), line);
+      const set: Record<string, unknown> = {};
+      for (const i of mine) set[`players.${i}.name`] = DELETED_NAME;
+      if (mine.includes(g.players.findIndex((p) => p.won))) set.winnerName = DELETED_NAME;
+      if (mine.includes(g.players.findIndex((p) => p.loser))) set.loserName = DELETED_NAME;
+      if (clear.length > 0) {
+        set.awards = (g.awards ?? []).map((a) => ({ ...a, names: a.names.map((n) => (clear.includes(n) ? DELETED_NAME : n)) }));
+        if (g.replay) {
+          set.replay = {
+            ...g.replay,
+            players: g.replay.players.map((p) => (clear.includes(p.name) ? { ...p, name: DELETED_NAME } : p)),
+            steps: g.replay.steps.map((st) => ({ ...st, lines: st.lines.map(swap) })),
+          };
+        }
+      }
+      await this.cols.games.updateOne({ _id: g._id }, { $set: set });
+    }
   }
 
   /** positive gives coins, negative takes them; never below zero; every change is audited */
@@ -553,6 +723,16 @@ export class UserService {
     return toPublicUser(user);
   }
 
+  /** an account's username, or null when there is none */
+  async usernameOf(userId: ObjectId): Promise<string | null> {
+    return (await this.cols.users.findOne({ _id: userId }, { projection: { username: 1 } }))?.username ?? null;
+  }
+
+  /** writes an admin change made elsewhere (friends) to the account's history */
+  async logAdmin(targetUserId: ObjectId, action: AuditDoc['action'], by: Actor, detail: string): Promise<void> {
+    await this.audit(targetUserId, action, by, { detail });
+  }
+
   private async audit(targetUserId: ObjectId, action: AuditDoc['action'], by: Actor, extra: Partial<AuditDoc> = {}) {
     await this.cols.audit.insertOne({
       _id: new ObjectId(),
@@ -577,4 +757,9 @@ export class UserService {
     });
     return token;
   }
+}
+
+/** a whole name inside a line of text (not part of a longer word) */
+function nameInText(name: string): RegExp {
+  return new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'gu');
 }

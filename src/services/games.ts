@@ -6,6 +6,7 @@ import { HABIT_KEYS, habitsPipeline } from '../habits.js';
 import type { GameRecord, PlayerStats } from '../models.js';
 import {
   DAILY_GAME_REWARDS,
+  GAME_HISTORY_DAYS,
   levelOf,
   MIN_REWARD_GAME_SEC,
   PASS_XP,
@@ -15,6 +16,7 @@ import {
   xpOf,
   type CoinResult,
   type GameKind,
+  type GamePage,
   type GameSummary,
   type ReplayResponse,
   type LifetimeStats,
@@ -25,11 +27,15 @@ import type { RankedService } from './ranked.js';
 import type { RivalService } from './rivals.js';
 import type { SeasonPassService } from './seasonPass.js';
 import { coinLedger } from './coinLedger.js';
+import { StakeEscrow } from './escrow.js';
 import { boostOf } from './shop.js';
 import { statsOf } from './users.js';
 
 /** how long saved games are kept, in days */
-export const GAME_KEEP_DAYS = { stopped: 30, finished: 30 } as const;
+export const GAME_KEEP_DAYS = { stopped: GAME_HISTORY_DAYS, finished: GAME_HISTORY_DAYS } as const;
+
+/** saved games filter for one game; older games without a name are Bluff */
+const gameFilter = (game: GameKind | null) => (game === null ? {} : game === 'bluff' ? { 'config.game': { $in: ['bluff', null] } } : { 'config.game': game });
 
 /** a friendship's key: both user ids sorted and joined, as in services/friends.ts */
 const pairKey = (a: string, b: string) => [a, b].sort().join('_');
@@ -76,6 +82,9 @@ const savedStats = ({ habits: _habits, ...stats }: PlayerStats): PlayerStats => 
 
 /** saves games, settles stakes, pays daily game rewards, counts missions, and adds to lifetime stats */
 export class GameRecorder {
+  /** stakes held at a game's start */
+  private readonly escrow: StakeEscrow;
+
   constructor(
     private readonly cols: Collections,
     private readonly missions: MissionService,
@@ -83,9 +92,30 @@ export class GameRecorder {
     private readonly ranked: RankedService,
     private readonly pass?: SeasonPassService,
     private readonly rivals?: RivalService,
-  ) {}
+  ) {
+    this.escrow = new StakeEscrow(cols);
+  }
 
   async save(record: GameRecord): Promise<CoinResult[]> {
+    // one game settles once: the first save claims its id, another copy of it (a deploy overlap) is skipped
+    const gameOid = record.gameId && ObjectId.isValid(record.gameId) ? new ObjectId(record.gameId) : null;
+    if (gameOid) {
+      const claim = await this.cols.games.updateOne({ _id: gameOid }, { $setOnInsert: { endedAt: record.endedAt } }, { upsert: true });
+      if (claim.upsertedCount === 0) {
+        console.warn(`[games] game ${record.gameId} in room ${record.roomCode} was already saved; this copy is skipped`);
+        return [];
+      }
+    }
+    try {
+      return await this.saveClaimed(record, gameOid);
+    } catch (err) {
+      // the claim goes with a failed save, so nothing half-made stays in the list
+      if (gameOid) await this.cols.games.deleteOne({ _id: gameOid, players: { $exists: false } }).catch(() => {});
+      throw err;
+    }
+  }
+
+  private async saveClaimed(record: GameRecord, gameOid: ObjectId | null): Promise<CoinResult[]> {
     const finished = record.status === 'finished';
     const durationSec = Math.round((record.endedAt.getTime() - record.startedAt.getTime()) / 1000);
     // only real games count towards the daily rewards: finished and long enough
@@ -114,12 +144,14 @@ export class GameRecorder {
     const addBoostCoins = (memberId: string, n: number) => n > 0 && boostCoins.set(memberId, (boostCoins.get(memberId) ?? 0) + n);
 
     // coins only move when the game really finished; a stopped game costs nobody anything
-    const pot = finished ? await this.settleStake(players, record.config.stake) : 0;
+    const pot = finished ? await this.settleStake(players, record.config.stake, record) : 0;
+    // stakes still held (a stopped game, removed players) go back
+    await this.releaseHeld(record);
     if (finished) await this.settleBets(players, record.bets);
     if (counts) await this.payDailyGameRewards(players, (p) => boostOfP(p).coins, addBoostCoins);
 
     const doc: GameDoc = {
-      _id: new ObjectId(),
+      _id: gameOid ?? new ObjectId(),
       roomCode: record.roomCode,
       config: record.config,
       status: record.status,
@@ -144,7 +176,8 @@ export class GameRecorder {
       // games that count go into the head-to-head totals right away
       ...(counts && { rivalsCounted: true }),
     };
-    await this.cols.games.insertOne(doc);
+    if (gameOid) await this.cols.games.replaceOne({ _id: gameOid }, doc);
+    else await this.cols.games.insertOne(doc);
     if (counts) await this.rivals?.count(doc).catch((err: Error) => console.error('[rivals] could not count a game:', err.message));
 
     // a secret mission card done pays bonus XP, only in a game that counts for a logged-in player who wasn't removed
@@ -229,13 +262,22 @@ export class GameRecorder {
     });
   }
 
-  /** every logged-in, non-kicked player pays the stake; the winner gets the whole pot */
-  private async settleStake(players: (GamePlayerDoc & { memberId: string })[], stake: number): Promise<number> {
+  /** every logged-in, non-kicked player pays the stake (held at the start, or taken now); the winner gets the whole pot */
+  private async settleStake(players: (GamePlayerDoc & { memberId: string })[], stake: number, record: Pick<GameRecord, 'held' | 'gameId'> = {}): Promise<number> {
     if (stake <= 0) return 0;
+    // a draw has no winner: nothing is paid in, so held stakes go back (releaseHeld) and nobody pays
+    if (!players.some((p) => p.won)) return 0;
     // bots have no coins, but their seats still count: a person who wins takes the stake for every seat
     let pot = stake * players.filter((p) => p.bot && !p.kicked).length;
     for (const p of players) {
       if (!p.userId || p.kicked) continue;
+      // held at the start: already out of their coins, so it's only paid in (nothing if it was given back)
+      if (record.gameId && record.held && Object.hasOwn(record.held, p.userId.toHexString())) {
+        const paid = await this.escrow.take(p.userId, record.gameId);
+        p.coinChange -= paid;
+        pot += paid;
+        continue;
+      }
       // never below zero: take the stake, or what's left if an admin removed coins mid-game
       const before = await this.cols.users.findOneAndUpdate(
         { _id: p.userId },
@@ -257,6 +299,12 @@ export class GameRecorder {
       w.coinChange += share;
     }
     return pot;
+  }
+
+  /** stakes held for this game and not paid in go back to their accounts */
+  private async releaseHeld(record: GameRecord): Promise<void> {
+    if (!record.gameId || !record.held) return;
+    for (const id of Object.keys(record.held)) if (ObjectId.isValid(id)) await this.escrow.refund(new ObjectId(id), record.gameId);
   }
 
   /** each bet's loser pays the winner, never below zero; bets with a removed or guest player don't count.
@@ -510,31 +558,60 @@ export class GameRecorder {
       .sort({ endedAt: -1 })
       .limit(limit)
       .toArray();
-    return games.map((g: GameDoc) => {
-      const me = g.players.find((p) => p.userId?.equals(userId));
-      return {
-        id: g._id.toHexString(),
-        roomCode: g.roomCode,
-        endedAt: g.endedAt.toISOString(),
-        durationSec: g.durationSec,
-        status: g.status,
-        game: g.config.game ?? 'bluff',
-        decks: g.config.decks,
-        stake: g.stake ?? 0,
-        place: me?.place ?? null,
-        won: me?.won ?? false,
-        lost: me?.loser ?? false,
-        kicked: me?.kicked ?? false,
-        // stake and bets together
-        coinChange: (me?.coinChange ?? 0) + (me?.betChange ?? 0),
-        bonus: me?.bonus ?? 0,
-        my: me
-          ? { bluffs: me.stats.bluffs, caught: me.stats.caught, goodCalls: me.stats.goodCalls, wrongCalls: me.stats.wrongCalls, pickedUp: me.stats.pickedUp, picks: me.stats.picks ?? 0 }
-          : null,
-        myAwards: me ? g.awards.filter((a) => a.names.includes(me.name)).map((a) => ({ emoji: a.emoji, title: a.title })) : [],
-        players: g.players.map((p) => ({ name: p.name, place: p.place, loser: p.loser, guest: p.guest, kicked: p.kicked ?? false, bot: p.bot ?? false })),
-        hasReplay: !!g.replay,
-      };
-    });
+    return games.map((g: GameDoc) => this.summaryOf(g, userId));
+  }
+
+  /** one page of a player's saved games, newest first, optionally one game only; a page past the end becomes the last page */
+  async pageFor(userId: ObjectId, page: number, size: number, game: GameKind | null): Promise<GamePage> {
+    const filter = { 'players.userId': userId, ...gameFilter(game) };
+    const [total, groups] = await Promise.all([
+      this.cols.games.countDocuments(filter),
+      this.cols.games
+        .aggregate<{ _id: GameKind; count: number }>([
+          { $match: { 'players.userId': userId } },
+          { $group: { _id: { $ifNull: ['$config.game', 'bluff'] }, count: { $sum: 1 } } },
+        ])
+        .toArray(),
+    ]);
+    const shown = Math.min(Math.max(1, page), Math.max(1, Math.ceil(total / size)));
+    const games =
+      total === 0
+        ? []
+        : await this.cols.games
+            .find(filter, { projection: { 'replay.steps': 0 } })
+            .sort({ endedAt: -1 })
+            .skip((shown - 1) * size)
+            .limit(size)
+            .toArray();
+    const byGame = groups.map((g) => ({ game: g._id, count: g.count })).sort((a, b) => b.count - a.count || a.game.localeCompare(b.game));
+    return { games: games.map((g) => this.summaryOf(g, userId)), total, page: shown, size, game, byGame };
+  }
+
+  /** a saved game as one player's list entry */
+  private summaryOf(g: GameDoc, userId: ObjectId): GameSummary {
+    const me = g.players.find((p) => p.userId?.equals(userId));
+    return {
+      id: g._id.toHexString(),
+      roomCode: g.roomCode,
+      endedAt: g.endedAt.toISOString(),
+      durationSec: g.durationSec,
+      status: g.status,
+      game: g.config.game ?? 'bluff',
+      decks: g.config.decks,
+      stake: g.stake ?? 0,
+      place: me?.place ?? null,
+      won: me?.won ?? false,
+      lost: me?.loser ?? false,
+      kicked: me?.kicked ?? false,
+      // stake and bets together
+      coinChange: (me?.coinChange ?? 0) + (me?.betChange ?? 0),
+      bonus: me?.bonus ?? 0,
+      my: me
+        ? { bluffs: me.stats.bluffs, caught: me.stats.caught, goodCalls: me.stats.goodCalls, wrongCalls: me.stats.wrongCalls, pickedUp: me.stats.pickedUp, picks: me.stats.picks ?? 0 }
+        : null,
+      myAwards: me ? g.awards.filter((a) => a.names.includes(me.name)).map((a) => ({ emoji: a.emoji, title: a.title })) : [],
+      players: g.players.map((p) => ({ name: p.name, place: p.place, loser: p.loser, guest: p.guest, kicked: p.kicked ?? false, bot: p.bot ?? false })),
+      hasReplay: !!g.replay,
+    };
   }
 }

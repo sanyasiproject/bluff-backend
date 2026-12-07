@@ -72,10 +72,15 @@ export function createBluffServer(deps: ServerDeps = {}) {
       const room = rooms.roomOfUser(userId);
       return room ? { code: room.code, phase: room.phase } : null;
     },
+    stakes: { inStakedGame: (userId) => rooms.inStakedGame(userId), liveGameOf: (code) => rooms.liveGameOf(code) },
     onSettingsChanged: (settings) => settingsChanged(settings),
     switches,
     // every open app gets the new switches at once
-    onSwitchesChanged: () => io.emit(SETTINGS_EVENT, switches.publicView()),
+    onSwitchesChanged: () => {
+      io.emit(SETTINGS_EVENT, switches.publicView());
+      // voice switched off for the whole app: every room drops live voice now
+      if (switches.chat().voice === false) handlers.voiceOff();
+    },
     onLookChanged: (userId, look) => lookChanged(userId, look),
     onSignOut: (userId, token) => signOut(userId, token),
     adminLive: () =>
@@ -118,6 +123,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
       rankedSeason: settings.rankedSeason,
       nextSeasonAt: settings.nextSeasonAt ?? null,
     });
+    // the season strip on Home and in lobbies follows bookings and starts
+    io.emit(SETTINGS_EVENT, switches.publicView());
   };
   // a booked ranked season starts by itself once its time comes; every open app then reads its account again
   const startDueSeason = async () => {
@@ -170,6 +177,9 @@ export function createBluffServer(deps: ServerDeps = {}) {
           // read at the time of asking, so a role taken away counts at once
           isAdmin: async (token) => (await store.users.userForToken(token))?.role === 'admin',
           getAccounts: (userIds) => store.users.getAccounts(userIds),
+          // staked games: the stake leaves each account at the start (escrow)
+          holdStakes: (hold) => store.escrow.hold(hold, (code) => rooms.liveGameOf(code)),
+          releaseStakes: (hold) => store.escrow.release(hold),
           // the socket layer runs this in the background; a DB hiccup must never break the game
           onGameEnd: (record) => store.games.save(record),
           chessBadges: (userIds, perf) => store.chess.badges(userIds, perf),
@@ -199,6 +209,11 @@ export function createBluffServer(deps: ServerDeps = {}) {
   );
 
   lookChanged = handlers.lookChanged;
+  // stakes held for games that are long gone (a crash before the save) go back at boot
+  void store?.escrow
+    .refundOrphans((code) => rooms.liveGameOf(code))
+    .then((n) => n > 0 && console.log(`[escrow] gave back ${n} held stakes of games that never settled`))
+    .catch((err: Error) => console.error('[escrow] could not give back old held stakes:', err.message));
   // rooms are saved as they change and come back after a restart
   const persist = store && deps.persistRooms ? startLivePersist(rooms, store.liveRooms, typeof deps.persistRooms === 'object' ? deps.persistRooms : {}) : null;
   signOut = handlers.signOut;
@@ -212,6 +227,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
     persist,
     /** tells every open app a restart is coming */
     restarting: handlers.restarting,
+    /** shutdown: rooms take no more moves and their timers stop, so the last save is the final state */
+    freeze: handlers.freeze,
     /** game saves and chess settlements still running */
     pending: handlers.pending,
     close: () => {

@@ -11,7 +11,7 @@ import { Game, GameError } from './game.js';
 import type { GameEvent, GameRecord, Member, MemberAccount, TableGame, WatchRequest } from './models.js';
 import { dealSecrets, secretView } from './secrets.js';
 import { ReplayRecorder } from './replay.js';
-import { assertCanStartVote, dropExpired, voteResult, voteView, type RemoveVote } from './removeVote.js';
+import { assertCanStartVote, dropExpired, tallyVote, voteResult, voteView, type RemoveVote, type VoteSeats } from './removeVote.js';
 import {
   BOT_LEVEL_NAMES,
   botStakeCap,
@@ -29,6 +29,7 @@ import {
   type Card,
   type RangCard,
   type RangView,
+  type PluggedView,
   type Suit,
   rangHandPoints,
   gameInfo,
@@ -46,6 +47,9 @@ import {
   DEFAULT_LUDO_LOOK,
   NUDGE_COOLDOWN_MS,
   REMOVE_VOTE,
+  VOTE_ERROR_TEXT,
+  WATCH_TALK_TEXT,
+  type GameKind,
 } from './types.js';
 
 /** why a stake is too high for the bots at the table, for players to read */
@@ -120,6 +124,10 @@ export class Room {
   coinResults: CoinResult[] | null = null;
   /** true while a staked start is checking balances */
   starting = false;
+  /** the running (or last) game's id, made at Start; a save with this id settles once */
+  gameId = '';
+  /** stakes held from each account at this game's start, by user id (escrow) */
+  held = new Map<string, number>();
   /** the last game's save, still settling coins */
   saving: Promise<void> | null = null;
   /** secret mission card of each person in the current game, by member id; server only, each person sees just their own */
@@ -155,6 +163,12 @@ export class Room {
   voteCooldown = new Map<string, number>();
   /** removed by a vote: account or guest key (banKeys) to when they may join again */
   voteBans = new Map<string, number>();
+  /** watchers may chat and talk in live voice; the host switches it any time (missing on older saves: on) */
+  watchTalk = true;
+  /** places in this room's last finished registry game, by member id (Play again rotation) */
+  lastPlaces = new Map<string, number | null>();
+  /** the game kind lastPlaces came from */
+  lastPlacesKind: GameKind | null = null;
   /** the room's chat list, oldest first; gone with the room */
   messages: RoomMessage[] = [];
   private messageSeq = 0;
@@ -284,6 +298,7 @@ export class Room {
   /** host seats a bot in the lobby; bots cap the stake by their level. Returns the bot and whether the stake came down */
   addBot(by: string, name: string): { bot: Member; stakeLowered: boolean } {
     this.assertHost(by);
+    this.assertNotStarting();
     if (this.phase !== 'lobby') throw new GameError('Bots can only join in the lobby');
     if (this.rankedTable) throw new GameError("Bots can't play ranked games");
     if (this.players().length >= this.seatLimit) throw new GameError(`All ${this.seatLimit} seats are taken`);
@@ -418,6 +433,21 @@ export class Room {
     return this.kick(this.hostId, targetId);
   }
 
+  /** staked, ranked or rated chess while it runs: kicks and Stop can't void the game */
+  get fairLocked(): boolean {
+    const g = this.plugged as (PluggedGame & { rated?: boolean }) | null;
+    return this.strict || (!!g && g.config.game === 'chess' && g.rated === true);
+  }
+
+  /** the host's Remove: refused on locked tables while the target still plays */
+  hostKick(by: string, targetId: string): { kicked: Member; events: GameEvent[] } {
+    this.assertHost(by);
+    const g = this.table;
+    const playing = this.phase === 'playing' && !!g?.order.includes(targetId) && (this.inPlay(targetId) || this.game?.goingOut() === targetId);
+    if (playing && this.fairLocked) throw new GameError(VOTE_ERROR_TEXT.strictKick);
+    return this.kick(by, targetId);
+  }
+
   /** host hands the host role to someone else who is here, in the lobby */
   transferHost(by: string, targetId: string): Member {
     this.assertHost(by);
@@ -426,6 +456,8 @@ export class Room {
     const target = this.member(targetId);
     if (target.bot) throw new GameError("A bot can't be the host");
     if (!target.socketId) throw new GameError(`${target.name} is offline`);
+    // a vote to remove the old host has no target any more
+    if (this.vote?.hostTarget) this.vote = null;
     // the old host was about to start anyway
     this.member(by).ready = true;
     this.hostId = target.id;
@@ -435,6 +467,7 @@ export class Room {
   /** in the lobby anyone can sit out and watch, or take a free seat again; the host can move anyone */
   setWatching(by: string, targetId: string, watching: boolean): Member {
     if (targetId !== by) this.assertHost(by);
+    this.assertNotStarting();
     if (this.phase !== 'lobby') throw new GameError('You can switch between playing and watching in the lobby');
     const m = this.member(targetId);
     if (m.bot) throw new GameError('Bots always play. Remove the bot instead');
@@ -485,6 +518,7 @@ export class Room {
   /** returns whether the stake came down because the bots' level (or the game) changed, and whether people must say they're ready again */
   setConfig(by: string, config: GameConfig): { stakeLowered: boolean; readyAgain: boolean } {
     this.assertHost(by);
+    this.assertNotStarting();
     if (this.phase !== 'lobby') throw new GameError('Settings can only change in the lobby');
     // a ranked Bluff table is for people only (Crazy 7 keeps the setting but ignores it)
     if (config.ranked && (config.game ?? 'bluff') === 'bluff' && this.hasBots) throw new GameError('Ranked tables are for people only. Remove the bots first');
@@ -518,6 +552,7 @@ export class Room {
 
   /** 2v2: move yourself into a free team slot, which also picks your team and partner */
   moveToSlot(by: string, slot: number): void {
+    this.assertNotStarting();
     const m = this.teamLobbyMember(by);
     this.syncSlots();
     if (this.players().some((p) => p.slot === slot && p !== m)) throw new GameError('That slot is taken. Ask them to swap instead');
@@ -536,6 +571,7 @@ export class Room {
 
   /** the asked player says yes (places swap) or no; returns who asked */
   answerSwap(by: string, fromId: string, accept: boolean): Member {
+    this.assertNotStarting();
     if (this.swapAsks.get(by) !== fromId) throw new GameError('That swap request has expired');
     this.swapAsks.delete(by);
     const from = this.teamLobbyMember(fromId);
@@ -648,6 +684,7 @@ export class Room {
   /** host swaps partners: the 1st player gets a different partner (the 2nd or the 4th seat, at random) */
   shuffleTeams(by: string): void {
     this.assertHost(by);
+    this.assertNotStarting();
     if (this.phase !== 'lobby') throw new GameError('Teams can only change in the lobby');
     const slots = this.slotIds();
     if (!this.teamGame || slots.includes(null) || this.players().length !== 4) throw new GameError('Teams need exactly 4 players');
@@ -676,8 +713,17 @@ export class Room {
     return Math.max(0, member.coins - g.config.stake + net);
   }
 
-  start(by: string): void {
+  /** heldStakes: stakes already taken from each account (escrow), by user id */
+  start(by: string, gameId: string = randomBytes(12).toString('hex'), heldStakes: Map<string, number> = new Map()): void {
     this.assertCanStart(by);
+    this.gameId = gameId;
+    this.held = heldStakes;
+    this.notePlaces();
+    // another kind starting: the places are cleared (Sikka, Bluff, Sikka doesn't reuse the first Sikka's)
+    if (this.lastPlacesKind !== (this.config.game ?? 'bluff')) {
+      this.lastPlaces = new Map();
+      this.lastPlacesKind = null;
+    }
     this.startedAt = new Date();
     this.swapAsks.clear();
     this.coinResults = null;
@@ -693,9 +739,11 @@ export class Room {
       // 2v2 plays in slot order, so partners sit opposite
       const seats = this.teamGame ? (this.slotIds().filter((id) => id !== null) as string[]) : this.players().map((m) => m.id);
       this.plugged = mod.create(seats, this.config, secureRandom, seats.filter((id) => this.isBot(id)));
+      // places from the last finished game of this kind, for the Play again rotation
+      const last = this.lastPlacesKind === this.config.game ? this.lastPlaces : null;
       mod.onStart?.(this.plugged, seats.map((id) => {
         const m = this.member(id);
-        return { id, userId: m.userId, name: m.name, bot: m.bot, host: id === this.hostId };
+        return { id, userId: m.userId, name: m.name, bot: m.bot, host: id === this.hostId, lastPlace: last?.get(id) ?? null };
       }));
       // no secret cards or replay for registry games
       this.secretCards.clear();
@@ -803,6 +851,8 @@ export class Room {
       // who caught whom lying, for the rivals records (Bluff only)
       catches: this.game ? this.game.catchList() : [],
       replay: this.replay?.toReplay() ?? null,
+      gameId: this.gameId || undefined,
+      ...(this.held.size > 0 && { held: Object.fromEntries(this.held) }),
     };
   }
 
@@ -817,6 +867,7 @@ export class Room {
     if (this.phase === 'playing' && by !== this.hostId && this.member(this.hostId).socketId) {
       throw new GameError('Only the host can end the game');
     }
+    this.notePlaces();
     this.game = null;
     this.c7 = null;
     this.rang = null;
@@ -828,6 +879,19 @@ export class Room {
     this.secretCards.clear();
     this.seatHeld.clear();
     this.fillSeats();
+  }
+
+  /** keeps each seat's place from a finished registry game; a stopped one clears them */
+  private notePlaces(): void {
+    const g = this.plugged;
+    if (!g) return;
+    if (!g.over || g.aborted) {
+      this.lastPlaces = new Map();
+      this.lastPlacesKind = null;
+      return;
+    }
+    this.lastPlaces = new Map(g.order.map((id) => [id, g.placeOf(id)]));
+    this.lastPlacesKind = g.config.game;
   }
 
   /** host ends the game once someone has won; 1st place wins and everyone else loses */
@@ -915,9 +979,10 @@ export class Room {
       this.mics.delete(by);
       return;
     }
+    if (member.bot) throw new GameError('Only players in the game can talk. Watchers just watch');
+    if (!this.seatedNow(member) && this.watchTalk === false) throw new GameError(WATCH_TALK_TEXT.refused);
     if (!this.config.voice) throw new GameError('The host turned voice off');
     if (!member.userId) throw new GameError('Log in to talk');
-    if (member.bot || !this.seatedNow(member)) throw new GameError('Only players in the game can talk. Watchers just watch');
     this.live.add(by);
     if (mic) this.mics.add(by);
     else this.mics.delete(by);
@@ -928,10 +993,25 @@ export class Room {
     return this.isLive(id) && this.mics.has(id);
   }
 
-  /** in live voice now: turned it on and still logged in, seated, connected, with the host's voice switch on */
+  /** in live voice now: turned it on and still logged in, connected, with the host's voice switch on; seated, or watching while watchers may talk */
   isLive(id: string): boolean {
     const m = this.members.find((x) => x.id === id);
-    return !!m && this.live.has(id) && this.config.voice && !!m.userId && !m.bot && m.socketId !== null && this.seatedNow(m);
+    return !!m && this.live.has(id) && this.config.voice && !!m.userId && !m.bot && m.socketId !== null && (this.seatedNow(m) || this.watchTalk !== false);
+  }
+
+  /** host lets watchers talk or mutes them; muting drops them from live voice at once. False when nothing changed */
+  setWatchTalk(by: string, on: boolean): boolean {
+    this.assertHost(by);
+    if ((this.watchTalk !== false) === on) return false;
+    this.watchTalk = on;
+    if (!on) for (const m of this.members) if (!this.seatedNow(m)) this.dropLive(m.id);
+    return true;
+  }
+
+  /** refuses a watcher's chat, emoji or voice while the host has muted watchers */
+  assertCanTalk(id: string): void {
+    const m = this.member(id);
+    if (this.watchTalk === false && !m.bot && !this.seatedNow(m)) throw new GameError(WATCH_TALK_TEXT.refused);
   }
 
   /** a fresh connection starts with live voice off (a reload, another tab) */
@@ -953,6 +1033,8 @@ export class Room {
     // 2v2 lobby: who sits in which team slot
     const lobbySlots = !g && this.teamGame ? this.slotIds() : null;
     const seatedIds = new Set(seated.map((m) => m.id));
+    // staked and ranked tables: watchers see no hidden cards until the game is over (a second phone can't help a player)
+    const hidden = this.strict && this.phase === 'playing';
     return {
       code: this.code,
       meId,
@@ -995,6 +1077,8 @@ export class Room {
           username: m.username,
           level: m.level,
           byChoice: m.watchByChoice,
+          live: this.isLive(m.id),
+          mic: this.micOn(m.id),
         })),
       turnId: g?.turnId ?? null,
       turnMsLeft: this.turnClock && this.turnClock.playerId === g?.turnId ? Math.max(0, this.turnClock.endsAt - Date.now()) : null,
@@ -1015,7 +1099,7 @@ export class Room {
       awards: g?.over ? computeAwards(g.stats, g.config.game) : [],
       // only people without a seat see the cards; seated players never get this
       watch:
-        pc && !seatedIds.has(meId)
+        pc && !seatedIds.has(meId) && !hidden
           ? {
               hands: Object.fromEntries(pc.order.map((id) => [id, [...(pc.hands.get(id) ?? [])]])),
               lastPlayCards: lp ? [...lp.cards] : null,
@@ -1045,8 +1129,8 @@ export class Room {
           })
         : [],
       crazy7: this.c7 ? this.crazy7View(meId) : null,
-      rang: this.rang ? this.rangView(meId, seatedIds.has(meId)) : null,
-      plugged: this.plugged && isPlugged(this.plugged.config.game) ? moduleOf(this.plugged.config.game).view(this.plugged, meId, seatedIds.has(meId)) : null,
+      rang: this.rang ? this.rangView(meId, seatedIds.has(meId), hidden) : null,
+      plugged: this.pluggedView(meId, seatedIds.has(meId), hidden),
       // set only at a Saza game's end, cleared back in the lobby
       sazaPick: this.sazaPick,
       // null until the game is over
@@ -1056,7 +1140,8 @@ export class Room {
       secrets: this.revealedSecrets(),
       locked: this.pin !== null,
       pin: meId === this.hostId ? this.pin : null,
-      vote: voteView(this.vote, this.members, meId),
+      vote: voteView(this.vote, this.voteSeats(), meId),
+      watchTalk: this.watchTalk !== false,
     };
   }
 
@@ -1066,35 +1151,72 @@ export class Room {
     this.pin = pin;
   }
 
-  /** a seated person starts a vote to remove someone; their own yes counts */
-  startVote(by: string, targetId: string, now = Date.now(), ms: number = REMOVE_VOTE.ms): Member {
+  /** seated people and the host, for the remove vote */
+  private voteSeats(): VoteSeats {
+    return { seated: this.members.filter((m) => this.seatedNow(m)), hostId: this.hostId };
+  }
+
+  /** a seated person (not the host) starts a vote to remove someone; their own yes counts */
+  startVote(by: string, targetId: string, now = Date.now(), ms: number = REMOVE_VOTE.ms, approveMs: number = REMOVE_VOTE.approveMs): Member {
     dropExpired(this.voteCooldown, now);
-    const target = assertCanStartVote(this.members, this.vote, this.voteCooldown, by, targetId, now);
-    this.vote = { target: targetId, by, votes: new Map([[by, true]]), endsAt: now + ms };
+    const target = assertCanStartVote(this.members, this.voteSeats(), this.vote, this.voteCooldown, by, targetId, now);
+    this.vote = { target: targetId, by, votes: new Map([[by, true]]), endsAt: now + ms, hostTarget: targetId === this.hostId, awaitingHost: false, approveMs };
     return target;
   }
 
-  /** a vote from someone who may vote; changing your mind is allowed */
+  /** a vote from a seated person who may vote; a no ends it */
   castVote(by: string, yes: boolean): void {
     const v = this.vote;
     if (!v) throw new GameError('No vote is running');
+    if (v.awaitingHost) throw new GameError('Everyone voted. Waiting for the host');
     if (by === v.target) throw new GameError("You can't vote on your own removal");
     const m = this.member(by);
+    if (!m.bot && !this.seatedNow(m)) throw new GameError(VOTE_ERROR_TEXT.watcherVote);
+    if (by === this.hostId && !v.hostTarget) throw new GameError('The host decides once everyone has voted');
     if (m.bot || !m.socketId) throw new GameError("You can't vote");
     v.votes.set(by, yes);
   }
 
-  /** ends the vote once it passed or failed; a failed target gets the cooldown */
-  settleVote(now = Date.now()): { outcome: 'passed' | 'failed'; target: Member; by: string } | null {
+  /** moves the vote on: everyone yes asks the host (approve); passed, failed or declined end it (failed and declined: the target's cooldown) */
+  settleVote(now = Date.now()): { outcome: 'passed' | 'failed' | 'approve' | 'declined'; target: Member; by: string } | null {
     const v = this.vote;
     if (!v) return null;
-    const outcome = voteResult(v, this.members, now);
+    const seats = this.voteSeats();
+    const outcome = voteResult(v, seats, now);
     if (!outcome) return null;
-    this.vote = null;
     const target = this.members.find((m) => m.id === v.target);
+    if (outcome === 'approve') {
+      v.awaitingHost = true;
+      v.agreed = tallyVote(v, seats).yes;
+      v.endsAt = now + (v.approveMs ?? REMOVE_VOTE.approveMs);
+      return target ? { outcome, target, by: v.by } : null;
+    }
+    this.vote = null;
     if (!target) return null;
-    if (outcome === 'failed') this.voteCooldown.set(v.target, now + REMOVE_VOTE.cooldownMs);
+    if (outcome !== 'passed') this.voteCooldown.set(v.target, now + REMOVE_VOTE.cooldownMs);
     return { outcome, target, by: v.by };
+  }
+
+  /** the host answers a vote everyone said yes to: yes removes, no keeps them (cooldown) */
+  approveVote(by: string, yes: boolean, now = Date.now()): { outcome: 'passed' | 'declined'; target: Member; by: string } {
+    if (by !== this.hostId) throw new GameError('Only the host can do that');
+    const v = this.vote;
+    if (!v?.awaitingHost || v.target === by) throw new GameError(VOTE_ERROR_TEXT.notWaiting);
+    const target = this.member(v.target);
+    this.vote = null;
+    if (!yes) this.voteCooldown.set(v.target, now + REMOVE_VOTE.cooldownMs);
+    return { outcome: yes ? 'passed' : 'declined', target, by: v.by };
+  }
+
+  /** a passed vote: on locked tables mid-game a kick (nothing paid), otherwise like leaving (mid-game a forfeit); newHost when the host role moved */
+  voteOut(targetId: string): { events: GameEvent[]; forfeit: boolean; newHost: Member | null } {
+    const wasHost = this.hostId;
+    const inGame = this.phase === 'playing' && !!this.table?.order.includes(targetId);
+    const kick = inGame && this.fairLocked;
+    const forfeit = inGame && !kick && this.inPlay(targetId);
+    const events = kick ? this.adminRemove(targetId).events : this.removeMember(targetId);
+    const newHost = this.hostId !== wasHost ? (this.members.find((m) => m.id === this.hostId) ?? null) : null;
+    return { events, forfeit, newHost };
   }
 
   /** keeps a removed player out for REMOVE_VOTE.banMs */
@@ -1250,7 +1372,16 @@ export class Room {
     }
   }
 
-  private rangView(meId: string, seated: boolean): RangView {
+  /** a registry game's view; watchers at a strict table get the game's watcher view when it has hidden info */
+  private pluggedView(meId: string, seated: boolean, hidden: boolean): PluggedView | null {
+    const g = this.plugged;
+    if (!g || !isPlugged(g.config.game)) return null;
+    const mod = moduleOf(g.config.game);
+    return !seated && hidden && mod.watchView ? mod.watchView(g) : mod.view(g, meId, seated);
+  }
+
+  /** hidden: a watcher at a strict table mid-game gets no hands */
+  private rangView(meId: string, seated: boolean, hidden = false): RangView {
     const r = this.rang!;
     const mine = seated ? (r.hands.get(meId) ?? []) : [];
     return {
@@ -1281,7 +1412,7 @@ export class Room {
       auto: r.autoDue,
       topBy: r.topBy,
       // only people without a seat see the cards; seated players never get this
-      watch: seated ? null : Object.fromEntries(r.order.map((id) => [id, [...(r.hands.get(id) ?? [])]])),
+      watch: seated || hidden ? null : Object.fromEntries(r.order.map((id) => [id, [...(r.hands.get(id) ?? [])]])),
       // 2v2: partners see each other's cards (as in Bluff); nobody else's
       partner: seated && r.teams ? [...(r.hands.get(r.partnerOf(meId) ?? '') ?? [])] : null,
     };
@@ -1380,6 +1511,11 @@ export class Room {
     }
   }
 
+  /** seats and settings stay put while Start checks coins */
+  private assertNotStarting(): void {
+    if (this.starting) throw new GameError('The game is starting. Try again in a moment');
+  }
+
   private assertHost(by: string): void {
     if (by !== this.hostId) throw new GameError('Only the host can do that');
   }
@@ -1449,8 +1585,8 @@ export class RoomManager {
     return room;
   }
 
-  /** drops stale lobby seats, stale watchers and idle rooms; returns rooms whose member list changed */
-  sweep(now = Date.now()): Room[] {
+  /** drops stale lobby seats, stale watchers and idle rooms; returns rooms whose member list changed. ended: a room dropped mid-game, before it goes */
+  sweep(now = Date.now(), ended?: (room: Room) => void): Room[] {
     const changed: Room[] = [];
     for (const [ip, times] of this.created) {
       const recent = times.filter((t) => now - t < CREATE_WINDOW_MS);
@@ -1460,6 +1596,7 @@ export class RoomManager {
     for (const room of this.rooms.values()) {
       // bots never count as someone being here
       if (room.members.every((m) => m.bot || (!m.socketId && now - m.lastSeen > ROOM_IDLE_MS))) {
+        if (room.phase === 'playing') ended?.(room);
         this.rooms.delete(room.code);
         continue;
       }
@@ -1469,12 +1606,27 @@ export class RoomManager {
       if (stale.length === 0) continue;
       stale.forEach((m) => room.removeMember(m.id));
       if (!room.hasPeople) {
+        if (room.phase === 'playing') ended?.(room);
         this.rooms.delete(room.code);
         continue;
       }
       changed.push(room);
     }
     return changed;
+  }
+
+  /** the game a room is playing right now (its id), for held stakes; null if none */
+  liveGameOf(code: string): string | null {
+    const room = this.rooms.get(code);
+    return room && room.phase === 'playing' && room.gameId ? room.gameId : null;
+  }
+
+  /** seated in a running staked game: shop buys and friend gifts wait until it ends */
+  inStakedGame(userId: string): boolean {
+    const room = this.roomOfUser(userId);
+    const g = room?.table;
+    if (!room || !g || room.phase !== 'playing' || g.config.stake <= 0) return false;
+    return room.members.some((m) => m.userId === userId && !m.bot && g.order.includes(m.id));
   }
 
   /** every open room (admin Stats) */

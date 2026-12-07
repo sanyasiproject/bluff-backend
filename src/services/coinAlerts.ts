@@ -16,6 +16,11 @@ export const COIN_ALERT_RULES: CoinAlertRules = {
   // unusual gains: 20,000+ net and 5× the typical active player's weekly swing
   gainMin: 20_000,
   gainTimes: 5,
+  // stake funnelling: 3+ accounts at most 7 days old each lose 80%+ of their stakes to one account, 2,000+ in all
+  stakesYoungDays: 7,
+  stakesOneWay: 0.8,
+  stakesGivers: 3,
+  stakesCoins: 2_000,
 };
 /** alerts are read again after this long */
 export const COIN_ALERTS_CACHE_MS = 5 * 60_000;
@@ -25,6 +30,8 @@ const DAY_MS = 86_400_000;
 
 type Pair = { games: number; lo: string; hi: string; loToHi: number; hiToLo: number };
 type Funnel = { received: number; givers: Map<string, number> };
+/** a young account's staked losses: in all, and to each winner */
+type Feeder = { lost: number; to: Map<string, number> };
 
 /** likely coin farming over the last days, from saved games and friend gifts; read only, never acts */
 export class CoinAlertService {
@@ -56,12 +63,18 @@ export class CoinAlertService {
     const played = new Map<string, number>();
     const pairs = new Map<string, Pair>();
     const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v);
+    const youngMs = (r.stakesYoungDays ?? 7) * DAY_MS;
+    // accounts young enough at some game in the window, along the createdAt index
+    const young = new Map<string, number>();
+    const fresh = this.cols.users.find({ createdAt: { $gte: new Date(since.getTime() - youngMs) } }, { projection: { createdAt: 1 } });
+    for await (const u of fresh) young.set(u._id.toHexString(), u.createdAt.getTime());
+    const feeders = new Map<string, Feeder>();
 
     // finished games along the status + endedAt index; people with accounts only (no bots or guests)
     let games = 0;
     const cursor = this.cols.games.find(
       { status: 'finished', endedAt: { $gte: since, $lte: now } },
-      { projection: { stake: 1, 'players.userId': 1, 'players.coinChange': 1, 'players.betChange': 1, 'players.bonus': 1, 'players.bot': 1, 'players.guest': 1 } },
+      { projection: { stake: 1, endedAt: 1, 'players.userId': 1, 'players.coinChange': 1, 'players.betChange': 1, 'players.bonus': 1, 'players.bot': 1, 'players.guest': 1 } },
     );
     for await (const g of cursor) {
       games++;
@@ -74,6 +87,16 @@ export class CoinAlertService {
       if (!(g.stake > 0) || people.length < 2) continue;
       // a loser's coins go to the winners in proportion to what each won (bots' wins included)
       const won = seats.reduce((s, x) => s + Math.max(0, x.d), 0);
+      // young accounts' losses and where they went
+      const endedAt = g.endedAt?.getTime() ?? now.getTime();
+      for (const l of people) {
+        const born = young.get(l.id);
+        if (l.d >= 0 || born === undefined || endedAt - born > youngMs || won <= 0) continue;
+        const f = feeders.get(l.id) ?? { lost: 0, to: new Map<string, number>() };
+        f.lost += -l.d;
+        for (const w of people) if (w.id !== l.id && w.d > 0) add(f.to, w.id, (-l.d * w.d) / won);
+        feeders.set(l.id, f);
+      }
       for (let i = 0; i < people.length; i++) {
         for (let j = i + 1; j < people.length; j++) {
           const [x, y] = people[i].id < people[j].id ? [people[i], people[j]] : [people[j], people[i]];
@@ -110,7 +133,7 @@ export class CoinAlertService {
       add(net, from, -a.amount);
     }
 
-    type Draft = { kind: 'pair'; from: string; to: string; games: number; net: number; oneWay: number } | { kind: 'funnel'; to: string; from: string[]; received: number; given: number; givers: number; oneWay: number } | { kind: 'gain'; who: string; net: number; games: number; typical: number };
+    type Draft = { kind: 'pair'; from: string; to: string; games: number; net: number; oneWay: number } | { kind: 'funnel'; to: string; from: string[]; received: number; given: number; givers: number; oneWay: number; via?: 'stakes' } | { kind: 'gain'; who: string; net: number; games: number; typical: number };
     const pairAlerts: Draft[] = [];
     for (const p of pairs.values()) {
       const flow = p.loToHi + p.hiToLo;
@@ -127,6 +150,28 @@ export class CoinAlertService {
       if (f.received < r.funnelCoins || f.givers.size < r.funnelGivers || oneWay < r.funnelOneWay) continue;
       const from = [...f.givers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id]) => id);
       funnelAlerts.push({ kind: 'funnel', to, from, received: f.received, given: out, givers: f.givers.size, oneWay: round3(oneWay) });
+    }
+    // stake funnelling: young accounts that lose mostly to one account, many of them
+    const fed = new Map<string, Map<string, number>>();
+    for (const [from, f] of feeders) {
+      for (const [to, coins] of f.to) {
+        if (coins < (r.stakesOneWay ?? 0.8) * f.lost) continue;
+        const m = fed.get(to) ?? new Map<string, number>();
+        m.set(from, coins);
+        fed.set(to, m);
+      }
+    }
+    for (const [to, givers] of fed) {
+      const received = Math.round([...givers.values()].reduce((a, b) => a + b, 0));
+      if (givers.size < (r.stakesGivers ?? 3) || received < (r.stakesCoins ?? 2_000)) continue;
+      // what this account lost back to those same young accounts
+      const lostTo = (id: string) => {
+        const p = pairs.get(to < id ? `${to}|${id}` : `${id}|${to}`);
+        return p ? (to < id ? p.loToHi : p.hiToLo) : 0;
+      };
+      const back = Math.round([...givers.keys()].reduce((s, id) => s + lostTo(id), 0));
+      const from = [...givers.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id]) => id);
+      funnelAlerts.push({ kind: 'funnel', to, from, received, given: back, givers: givers.size, oneWay: round3(received / (received + back)), via: 'stakes' });
     }
     // the typical active player's swing: the median size of everyone's net who finished a game
     const typical = median([...played.keys()].map((id) => Math.abs(net.get(id) ?? 0)));

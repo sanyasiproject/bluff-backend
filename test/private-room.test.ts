@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Room } from '../src/rooms.js';
 import { PinGuard } from '../src/pinGuard.js';
 import { banKeys, parsePin } from '../src/removeVote.js';
-import { PIN_TEXT, REMOVE_VOTE } from '../src/types.js';
+import { PIN_TEXT, REMOVE_VOTE, VOTE_ERROR_TEXT } from '../src/types.js';
 
 /** a lobby of connected people (and any bots) */
 function room(names: string[], bots = 0) {
@@ -58,68 +58,70 @@ describe('room PIN', () => {
 });
 
 describe('remove vote (room)', () => {
-  it('needs 3 people; bots do not count', () => {
+  it('the host is never voted out with fewer than 3 seated people; bots do not count', () => {
     const { r, ms } = room(['Host', 'Asha'], 2);
-    expect(() => r.startVote(ms[0].id, ms[1].id, 0)).toThrow('at least 3 people');
+    expect(() => r.startVote(ms[1].id, ms[0].id, 0)).toThrow(VOTE_ERROR_TEXT.hostTwo);
+    expect(() => r.startVote(ms[0].id, ms[1].id, 0)).toThrow(VOTE_ERROR_TEXT.hostStarts);
   });
 
-  it('passes with more than half of the connected people other than the target', () => {
+  it('every voter but the host says yes, then the host approves', () => {
     const { r, ms } = room(['Host', 'Asha', 'Bina', 'Chetan', 'Dev']);
-    const [, a, b, c, d] = ms;
+    const [h, a, b, c, d] = ms;
     r.startVote(a.id, d.id, 0);
-    // 4 may vote (not Dev), so 3 yes are needed; Asha's own yes counts
-    expect(r.view(b.id).vote).toMatchObject({ target: d.id, by: a.id, yes: 1, no: 0, needed: 3, canVote: true, myVote: null, endsAt: REMOVE_VOTE.ms });
+    // Asha, Bina and Chetan vote (not the host, not Dev); Asha's own yes counts
+    expect(r.view(b.id).vote).toMatchObject({ target: d.id, by: a.id, yes: 1, no: 0, needed: 3, canVote: true, myVote: null, endsAt: REMOVE_VOTE.ms, awaitingHost: false, hostTarget: false });
     expect(r.view(d.id).vote).toMatchObject({ canVote: false });
+    expect(r.view(h.id).vote).toMatchObject({ canVote: false });
     expect(() => r.castVote(d.id, false)).toThrow('own removal');
+    expect(() => r.castVote(h.id, true)).toThrow('The host decides');
     r.castVote(b.id, true);
     expect(r.settleVote(1)).toBeNull();
     r.castVote(c.id, true);
-    expect(r.settleVote(2)).toMatchObject({ outcome: 'passed', target: d, by: a.id });
+    expect(r.settleVote(2)).toMatchObject({ outcome: 'approve', target: d, by: a.id });
+    expect(r.view(b.id).vote).toMatchObject({ awaitingHost: true, yes: 3, needed: 3, canVote: false, endsAt: 2 + REMOVE_VOTE.approveMs });
+    expect(() => r.castVote(b.id, true)).toThrow('Waiting for the host');
+    expect(() => r.approveVote(a.id, true)).toThrow('Only the host can do that');
+    expect(r.approveVote(h.id, true, 3)).toMatchObject({ outcome: 'passed', target: d });
     expect(r.vote).toBeNull();
   });
 
-  it('fails at the deadline, or early once it cannot pass, then the target has a cooldown', () => {
+  it('a no ends it at once, then the target has a cooldown', () => {
     const { r, ms } = room(['Host', 'Asha', 'Bina', 'Chetan']);
-    const [h, a, b, c] = ms;
+    const [, a, b, c] = ms;
     r.startVote(a.id, c.id, 0);
     expect(r.settleVote(REMOVE_VOTE.ms - 1)).toBeNull();
-    expect(r.settleVote(REMOVE_VOTE.ms)).toMatchObject({ outcome: 'failed' });
-    expect(() => r.startVote(b.id, c.id, REMOVE_VOTE.ms + 1)).toThrow(/just voted on/);
-    // another target is fine; two no votes out of three make it impossible
-    r.startVote(b.id, a.id, REMOVE_VOTE.ms + 2);
-    expect(() => r.startVote(h.id, c.id, REMOVE_VOTE.ms + 3)).toThrow('already running');
-    r.castVote(h.id, false);
-    r.castVote(c.id, false);
-    expect(r.settleVote(REMOVE_VOTE.ms + 4)).toMatchObject({ outcome: 'failed', target: a });
-    expect(() => r.startVote(h.id, c.id, REMOVE_VOTE.ms + REMOVE_VOTE.cooldownMs)).not.toThrow();
+    r.castVote(b.id, false);
+    expect(r.settleVote(5)).toMatchObject({ outcome: 'failed', target: c });
+    expect(() => r.startVote(b.id, c.id, 6)).toThrow(/just voted on/);
+    // time up is a fail too
+    r.startVote(b.id, a.id, 7);
+    expect(() => r.startVote(c.id, b.id, 8)).toThrow('already running');
+    expect(r.settleVote(7 + REMOVE_VOTE.ms)).toMatchObject({ outcome: 'failed', target: a });
+    expect(() => r.startVote(b.id, c.id, 5 + REMOVE_VOTE.cooldownMs)).not.toThrow();
   });
 
-  it('bots and offline people never vote; watchers can vote but not start', () => {
-    const { r, ms } = room(['Host', 'Asha', 'Bina', 'Chetan'], 1);
-    const [h, a, b, c] = ms;
+  it('bots, offline people and watchers never vote; watchers cannot start one', () => {
+    const { r, ms } = room(['Host', 'Asha', 'Bina', 'Chetan', 'Dev'], 0);
+    const [h, a, b, c, d] = ms;
+    r.setWatching(h.id, c.id, true);
+    r.addBot(h.id, 'Bot0');
     const bot = r.members.find((m) => m.bot)!;
     expect(() => r.startVote(a.id, bot.id, 0)).toThrow('Only the host can remove a bot');
     b.socketId = null;
-    r.setWatching(h.id, c.id, true);
-    expect(() => r.startVote(c.id, a.id, 0)).toThrow('Only players');
-    r.startVote(h.id, a.id, 0);
-    // Host and Chetan may vote (Bina is offline), and 2 yes are always needed
-    expect(r.view(h.id).vote).toMatchObject({ needed: 2, yes: 1 });
+    expect(() => r.startVote(c.id, a.id, 0)).toThrow(VOTE_ERROR_TEXT.watcher);
+    r.startVote(a.id, d.id, 0);
+    // only Asha counts: Bina is offline, Chetan watches; so her yes already asks the host
+    expect(r.view(h.id).vote).toMatchObject({ needed: 1, yes: 1 });
+    expect(r.view(c.id).vote).toMatchObject({ canVote: false });
+    expect(() => r.castVote(c.id, true)).toThrow(VOTE_ERROR_TEXT.watcherVote);
     expect(() => r.castVote(bot.id, true)).toThrow("can't vote");
     expect(() => r.castVote(b.id, true)).toThrow("can't vote");
-    r.castVote(c.id, true);
-    expect(r.settleVote(1)).toMatchObject({ outcome: 'passed' });
-  });
-
-  it('refuses a vote when too few people are online to vote', () => {
-    const { r, ms } = room(['Host', 'Asha', 'Bina']);
-    ms[2].socketId = null;
-    expect(() => r.startVote(ms[0].id, ms[1].id, 0)).toThrow('Not enough people online');
+    expect(r.settleVote(1)).toMatchObject({ outcome: 'approve' });
   });
 
   it('the vote ends when its target leaves', () => {
     const { r, ms } = room(['Host', 'Asha', 'Bina']);
-    r.startVote(ms[0].id, ms[2].id, 0);
+    r.startVote(ms[1].id, ms[2].id, 0);
     r.removeMember(ms[2].id);
     expect(r.vote).toBeNull();
     expect(r.view(ms[0].id).vote).toBeNull();

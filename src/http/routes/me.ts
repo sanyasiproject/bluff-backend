@@ -4,8 +4,11 @@ import type { Store } from '../../services/store.js';
 import { SHOP_LOOK_KINDS, shopWearOf } from '../../services/shop.js';
 import { toPublicUser } from '../../services/users.js';
 import {
+  BLOCKED_NAME_TEXT,
   DEFAULT_CARD_BACK,
   DEFAULT_TABLE_THEME,
+  GAME_CATALOG,
+  type GamePage,
   type LeagueResponse,
   type MissionsResponse,
   type PassClaimResponse,
@@ -16,24 +19,38 @@ import {
   type ShopLookKind,
   type ShopResponse,
 } from '../../types.js';
-import { asPayload, parseName, parseQueryInt } from '../../validate.js';
+import { asPayload, parseGameFilter, parseName, parseQueryInt } from '../../validate.js';
 import { ApiError } from '../errors.js';
-import { ah, currentUser, requireUser } from '../middleware.js';
+import { STAKED_GAME_TEXT } from '../../services/escrow.js';
+import { ah, currentUser, requireUser, userRateLimit } from '../middleware.js';
 import { addPresetRoutes } from './presets.js';
 
-export function meRoutes(store: Store, onLookChanged: (userId: string, look: PlayerLook) => void): Router {
+/** what /api/me needs from the live rooms for staked games */
+export interface MeStakes {
+  /** seated in a running staked game: no shop buys until it ends */
+  inStakedGame?: (userId: string) => boolean;
+  /** the game a room code is playing on this server (held stakes) */
+  liveGameOf?: (code: string) => string | null;
+}
+
+export function meRoutes(store: Store, onLookChanged: (userId: string, look: PlayerLook) => void, stakes: MeStakes = {}): Router {
   const r = Router();
   // rooms the player is in show the new look at once
   const lookChanged = (user: PublicUser) =>
     onLookChanged(user.id, { avatar: user.avatar, back: user.cardBack ?? DEFAULT_CARD_BACK, table: user.tableTheme ?? DEFAULT_TABLE_THEME });
   r.use(requireUser(store));
   addPresetRoutes(r, store);
+  // look changes broadcast to the whole room: 20 a minute per user, shared
+  const lookLimit = userRateLimit(20, 60_000);
 
   // opening the app counts as the day's login, so the daily bonus is paid here too
   r.get(
     '/',
     ah(async (_req, res) => {
-      const daily = await store.users.claimLoginBonus(currentUser(res));
+      // a stake held for a game that's long gone comes back first
+      const before = currentUser(res);
+      const back = await store.escrow.refundOrphanOf(before._id, stakes.liveGameOf ?? (() => null));
+      const daily = await store.users.claimLoginBonus(back > 0 ? { ...before, coins: before.coins + back, held: undefined } : before);
       // a new ranked season since last time: last season goes into the history and the rank drops a little
       const rolled = await store.ranked.rollover(daily.user);
       // admin gifts waiting for this account are paid now, once (shown as one popup)
@@ -137,13 +154,18 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
     '/name',
     ah(async (req, res) => {
       const name = parseName(asPayload(req.body).displayName);
-      res.json({ user: await store.users.changeOwnName(currentUser(res)._id, name) });
+      if (store.settings.switches.words.hasBlocked(name)) throw new ApiError(400, BLOCKED_NAME_TEXT);
+      const user = await store.users.changeOwnName(currentUser(res)._id, name);
+      // their seat in a live room shows the new name at once
+      onLookChanged(user.id, { avatar: user.avatar, back: user.cardBack ?? DEFAULT_CARD_BACK, table: user.tableTheme ?? DEFAULT_TABLE_THEME, name: user.displayName });
+      res.json({ user });
     }),
   );
 
   // a face on a background ("fox.sunset"), or null for the first letter; locked ones need the level first
   r.post(
     '/avatar',
+    lookLimit,
     ah(async (req, res) => {
       const avatar = asPayload(req.body).avatar;
       if (avatar !== null && (typeof avatar !== 'string' || avatar.length > 40)) throw new ApiError(400, 'Pick one of the avatars');
@@ -156,6 +178,7 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
   // the card back everyone sees on this player's cards, or null for the classic one; locked ones need the level first
   r.post(
     '/back',
+    lookLimit,
     ah(async (req, res) => {
       const back = asPayload(req.body).back;
       if (back !== null && (typeof back !== 'string' || back.length > 20)) throw new ApiError(400, 'Pick one of the card backs');
@@ -168,6 +191,7 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
   // the table theme: their felt, and the seat box everyone sees round their name; null for classic green
   r.post(
     '/table',
+    lookLimit,
     ah(async (req, res) => {
       const table = asPayload(req.body).table;
       if (table !== null && (typeof table !== 'string' || table.length > 20)) throw new ApiError(400, 'Pick one of the tables');
@@ -192,6 +216,7 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
     ah(async (req, res) => {
       const id = asPayload(req.body).id;
       if (typeof id !== 'string' || id.length > 40) throw new ApiError(400, 'That item is not in the shop');
+      if (stakes.inStakedGame?.(currentUser(res)._id.toHexString())) throw new ApiError(400, STAKED_GAME_TEXT);
       const { shop, user } = await store.shop.buy(currentUser(res)._id, id);
       const pub = toPublicUser(user);
       onLookChanged(pub.id, { avatar: pub.avatar, back: pub.cardBack ?? DEFAULT_CARD_BACK, table: pub.tableTheme ?? DEFAULT_TABLE_THEME, shop: shopWearOf(user) });
@@ -202,6 +227,7 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
   // show another of their running looks of a kind, or none (id null)
   r.post(
     '/shop/wear',
+    lookLimit,
     ah(async (req, res) => {
       const { kind, id } = asPayload(req.body);
       if (typeof kind !== 'string' || !(SHOP_LOOK_KINDS as readonly string[]).includes(kind)) throw new ApiError(400, 'Pick aura, win or entry');
@@ -218,16 +244,20 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
     '/tutorial',
     ah(async (req, res) => {
       const game = asPayload(req.body).game;
-      if (game !== 'bluff' && game !== 'crazy7') throw new ApiError(400, 'Unknown game');
-      res.json({ user: await store.users.markTutorial(currentUser(res)._id, game) });
+      const kind = GAME_CATALOG.find((g) => g.kind === game)?.kind;
+      if (!kind) throw new ApiError(400, 'Unknown game');
+      res.json({ user: await store.users.markTutorial(currentUser(res)._id, kind) });
     }),
   );
 
   r.get(
     '/games',
     ah(async (req, res) => {
+      // older apps send only limit and read games; newer ones page and filter by game
       const limit = parseQueryInt(req.query.limit, 20, 50) || 20;
-      res.json({ games: await store.games.recentFor(currentUser(res)._id, limit) });
+      const page = parseQueryInt(req.query.page, 1, 100_000) || 1;
+      const result: GamePage = await store.games.pageFor(currentUser(res)._id, page, limit, parseGameFilter(req.query.game));
+      res.json(result);
     }),
   );
 

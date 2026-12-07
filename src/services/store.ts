@@ -19,6 +19,7 @@ import { PresetService } from './presets.js';
 import { PushService, type PushOptions } from './push.js';
 import { SettingsService } from './settings.js';
 import { ShopService } from './shop.js';
+import { StakeEscrow } from './escrow.js';
 import { SpinService } from './spin.js';
 import { UserService, type UserServiceOptions } from './users.js';
 import type { LiveRoomsCollection } from '../persist/types.js';
@@ -35,6 +36,8 @@ export interface Store {
   messages: MessageService;
   settings: SettingsService;
   shop: ShopService;
+  /** staked games' stakes held from the start until the game is saved */
+  escrow: StakeEscrow;
   spin: SpinService;
   pass: SeasonPassService;
   push: PushService;
@@ -94,6 +97,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     messages: new MessageService(cols, friends),
     settings,
     shop: new ShopService(cols),
+    escrow: new StakeEscrow(cols),
     spin: new SpinService(cols),
     pass,
     push: new PushService(cols, opts.push ?? null),

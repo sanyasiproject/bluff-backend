@@ -27,6 +27,14 @@ export interface DbNames {
   presets?: string;
 }
 
+/** a stake held for one game (escrow) */
+export interface HeldStake {
+  room: string;
+  game: string;
+  amount: number;
+  at: Date;
+}
+
 export interface UserDoc {
   _id: ObjectId;
   /** lowercase, unique */
@@ -59,6 +67,10 @@ export interface UserDoc {
   gamesToday?: number;
   /** set by an admin: no login, existing sessions are revoked */
   blocked?: boolean;
+  /** set by an admin: no friend requests sent or accepted (friends already made stay) */
+  friendBan?: boolean;
+  /** set by an admin, on both accounts: these people can never become friends with this one */
+  friendBlocks?: ObjectId[];
   /** IST day that giftGiven counts */
   giftDay?: string;
   /** coins given to friends on giftDay */
@@ -89,8 +101,14 @@ export interface UserDoc {
   shop?: ShopDoc;
   /** season pass progress for one ranked season and pass cycle (services/seasonPass.ts); another one counts as none */
   pass?: PassDoc;
-  /** the last GIFT_KEEP_CLAIMED admin gifts paid to this account (services/gifts.ts) */
+  /** admin gifts paid to this account that are still running, at most GIFT_KEEP_CLAIMED (services/gifts.ts) */
   giftsClaimed?: ObjectId[];
+  /** a staked game's stake taken at its start, until the game settles or it's given back (services/escrow.ts) */
+  held?: HeldStake;
+  /** forgot-password code an admin turned on: only its hash, valid until `until`, wrong tries so far */
+  resetCode?: { hash: string; until: Date; tries: number };
+  /** an admin deleted the account: personal data erased, login blocked */
+  deletedAt?: Date;
 }
 
 /** an account's season pass for one ranked season */
@@ -268,6 +286,8 @@ export interface PushSubscriptionDoc {
   createdAt: Date;
   updatedAt: Date;
   lastSentAt?: Date;
+  /** sends failed in a row (not a 404/410); dropped at PUSH_MAX_FAILS */
+  fails?: number;
 }
 
 /** the one app-wide settings document */
@@ -294,6 +314,8 @@ export interface SettingsDoc {
   maintenance?: AppMaintenance;
   /** chat switches; missing (or a missing field): on */
   chat?: Partial<import('../types.js').AppChat>;
+  /** blocked words for names, room chat and DMs (src/blockedWords.ts); missing: none */
+  blockedWords?: string[];
   updatedBy: ObjectId | null;
   updatedAt: Date;
 }
@@ -404,7 +426,7 @@ export interface Actor {
   via: 'admin' | 'api_key';
 }
 
-/** one pair of accounts' games together (finished, a minute or more, both seated as people); a is the lower id */
+/** one pair of accounts' games together (finished, 15 seconds or more, both seated as people); a is the lower id */
 export interface RivalTallyDoc {
   /** both ids sorted and joined, like a friendship's pair */
   _id: string;

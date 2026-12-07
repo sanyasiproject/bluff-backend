@@ -211,8 +211,8 @@ describe.skipIf(!MONGO)('coin shop (MongoDB)', () => {
     // mission XP is paid as usual on top, not boosted
     const winXp = missionOf('d-win1')!.xp;
     expect((await doc(a.oid)).stats.bonusXp).toBe(gameXp + winXp);
-    // a short game earns its plain XP and no boost
-    const short = await play([{ memberId: 'a', userId: a.id }, { memberId: 'b', userId: b.id }], 20);
+    // a short game (under 15 s) earns its plain XP and no boost
+    const short = await play([{ memberId: 'a', userId: a.id }, { memberId: 'b', userId: b.id }], 10);
     expect(short.get('a')!.boostXp).toBe(0);
   });
 

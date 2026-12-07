@@ -1,6 +1,9 @@
+import { BlockedWords, cleanBlockedList } from './blockedWords.js';
 import { GameError } from './game.js';
 import {
   BANNER_MAX,
+  BLOCKED_WORD_LEN,
+  BLOCKED_WORDS_MAX,
   GAME_CATALOG,
   type AppBanner,
   type AppChat,
@@ -8,6 +11,7 @@ import {
   type GameConfig,
   type GameKind,
   type GameSwitch,
+  type PublicSeason,
   type PublicSettings,
   type SettingsPatch,
 } from './types.js';
@@ -19,17 +23,23 @@ export interface SwitchesState {
   maintenance: AppMaintenance;
   /** chat switches; missing: all on */
   chat?: Partial<AppChat>;
+  /** blocked words for names and chat (cleaned, lower case); missing: none */
+  blockedWords?: string[];
   updatedAt: Date | null;
 }
 
 const KINDS = GAME_CATALOG.map((g) => g.kind);
 const ON: GameSwitch = { enabled: true, hidden: false, isNew: null };
-const CHAT_ON: AppChat = { room: true, quick: true, dm: true };
-const CHAT_KEYS = ['room', 'quick', 'dm'] as const;
+const CHAT_ON: AppChat = { room: true, quick: true, dm: true, voice: true };
+const CHAT_KEYS = ['room', 'quick', 'dm', 'voice'] as const;
 
 /** remote switches held in memory: every room create, start and game switch checks them for free */
 export class Switches {
   private state: SwitchesState = { games: {}, banner: null, maintenance: { on: false }, updatedAt: null };
+  /** the ranked season, read live from the settings (none on a guest-only server) */
+  seasonInfo: (() => PublicSeason) | null = null;
+  /** the blocked words, ready to check names and mask chat */
+  readonly words = new BlockedWords();
 
   /** replaces everything (loaded from the database) */
   set(state: Partial<SwitchesState>): void {
@@ -38,8 +48,10 @@ export class Switches {
       banner: state.banner ?? null,
       maintenance: state.maintenance ?? { on: false },
       chat: { ...CHAT_ON, ...state.chat },
+      blockedWords: state.blockedWords ?? [],
       updatedAt: state.updatedAt ?? null,
     };
+    this.words.set(this.state.blockedWords ?? []);
   }
 
   /** room chat, quick chat and private messages, filled in with defaults (all on) */
@@ -84,7 +96,8 @@ export class Switches {
         return [k, { enabled: s.enabled, hidden: s.hidden, isNew, ...(s.defaults && Object.keys(s.defaults).length > 0 ? { defaults: { ...s.defaults } } : {}) }];
       }),
     ) as PublicSettings['games'];
-    return { games, banner, maintenance: { ...this.state.maintenance }, chat: this.chat(), updatedAt: this.state.updatedAt?.toISOString() ?? null };
+    const season = this.seasonInfo?.();
+    return { games, banner, maintenance: { ...this.state.maintenance }, chat: this.chat(), ...(season ? { season } : {}), updatedAt: this.state.updatedAt?.toISOString() ?? null };
   }
 
   /** the state after a patch, and a line per change ("games.ludo.hidden: false → true"); nothing is applied */
@@ -119,7 +132,18 @@ export class Switches {
         chat[f] = v;
       }
     }
-    return { next: { games, banner, maintenance, chat, updatedAt: changes.length > 0 ? now : this.state.updatedAt }, changes };
+    let blockedWords = this.state.blockedWords ?? [];
+    if (patch.blockedWords !== undefined) {
+      const before = new Set(blockedWords);
+      const after = new Set(patch.blockedWords);
+      const added = patch.blockedWords.filter((w) => !before.has(w));
+      const removed = blockedWords.filter((w) => !after.has(w));
+      if (added.length > 0 || removed.length > 0) {
+        changes.push(`blockedWords: +${added.length} (${added.join(', ')}) −${removed.length} (${removed.join(', ')})`);
+        blockedWords = [...patch.blockedWords];
+      }
+    }
+    return { next: { games, banner, maintenance, chat, blockedWords, updatedAt: changes.length > 0 ? now : this.state.updatedAt }, changes };
   }
 }
 
@@ -161,7 +185,7 @@ export function parseDefaults(kind: GameKind, v: unknown): GameConfig['opts'] {
 export function parseSettingsPatch(body: unknown, now = Date.now()): SettingsPatch {
   if (!isObject(body)) throw new GameError('Invalid request body');
   const patch: SettingsPatch = {};
-  for (const key of Object.keys(body)) if (!['games', 'banner', 'maintenance', 'chat'].includes(key)) throw new GameError(`Unknown setting "${key}"`);
+  for (const key of Object.keys(body)) if (!['games', 'banner', 'maintenance', 'chat', 'blockedWords'].includes(key)) throw new GameError(`Unknown setting "${key}"`);
   if (body.games !== undefined) {
     if (!isObject(body.games)) throw new GameError('games must be a list by game');
     patch.games = {};
@@ -206,6 +230,12 @@ export function parseSettingsPatch(body: unknown, now = Date.now()): SettingsPat
     }
     if (Object.keys(chat).length > 0) patch.chat = chat;
   }
+  if (body.blockedWords !== undefined) {
+    if (!Array.isArray(body.blockedWords) || body.blockedWords.some((w) => typeof w !== 'string')) throw new GameError('Blocked words must be a list of words');
+    const clean = cleanBlockedList(body.blockedWords as string[], BLOCKED_WORDS_MAX, BLOCKED_WORD_LEN);
+    if ('error' in clean) throw new GameError(clean.error);
+    patch.blockedWords = clean.words;
+  }
   if (Object.keys(patch).length === 0) throw new GameError('Nothing to change');
   return patch;
 }
@@ -220,4 +250,5 @@ export const SWITCH_TEXT = {
   roomChat: 'Chat is turned off for now',
   quickChat: 'Quick chat is turned off for now',
   dm: 'Private messages are turned off for now',
+  voice: 'Voice is turned off for now',
 } as const;

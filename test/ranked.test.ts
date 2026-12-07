@@ -467,7 +467,7 @@ describe.skipIf(!MONGO)('ranked (MongoDB)', () => {
     ];
     for (const res of [
       await play(pair, { ranked: false }),
-      await play(pair, { seconds: 30 }),
+      await play(pair, { seconds: 10 }),
       await play(pair, { status: 'ended_early' }),
       await play(pair, { game: 'crazy7' }),
       await play([{ memberId: 'gi', userId: gi.id, won: true, place: 1 }, { memberId: 'bot', bot: true, loser: true }]),

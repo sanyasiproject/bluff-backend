@@ -85,6 +85,8 @@ export interface PlayerLook {
   table: string;
   /** missing: leave the shop looks as they are */
   shop?: ShopWear;
+  /** a new display name (own or admin rename); missing: unchanged */
+  name?: string;
 }
 
 /** the account behind a logged-in member */
@@ -158,6 +160,10 @@ export interface GameRecord {
   catches: { by: string; of: string; n: number }[];
   /** step-by-step replay; null when nothing was recorded */
   replay?: GameReplay | null;
+  /** one id per game: the save that claims it settles it, a second save of the same game is skipped */
+  gameId?: string;
+  /** stakes held at the start, by user id (escrow); missing: nothing was held */
+  held?: Record<string, number>;
 }
 
 /** optional server features wired in by server.ts (accounts, coins, friends) */
@@ -188,8 +194,20 @@ export interface SocketHooks {
   switches?: Switches;
   /** game analytics counters; missing: nothing counted */
   gameStats?: GameStatsService;
+  /** takes a staked game's stake from each account at the start; resolves with the ids that couldn't pay (the rest are given back) */
+  holdStakes?: (hold: StakeHold) => Promise<string[]>;
+  /** gives back stakes held for a game that didn't start */
+  releaseStakes?: (hold: StakeHold) => Promise<void>;
   /** the login token is an admin's right now (admin Rooms' Watch); missing: nobody is */
   isAdmin?: (token: string) => Promise<boolean>;
+}
+
+/** a staked game's stake held from each account at the start */
+export interface StakeHold {
+  room: string;
+  gameId: string;
+  userIds: string[];
+  amount: number;
 }
 
 /** what a room needs to know about an account */

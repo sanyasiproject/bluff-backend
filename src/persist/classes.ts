@@ -14,9 +14,12 @@ import { DartsGame } from '../games/darts/game.js';
 import { DotsGame } from '../games/dots/game.js';
 import { FruitGame } from '../games/fruit/game.js';
 import { GomokuGame } from '../games/gomoku/game.js';
+import { GotiGame } from '../games/goti/game.js';
+import { KancheGame } from '../games/kanche/game.js';
 import { LudoGame } from '../games/ludo/game.js';
 import { RmcsGame } from '../games/rmcs/game.js';
 import { SeaGame } from '../games/seabattle/game.js';
+import { SikkaGame } from '../games/sikka/game.js';
 import { SnakesGame } from '../games/snakes/game.js';
 import { SpikesGame } from '../games/spikes/game.js';
 import { UtttCore } from '../games/uttt/core.js';
@@ -50,7 +53,10 @@ export const ROOM_CLASSES: ClassSpec[] = [
   plain('BombGame', BombGame),
   plain('SeaGame', SeaGame),
   plain('GomokuGame', GomokuGame),
+  plain('KancheGame', KancheGame),
+  plain('GotiGame', GotiGame),
   plain('UtttGame', UtttGame),
+  plain('SikkaGame', SikkaGame),
   plain('UtttCore', UtttCore),
   plain('WordHuntGame', WordHuntGame),
   plain('Position', Position as unknown as ClassSpec['ctor']),

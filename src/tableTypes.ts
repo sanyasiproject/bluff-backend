@@ -1,5 +1,5 @@
 // Shapes every table game shares with the room: events, stats, the TableGame contract (pure: only types.ts).
-import type { Card, CarromFoul, DartThrow, FruitItemKind, GameConfig, MissionCounter, Rank, RangCard, RangColor, SnakesLastMove, SpikeDir, Suit } from './types.js';
+import type { Card, CarromFoul, DartThrow, FruitItemKind, GameConfig, KancheDir, MissionCounter, Rank, RangCard, RangColor, SnakesLastMove, SpikeDir, Suit } from './types.js';
 
 /**
  * How a player really plays Bluff, counted from every play the server saw (the true cards, caught or not).
@@ -162,7 +162,24 @@ export type GameEvent =
   | { kind: 'seabattle'; ev: SeaEvent }
   | { kind: 'gomoku'; ev: GomokuEvent }
   | { kind: 'uttt'; ev: UtttEvent }
-  | { kind: 'wordhunt'; ev: WordHuntEvent };
+  | { kind: 'wordhunt'; ev: WordHuntEvent }
+  | { kind: 'sikka'; ev: SikkaEvent }
+  | { kind: 'goti'; ev: GotiEvent }
+  | { kind: 'kanche'; ev: KancheEvent };
+
+/** Sikka Line: a coin dropped; blocked: it took the cell that would have given someone else the line */
+export type SikkaEvent = { type: 'drop'; playerId: string; col: number; row: number; auto: boolean; blocked: boolean };
+
+/** Goti Kood: a move (full path, squares taken), a draw offer or answer, a resignation */
+export type GotiEvent =
+  | { type: 'move'; playerId: string; path: number[]; captured: number[]; crowned: boolean; auto: boolean }
+  | { type: 'draw'; playerId: string; what: 'offer' | 'declined' | 'agreed' }
+  | { type: 'resign'; playerId: string };
+
+/** Kanche Jhatka: a marble placed (or moved before the tilt); a tilt with its rolls, locks and gifts (member id → marbles locked for them by this tilt) */
+export type KancheEvent =
+  | { type: 'place'; playerId: string; cell: number }
+  | { type: 'tilt'; playerId: string; placed: number | null; dir: KancheDir; moves: [number, number][]; locked: number[]; gifts: Record<string, number>; lost: boolean; auto: boolean };
 
 /** Five in a Row: a stone (blocked: it cut off someone's four or open three) */
 export type GomokuEvent = { type: 'stone'; playerId: string; at: number; blocked: boolean };

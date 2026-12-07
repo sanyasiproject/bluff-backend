@@ -49,7 +49,9 @@ export function messageRoutes(store: Store, deliver: DeliverDm, onRead: DmRead, 
       // an admin switched private messages off: reading, deleting and unread counts still work
       if (!store.settings.switches.chat().dm) throw new ApiError(403, SWITCH_TEXT.dm);
       const me = currentUser(res)._id.toHexString();
-      const msg = await store.messages.send(me, parseUserId(req.params.id), parseDmText(asPayload(req.body).text));
+      // blocked words are saved and sent as ***
+      const text = store.settings.switches.words.mask(parseDmText(asPayload(req.body).text));
+      const msg = await store.messages.send(me, parseUserId(req.params.id), text);
       deliver(msg);
       res.status(201).json({ message: msg });
     }),

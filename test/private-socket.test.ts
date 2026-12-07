@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { io as connect, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBluffServer } from '../src/server.js';
-import { PIN_TEXT, type Announcement, type RoomView } from '../src/types.js';
+import { PIN_TEXT, VOTE_ERROR_TEXT, type Announcement, type RoomView } from '../src/types.js';
 
 type Client = { socket: Socket; state: RoomView | null; notes: Announcement[]; kicked: unknown[] };
 type Res = { ok: boolean; error?: string; code?: string; token?: string };
@@ -98,19 +98,24 @@ describe('room PIN over sockets', () => {
 });
 
 describe('remove vote over sockets', () => {
-  it('passes in the lobby: the target is removed and kept out for a while', async () => {
+  it('passes in the lobby once the host approves: the target is removed and kept out for a while', async () => {
     const { people, code } = await lobby(['Host', 'Asha', 'Bina', 'Chetan'], '10.3.0.1');
     const [host, asha, bina, chetan] = people;
     const target = chetan.state!.meId;
     expect(await send(asha, 'room:voteRemove', { target })).toEqual({ ok: true });
     await until(() => host.state?.vote?.target === target);
-    expect(host.state!.vote).toMatchObject({ by: asha.state!.meId, yes: 1, needed: 2, canVote: true, myVote: null });
+    expect(host.state!.vote).toMatchObject({ by: asha.state!.meId, yes: 1, needed: 2, canVote: false, myVote: null });
     expect(asha.notes.some((n) => n.vote?.outcome === 'started')).toBe(true);
     expect(await send(chetan, 'room:vote', { yes: false })).toEqual({ ok: false, error: "You can't vote on your own removal" });
-    expect(await send(bina, 'room:voteRemove', { target: host.state!.meId })).toEqual({ ok: false, error: 'A vote is already running' });
+    expect(await send(bina, 'room:voteRemove', { target: asha.state!.meId })).toEqual({ ok: false, error: 'A vote is already running' });
+    expect(await send(host, 'room:voteApprove', { yes: true })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.notWaiting });
     expect(await send(bina, 'room:vote', { yes: true })).toEqual({ ok: true });
+    await until(() => host.state?.vote?.awaitingHost === true);
+    expect(host.notes.some((n) => n.vote?.outcome === 'approve')).toBe(true);
+    expect(await send(asha, 'room:voteApprove', { yes: true })).toEqual({ ok: false, error: 'Only the host can do that' });
+    expect(await send(host, 'room:voteApprove', { yes: true })).toEqual({ ok: true });
     await until(() => chetan.kicked.length === 1 && host.state?.players.length === 3);
-    expect(chetan.kicked[0]).toEqual({ code, vote: true });
+    expect(chetan.kicked[0]).toEqual({ code, vote: true, banMin: 10 });
     expect(host.state!.vote).toBeNull();
     expect(host.notes.find((n) => n.vote?.outcome === 'passed')?.text).toBe('The vote passed: Chetan was removed');
     // same network and name: kept out; the account-free guest under another name is a new person
@@ -118,32 +123,36 @@ describe('remove vote over sockets', () => {
   });
 
   it('fails when time runs out, then the same target waits', async () => {
-    const { people } = await lobby(['Host', 'Asha', 'Bina'], '10.4.0.1');
-    const [host, asha, bina] = people;
-    const target = bina.state!.meId;
+    const { people } = await lobby(['Host', 'Asha', 'Bina', 'Chetan'], '10.4.0.1');
+    const [host, asha, bina, chetan] = people;
+    const target = chetan.state!.meId;
+    expect(await send(host, 'room:voteRemove', { target })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.hostStarts });
     expect(await send(asha, 'room:voteRemove', { target })).toEqual({ ok: true });
     await until(() => host.notes.some((n) => n.vote?.outcome === 'failed'), VOTE_MS + 2000);
     expect(host.state!.vote).toBeNull();
-    expect(host.state!.players).toHaveLength(3);
-    expect(await send(host, 'room:voteRemove', { target })).toMatchObject({ ok: false, error: expect.stringMatching(/just voted on/) });
+    expect(host.state!.players).toHaveLength(4);
+    expect(await send(bina, 'room:voteRemove', { target })).toMatchObject({ ok: false, error: expect.stringMatching(/just voted on/) });
   });
 
-  it('needs 3 people in the room', async () => {
+  it('the host is never voted out 1v1', async () => {
     const { people } = await lobby(['Host', 'Asha'], '10.5.0.1');
     expect(await send(people[0], 'room:addBot')).toEqual({ ok: true });
-    expect(await send(people[1], 'room:voteRemove', { target: people[0].state!.meId })).toEqual({ ok: false, error: 'A vote needs at least 3 people in the room' });
+    expect(await send(people[1], 'room:voteRemove', { target: people[0].state!.meId })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.hostTwo });
   });
 
-  it('mid-game the target forfeits through the leaving path, and the game plays on', async () => {
+  it('mid-game on a casual table the target forfeits through the leaving path, and the game plays on', async () => {
     const { people } = await lobby(['Host', 'Asha', 'Bina'], '10.6.0.1');
     const [host, asha, bina] = people;
     expect(await send(host, 'room:config', { game: 'ludo', decks: 1, bluffRule: 'one', stake: 0, opts: { mode: 'quick' } })).toEqual({ ok: true });
     expect(await send(host, 'room:start')).toEqual({ ok: true });
     await until(() => people.every((p) => p.state?.phase === 'playing'));
     const target = bina.state!.meId;
-    expect(await send(host, 'room:voteRemove', { target })).toEqual({ ok: true });
-    expect(await send(asha, 'room:vote', { yes: true })).toEqual({ ok: true });
+    // Asha is the only voter, so her yes goes straight to the host
+    expect(await send(asha, 'room:voteRemove', { target })).toEqual({ ok: true });
+    await until(() => host.state?.vote?.awaitingHost === true);
+    expect(await send(host, 'room:voteApprove', { yes: true })).toEqual({ ok: true });
     await until(() => bina.kicked.length === 1 && host.notes.some((n) => n.forfeit?.reason === 'removed'));
+    expect(bina.kicked[0]).toMatchObject({ vote: true, banMin: 10, forfeit: true });
     const forfeit = host.notes.find((n) => n.forfeit?.reason === 'removed')!;
     expect(forfeit.forfeit).toEqual({ playerId: target, name: 'Bina', reason: 'removed' });
     await until(() => host.state?.leftPlayers.some((l) => l.id === target) === true);

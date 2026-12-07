@@ -1,8 +1,9 @@
+import { randomBytes } from 'node:crypto';
 import type { Server, Socket } from 'socket.io';
 import { BotDriver } from './bots/driver.js';
 import { Crazy7Auto } from './crazy7/auto.js';
 import { TurnClock } from './turnClock.js';
-import { onRoomCrash, safe } from './safe.js';
+import { freezeRoom, onRoomCrash, safe } from './safe.js';
 import { clientIpOf } from './clientIp.js';
 import { SeatGuard, type SeatGrace } from './seatGuard.js';
 import { Crazy7Bots } from './crazy7/driver.js';
@@ -15,16 +16,18 @@ import { applySettlement, chessFinishOf, chessOf, loadChessBadges } from './game
 import { warmDictionary } from './games/wordhunt/dictionary.js';
 import { rankPlural } from './cards.js';
 import { GameError } from './game.js';
-import type { AccountInfo, GameEvent, GameRecord, Member, MemberAccount, PlayerLook, SocketHooks, SocketUser, WatchRequest } from './models.js';
+import type { AccountInfo, GameEvent, GameRecord, Member, MemberAccount, PlayerLook, SocketHooks, SocketUser, StakeHold, WatchRequest } from './models.js';
 import { RTC_ICE_SERVERS } from './config.js';
 import { Presence } from './presence.js';
 import { freshRoom, roomChanged } from './persist/index.js';
 import { PinGuard } from './pinGuard.js';
 import { adminRoomOps, type AdminRoomOps } from './adminRooms.js';
 import { SWITCH_TEXT, Switches } from './switches.js';
+import { STAKED_GAME_TEXT } from './services/escrow.js';
 import { banKeys, parseJoinPin, parsePin } from './removeVote.js';
 import { botStakeText, type Room, type RoomManager } from './rooms.js';
 import {
+  BLOCKED_NAME_TEXT,
   BOT_LEVEL_NAMES,
   botStakeCap,
   DEFAULT_CARD_BACK,
@@ -53,6 +56,8 @@ import {
   REMOVE_VOTE,
   VOTE_TEXT,
   type VoteOutcome,
+  WATCH_TALK_TEXT,
+  type RoomKickedEvent,
 } from './types.js';
 import {
   asPayload,
@@ -145,8 +150,14 @@ export function registerHandlers(
 ): {
   stop: () => void;
   lookChanged: (userId: string, look: PlayerLook) => void;
+  /** the voice switch went off: live voice ends in every room */
+  voiceOff: () => void;
   /** tells every open app the server is about to restart */
   restarting: () => void;
+  /** shutdown: every room stops taking moves and its timers do nothing, before the final save */
+  freeze: () => void;
+  /** the idle sweep now (tests) */
+  sweep: (now?: number) => void;
   /** game saves and chess settlements still running, for a clean shutdown */
   pending: () => Promise<unknown>[];
   /** disconnects an account's open apps (blocked, logged out everywhere), or only those using one login token */
@@ -157,6 +168,8 @@ export function registerHandlers(
   adminRooms: AdminRoomOps;
 } {
   const alerts = { ...ONLINE_ALERTS, ...alertTimes };
+  /** set on shutdown: no more events are taken */
+  let frozen = false;
   const startedAt = Date.now();
   /** when each account's last connection closed while this server ran */
   const wentOffline = new Map<string, number>();
@@ -204,26 +217,34 @@ export function registerHandlers(
     vote: { outcome, target: target.id, targetName: target.name, byName },
   });
 
-  /** ends a vote that passed or failed; passed: the target is kept out a while and removed (mid-game a forfeit, like leaving) */
+  /** removes a voted-out player: kept out a while; strict tables mid-game a kick (nothing paid), casual a forfeit; a removed host's role moves on */
+  const voteOut = (room: Room, target: Member, byName: string) => {
+    const sock = target.socketId ? io.sockets.sockets.get(target.socketId) : undefined;
+    room.banFor(banKeys(target.userId, (sock?.data.ip as string | undefined) ?? '', target.name));
+    const { events, forfeit, newHost } = room.voteOut(target.id);
+    sock?.leave(room.code);
+    const kicked: RoomKickedEvent = { code: room.code, vote: true, banMin: Math.round(REMOVE_VOTE.banMs / 60_000), ...(forfeit ? { forfeit: true } : {}) };
+    sock?.emit('room:kicked', kicked);
+    const notes = [voteNote(room, 'passed', target, byName)];
+    if (forfeit) notes.push(forfeitNote(room, target.id, target.name, 'removed'));
+    if (newHost) notes.push(room.note('room', `👑 ${newHost.name} is the host now`));
+    afterExit(room, events, notes);
+  };
+
+  /** moves a vote on once it can: approve asks the host (timer re-armed), failed / declined announce, passed removes */
   const settleVote = (room: Room): boolean => {
     const res = room.settleVote();
     if (!res) return false;
-    clearVoteTimer(room);
     const { outcome, target } = res;
     const byName = room.members.find((m) => m.id === res.by)?.name ?? 'Someone';
-    if (outcome === 'failed') {
-      publish(room, [voteNote(room, 'failed', target, byName)]);
+    if (outcome === 'approve') {
+      armVote(room);
+      publish(room, [voteNote(room, 'approve', target, byName)]);
       return true;
     }
-    const sock = target.socketId ? io.sockets.sockets.get(target.socketId) : undefined;
-    room.banFor(banKeys(target.userId, (sock?.data.ip as string | undefined) ?? '', target.name));
-    const inGame = room.phase === 'playing' && !!room.table?.order.includes(target.id) && room.inPlay(target.id);
-    const events = room.removeMember(target.id);
-    sock?.leave(room.code);
-    sock?.emit('room:kicked', { code: room.code, vote: true });
-    const notes = [voteNote(room, 'passed', target, byName)];
-    if (inGame) notes.push(forfeitNote(room, target.id, target.name, 'removed'));
-    afterExit(room, events, notes);
+    clearVoteTimer(room);
+    if (outcome === 'passed') voteOut(room, target, byName);
+    else publish(room, [voteNote(room, outcome, target, byName)]);
     return true;
   };
 
@@ -251,6 +272,12 @@ export function registerHandlers(
   /** remote switches; a server without them has everything on */
   const switches = hooks.switches ?? new Switches();
   const kindOf = (room: Room): GameKind => room.config.game ?? 'bluff';
+  /** a guest's typed name: checked, and refused when it has a blocked word */
+  const guestName = (raw: unknown): string => {
+    const name = parseName(raw);
+    if (switches.words.hasBlocked(name)) throw new GameError(BLOCKED_NAME_TEXT);
+    return name;
+  };
   /** analytics: who sat down at each game's start, and the last game's group and end time per room (rematches) */
   const startedGroup = new WeakMap<Room, string>();
   const lastGroup = new WeakMap<Room, { key: string; at: number }>();
@@ -355,7 +382,7 @@ export function registerHandlers(
     if (room.hasPeople) return afterMove(room, events, notes);
     const all = [...events, ...room.endGameNow()];
     room.recordStep([...notes, ...room.announce(all)].map((a) => a.text), all);
-    if (all.some((e) => e.kind === 'gameOver')) saveGame(room, room.snapshot('finished'), true);
+    if (all.some((e) => e.kind === 'gameOver')) saveGame(room, room.snapshot(room.table?.aborted ? 'ended_early' : 'finished'), true);
     room.clearBots();
     bots.forget(room);
     c7bots.forget(room);
@@ -471,6 +498,13 @@ export function registerHandlers(
     // a game switched off by an admin: the one running finished, no new one starts
     if (!switches.enabled(kindOf(room))) throw new GameError(SWITCH_TEXT.disabled(kindOf(room)));
     const stake = room.config.stake;
+    // the settings Start was tapped with: a change while the checks below wait is refused
+    const tapped = JSON.stringify(room.config);
+    const sameSettings = () => {
+      if (JSON.stringify(room.config) !== tapped) throw new GameError('Settings changed, tap Start again');
+    };
+    const gameId = randomBytes(12).toString('hex');
+    let held = new Map<string, number>();
     if (stake > 0) {
       if (room.starting) throw new GameError('Already starting');
       const seated = room.players();
@@ -502,6 +536,24 @@ export function registerHandlers(
         }
         const now = room.players();
         if (now.length !== seated.length || now.some((m, i) => m !== seated[i])) throw new GameError('Players changed, tap Start again');
+        sameSettings();
+        // the stake leaves each account now and comes back with the result (or in full if the game stops)
+        if (hooks.holdStakes) {
+          const hold: StakeHold = { room: room.code, gameId, userIds: people.map((m) => m.userId!), amount: stake };
+          const unpaid = await hooks.holdStakes(hold);
+          if (unpaid.length > 0) {
+            const short = people.filter((m) => unpaid.includes(m.userId!));
+            throw new GameError(`Not enough coins for a ${formatCoins(stake)} stake: ${listNames(short)}`);
+          }
+          held = new Map(hold.userIds.map((id) => [id, stake]));
+          const after = room.players();
+          // someone left or the settings changed while the stakes were taken: they all go back
+          if (!rooms.isOpen(room) || after.length !== seated.length || after.some((m, i) => m !== seated[i]) || JSON.stringify(room.config) !== tapped) {
+            await hooks.releaseStakes?.(hold);
+            held = new Map();
+            throw new GameError(after.length !== seated.length ? 'Players changed, tap Start again' : 'Settings changed, tap Start again');
+          }
+        }
       } finally {
         room.starting = false;
       }
@@ -514,8 +566,15 @@ export function registerHandlers(
       } finally {
         room.starting = false;
       }
+      sameSettings();
     }
-    room.start(member.id);
+    try {
+      room.start(member.id, gameId, held);
+    } catch (err) {
+      // the game didn't start: the stakes taken go back
+      if (held.size > 0) void hooks.releaseStakes?.({ room: room.code, gameId, userIds: [...held.keys()], amount: stake }).catch((e: Error) => console.error('[escrow] could not give stakes back:', e.message));
+      throw err;
+    }
     const table = room.table!;
     if (hooks.gameStats) {
       const key = groupOf(room);
@@ -716,7 +775,7 @@ export function registerHandlers(
     /** a room this connection asked to watch, waiting for the host */
     let pendingIn: Room | null = null;
     // logged-in players always use their account name
-    const nameFrom = (p: Payload) => user?.displayName ?? parseName(p.name);
+    const nameFrom = (p: Payload) => user?.displayName ?? guestName(p.name);
     let seat: Seat | null = null;
 
     const detach = (): Room | null => {
@@ -778,6 +837,8 @@ export function registerHandlers(
           const log = fast ? moveHits : hits;
           while (log.length > 0 && now - log[0] > RATE_WINDOW_MS) log.shift();
           if (log.push(now) > (fast ?? RATE_MAX_EVENTS)) throw new GameError('Too fast, slow down');
+          // shutting down: the next server carries on from the final save
+          if (frozen) throw new GameError(SERVER_RESTART_TEXT.en);
           reply({ ok: true, ...((await handler(asPayload(raw))) ?? {}) });
         } catch (err) {
           if (!(err instanceof GameError)) console.error(`[${event}]`, err);
@@ -833,8 +894,10 @@ export function registerHandlers(
       const game = (p as { game?: unknown } | undefined)?.game;
       const kind: GameKind = typeof game === 'string' && GAME_CATALOG.some((g) => g.kind === game) ? (game as GameKind) : 'bluff';
       if (!switches.enabled(kind)) throw new GameError(SWITCH_TEXT.disabled(kind));
+      // the account is read first: nothing waits between letting other rooms go and taking this one (two tabs can't make two rooms)
+      const account = await accountOf(user);
       releaseOthers(null);
-      const next = rooms.create(name, await accountOf(user), ip);
+      const next = rooms.create(name, account, ip);
       if (kind !== 'bluff' || game === 'bluff') next.room.config = { ...next.room.config, game: kind };
       // an admin's option defaults for this game, checked like any lobby setting
       const defaults = switches.defaultsOf(kind);
@@ -853,8 +916,10 @@ export function registerHandlers(
 
     /** watch: sit out and watch (lobby); once a game is on, every join is a request to the host */
     const joinRoom = async (room: Room, name: string, watch: boolean) => {
-      releaseOthers(room);
+      // read before letting other rooms go, so another tab can't take a room in between
       const account = await accountOf(user);
+      if (!rooms.isOpen(room)) throw new GameError('Room not found');
+      releaseOthers(room);
       // a game is running: ask the host first; they answer from their requests list
       if (room.needsApproval) {
         room.requestWatch(name, account, socket.id, requestKey(name));
@@ -919,9 +984,10 @@ export function registerHandlers(
       await freshRoom(code);
       const room = rooms.get(code);
       if (seat?.room === room && room.members.includes(seat.member)) return { code: room.code, token: seat.member.token };
+      const account = await accountOf(user);
       releaseOthers(room);
       if (room.dropWatchRequests(socket.id)) pendingIn = null;
-      const next = { room, member: room.addMember(user.displayName, await accountOf(user), true) };
+      const next = { room, member: room.addMember(user.displayName, account, true) };
       attach(next);
       publish(room, [room.note('room', `${next.member.name} is watching`)]);
       return { code: room.code, token: next.member.token };
@@ -941,12 +1007,15 @@ export function registerHandlers(
     // mid-game this is a forfeit: the player loses and still pays a stake
     on('room:leave', () => {
       const { room, member } = current();
-      const inGame = room.phase === 'playing' && !!room.table?.order.includes(member.id);
+      // a player who already finished just leaves: no forfeit
+      const inGame = room.phase === 'playing' && !!room.table?.order.includes(member.id) && room.inPlay(member.id);
       if (inGame) hooks.gameStats?.forfeit(kindOf(room), 'left');
       const events = room.removeMember(member.id);
       detach();
       const note = room.note('room', inGame ? `${member.name} left the game` : `${member.name} left`);
       afterExit(room, events, [inGame ? { ...note, forfeit: { playerId: member.id, name: member.name, reason: 'left' } } : note]);
+      // a voter leaving may settle the remove vote
+      if (room.vote && rooms.isOpen(room) && room.hasPeople) settleVote(room);
     });
 
     on('room:cancelRequest', () => {
@@ -1022,7 +1091,7 @@ export function registerHandlers(
       const { room, member } = current();
       const wasPlaying = room.phase === 'playing';
       // staked and ranked tables: Stop from someone still playing is their forfeit, and the rest play on
-      if (wasPlaying && room.strict) {
+      if (wasPlaying && room.fairLocked) {
         if (!room.table!.order.includes(member.id) || !room.inPlay(member.id)) throw new GameError(STRICT_STOP_TEXT);
         afterMove(room, room.forfeit(member.id), [forfeitNote(room, member.id, member.name, 'stopped')]);
         return;
@@ -1135,9 +1204,12 @@ export function registerHandlers(
     // a seated player starts a vote to remove someone; their own yes counts
     on('room:voteRemove', (p) => {
       const { room, member } = current();
-      const target = room.startVote(member.id, parseMemberId(p.target), Date.now(), voteMs);
+      // the host's answer window scales with the vote's (tests run short votes)
+      const target = room.startVote(member.id, parseMemberId(p.target), Date.now(), voteMs, Math.round((REMOVE_VOTE.approveMs * voteMs) / REMOVE_VOTE.ms));
       armVote(room);
       publish(room, [voteNote(room, 'started', target, member.name)]);
+      // a lone voter's yes already asks the host
+      settleVote(room);
     });
 
     on('room:vote', (p) => {
@@ -1146,9 +1218,27 @@ export function registerHandlers(
       if (!settleVote(room)) broadcast(room);
     });
 
+    // the host removes (yes) or keeps (no) someone everyone voted to remove
+    on('room:voteApprove', (p) => {
+      const { room, member } = current();
+      const res = room.approveVote(member.id, parseFlag(p.yes, 'Answer'));
+      clearVoteTimer(room);
+      const byName = room.members.find((m) => m.id === res.by)?.name ?? 'Someone';
+      if (res.outcome === 'passed') voteOut(room, res.target, byName);
+      else publish(room, [voteNote(room, 'declined', res.target, byName)]);
+    });
+
+    // host lets watchers chat and talk, or mutes them; any time
+    on('room:watchTalk', (p) => {
+      const { room, member } = current();
+      const talk = parseFlag(p.on, 'Watchers can talk');
+      if (!room.setWatchTalk(member.id, talk)) return broadcast(room);
+      publish(room, [room.note('room', talk ? WATCH_TALK_TEXT.on(member.name) : WATCH_TALK_TEXT.off(member.name))]);
+    });
+
     on('room:kick', (p) => {
       const { room, member } = current();
-      const { kicked, events } = room.kick(member.id, parseMemberId(p.memberId));
+      const { kicked, events } = room.hostKick(member.id, parseMemberId(p.memberId));
       if (kicked.socketId) {
         const target = io.sockets.sockets.get(kicked.socketId);
         target?.leave(room.code);
@@ -1170,7 +1260,7 @@ export function registerHandlers(
       for (const [k, at] of invitedAt) if (now - at >= INVITE_GAP_MS) invitedAt.delete(k);
       const pair = `${user.id}:${friendId}`;
       if (invitedAt.has(pair)) throw new GameError('You just invited them. Try again in a few seconds');
-      const invite: InviteEvent = { fromId: user.id, fromName: user.displayName, code: room.code };
+      const invite: InviteEvent = { fromId: user.id, fromName: user.displayName, code: room.code, game: room.config.game };
       const sockets = presence.socketsOf(friendId);
       if (sockets.length > 0) {
         // the host's invite to a locked room carries the PIN (never in a push notification)
@@ -1285,6 +1375,7 @@ export function registerHandlers(
       const { room, member } = current();
       const { kind, index, on } = parseChat(p, room.config.game);
       if (!switches.chat().quick) throw new GameError(SWITCH_TEXT.quickChat);
+      room.assertCanTalk(member.id);
       io.to(room.code).emit('chat', room.chat(member.id, kind, index, on));
       // Quick Chat lines go into the room's chat list too
       if (kind === 'message' && !on) io.to(room.code).emit('room:msg', room.addMessage(member.id, chatSetOf(room.config.game).messages[index], true));
@@ -1294,7 +1385,9 @@ export function registerHandlers(
     on('room:say', (p) => {
       const { room, member } = current();
       if (!switches.chat().room) throw new GameError(SWITCH_TEXT.roomChat);
-      io.to(room.code).emit('room:msg', room.addMessage(member.id, parseRoomText(p.text), false));
+      room.assertCanTalk(member.id);
+      // blocked words show as *** for everyone, and are kept that way
+      io.to(room.code).emit('room:msg', room.addMessage(member.id, switches.words.mask(parseRoomText(p.text)), false));
     });
 
     // the room's whole chat list, for someone who just came in or reconnected
@@ -1307,6 +1400,7 @@ export function registerHandlers(
     on('chat:throw', (p) => {
       const { room, member } = current();
       const { to, index } = parseThrow(p);
+      room.assertCanTalk(member.id);
       io.to(room.code).emit('throw', room.throwAt(member.id, to, index));
     });
 
@@ -1316,6 +1410,7 @@ export function registerHandlers(
       const live = parseFlag(p.on, 'Live voice');
       // whether their mic is on, so everyone's seat shows it (older apps don't say: off)
       const mic = p.mic === undefined ? false : parseFlag(p.mic, 'Mic');
+      if (live && switches.chat().voice === false) throw new GameError(SWITCH_TEXT.voice);
       room.setLive(member.id, live, mic);
       broadcast(room);
       const join: LiveVoiceJoin = { iceServers: live ? RTC_ICE_SERVERS : [] };
@@ -1326,6 +1421,7 @@ export function registerHandlers(
     on('rtc:signal', (p) => {
       const { room, member } = current();
       const { to, sdp } = parseRtcSignal(p);
+      if (switches.chat().voice === false) throw new GameError(SWITCH_TEXT.voice);
       if (!room.isLive(member.id)) throw new GameError('Turn live voice on first');
       const target = room.members.find((m) => m.id === to);
       if (!target?.socketId || !room.isLive(to)) throw new GameError('They left live voice');
@@ -1338,6 +1434,8 @@ export function registerHandlers(
       if (!user) throw new GameError('Log in to send coins');
       if (!hooks.giftCoins || !hooks.areFriends) throw new GameError('Coins are not available on this server');
       const amount = parseGift(p.amount);
+      // coins stay put while the sender plays a staked game
+      if (rooms.inStakedGame(user.id)) throw new GameError(STAKED_GAME_TEXT);
       let friendId: string;
       if (p.memberId !== undefined) {
         const target = current().room.members.find((m) => m.id === parseMemberId(p.memberId));
@@ -1385,7 +1483,8 @@ export function registerHandlers(
       else connections.delete(ip);
       if (pendingIn?.dropWatchRequests(socket.id)) broadcast(pendingIn);
       const room = detach();
-      if (room) broadcast(room);
+      // a voter going offline may settle the remove vote
+      if (room && !settleVote(room)) broadcast(room);
     };
   });
 
@@ -1396,9 +1495,19 @@ export function registerHandlers(
       console.error('[sweep]', err);
     }
   }, SWEEP_EVERY_MS);
-  const sweep = () => {
-    for (const room of rooms.sweep()) safe(room, 'sweep', () => broadcast(room));
-    const now = Date.now();
+  /** a room dropped mid-game by the idle sweep: saved as ended early (held stakes go back) and its timers let go */
+  const sweptMidGame = (room: Room) => {
+    let record: GameRecord | null = null;
+    try {
+      record = room.snapshot('ended_early');
+    } catch {
+      // nothing worth saving
+    }
+    forgetGame(room);
+    if (record) saveGame(room, record, true);
+  };
+  const sweep = (now = Date.now()) => {
+    for (const room of rooms.sweep(now, sweptMidGame)) safe(room, 'sweep', () => broadcast(room));
     for (const [id, at] of wentOffline) if (now - at > OFFLINE_MEMORY_MS) wentOffline.delete(id);
     bots.prune();
     c7bots.prune();
@@ -1430,6 +1539,11 @@ export function registerHandlers(
       guard.stop();
       unhook();
     },
+    freeze: () => {
+      frozen = true;
+      for (const room of rooms.all()) freezeRoom(room);
+    },
+    sweep: (now?: number) => sweep(now),
     restarting: () => {
       const msg: ServerRestarting = { at: Date.now(), text: SERVER_RESTART_TEXT.en };
       io.emit('server:restarting', msg);
@@ -1452,7 +1566,16 @@ export function registerHandlers(
       member.back = look.back;
       member.table = look.table;
       if (look.shop) member.shop = look.shop;
+      if (look.name) member.name = look.name;
       broadcast(room);
+    },
+    /** the admin turned live voice off for the whole app: every room drops it at once */
+    voiceOff: () => {
+      for (const room of rooms.all()) {
+        const live = room.members.filter((m) => room.isLive(m.id));
+        for (const m of room.members) room.dropLive(m.id);
+        if (live.length > 0) broadcast(room);
+      }
     },
   };
 }

@@ -90,8 +90,10 @@ export const DAILY_GAME_REWARDS: readonly { games: number; coins: number }[] = [
   { games: 50, coins: 5_000 },
 ];
 
-/** shorter games don't count towards the daily rewards, so quick games can't farm coins */
-export const MIN_REWARD_GAME_SEC = 60;
+/** shorter games don't count towards the daily rewards, missions, league, rivals or ranked, so quick games can't farm coins */
+export const MIN_REWARD_GAME_SEC = 15;
+/** the same rule in words, for the apps' texts */
+export const MIN_REWARD_GAME_LABEL = '15 seconds';
 
 /** most peeks a room can allow per player per game */
 export const MAX_PEEKS = 3;
@@ -104,7 +106,7 @@ export const SHIELD_MAX_CARDS = 2;
 export const BET_STEPS = [50, 100, 250, 500, 1_000, 5_000, 10_000, 50_000, 100_000, 500_000] as const;
 
 /** which game a room plays */
-export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt';
+export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt' | 'sikka' | 'goti' | 'kanche';
 
 /** how well Bluff bots play; the host picks it in the lobby (Crazy 7 bots always play their best) */
 export const BOT_LEVELS = ['normal', 'hard', 'expert'] as const;
@@ -115,12 +117,19 @@ export const BOT_LEVEL_NAMES: Record<BotLevel, string> = { normal: 'Normal', har
 /** with bots at the table the stake can be at most this, by bot level (bots have no coins of their own): Normal bots play only free games */
 export const BOT_STAKE_CAPS: Record<BotLevel, number> = { normal: 0, hard: 100, expert: 1_000 };
 
-/** the bot level that sets a table's stake cap: Crazy 7 bots always play their best, so they count as expert */
-export const stakeLevelOf = (config: { game?: GameKind; botLevel?: BotLevel }): BotLevel =>
-  config.game === 'crazy7' || config.game === 'rang' ? 'expert' : (config.botLevel ?? 'expert');
+/** chess bots' strength is opts.level (1–8): levels 1–3 count as Normal, 4–5 as Hard, 6+ as Expert */
+export const chessBotStakeLevel = (level: number): BotLevel => (level <= 3 ? 'normal' : level <= 5 ? 'hard' : 'expert');
+
+/** the bot level that sets a table's stake cap: Crazy 7 bots always play their best, so they count as expert; chess goes by opts.level (default 3) */
+export const stakeLevelOf = (config: { game?: GameKind; botLevel?: BotLevel; opts?: Record<string, string | number | boolean> }): BotLevel =>
+  config.game === 'crazy7' || config.game === 'rang'
+    ? 'expert'
+    : config.game === 'chess'
+      ? chessBotStakeLevel(Number(config.opts?.level ?? 3) || 3)
+      : (config.botLevel ?? 'expert');
 
 /** the most a table with bots may stake */
-export const botStakeCap = (config: { game?: GameKind; botLevel?: BotLevel }): number => BOT_STAKE_CAPS[stakeLevelOf(config)] ?? BOT_STAKE_CAPS.expert;
+export const botStakeCap = (config: { game?: GameKind; botLevel?: BotLevel; opts?: Record<string, string | number | boolean> }): number => BOT_STAKE_CAPS[stakeLevelOf(config)] ?? BOT_STAKE_CAPS.expert;
 
 /** Crazy 7: cards dealt to each player */
 export const CRAZY7_HAND_SIZES = [5, 7] as const;
@@ -855,6 +864,78 @@ export const WORDHUNT_CHAT: ChatSet = spokenSet(
   ],
 );
 
+export const SIKKA_CHAT: ChatSet = spokenSet(
+  ['🪙', '🟡', '🔥', '😱', '🤔', '😭', '😂', '👏'],
+  [
+    ['Line ban gayi! 🏆', 'लाइन बन गई!', 'excited'],
+    ['Upar wala khaana mat do 🙏', 'ऊपर वाला खाना मत दो!', 'plead'],
+    ['Rok diya! 🛑', 'रोक दिया!', 'cheeky'],
+    ['Teen ho gaye 👀', 'तीन हो गए!', 'calm'],
+    ['Do taraf se khatra 🔥', 'दो तरफ़ से ख़तरा!', 'excited'],
+    ['Beech ka khaana mera 😎', 'बीच का खाना मेरा!', 'cheeky'],
+    ['Tirchhi line! ↗️', 'तिरछी लाइन!', 'happy'],
+    ['Yeh toh dekha hi nahi 😭', 'यह तो देखा ही नहीं!', 'sad'],
+    ['Sikka gira diya 🪙', 'सिक्का गिरा दिया!', 'calm'],
+    ['Soch ke giraao 🧠', 'सोच के गिराओ!', 'calm'],
+    ['Jaldi chalo ⏰', 'जल्दी चलो!', 'calm'],
+    ['Phans gaye 😈', 'फँस गए!', 'cheeky'],
+    ['Bach gaya! 😅', 'बच गया!', 'happy'],
+    ['Jodi zindabad 🤝', 'जोड़ी ज़िंदाबाद!', 'happy'],
+    ['Nice move! 👏', 'नाइस मूव!', 'happy'],
+    ['Main aage hoon 🏆', 'मैं आगे हूँ!', 'excited'],
+    ['GG 🎉', 'जी जी! अच्छा खेले!', 'happy'],
+    ['Ek aur game! 🔁', 'एक और गेम!', 'excited'],
+  ],
+);
+
+export const GOTI_CHAT: ChatSet = spokenSet(
+  ['⚪', '⚫', '👑', '🔥', '😱', '🤔', '😭', '👏'],
+  [
+    ['Kood gaya! 🦘', 'कूद गया!', 'excited'],
+    ['Do ek saath! 🔥', 'दो एक साथ!', 'excited'],
+    ['Raja ban gaya 👑', 'राजा बन गया!', 'happy'],
+    ['Khaana padega 😈', 'खाना पड़ेगा!', 'cheeky'],
+    ['Jaal bichha diya 🕸️', 'जाल बिछा दिया!', 'cheeky'],
+    ['Meri goti mat khao 🙏', 'मेरी गोटी मत खाओ!', 'plead'],
+    ['Yeh toh dekha hi nahi 😭', 'यह तो देखा ही नहीं!', 'sad'],
+    ['Peeche se bhi kaat sakte hain 👀', 'पीछे से भी काट सकते हैं!', 'calm'],
+    ['Draw karein? 🤝', 'ड्रॉ करें?', 'calm'],
+    ['Abhi nahi, khelte hain 😎', 'अभी नहीं, खेलते हैं!', 'cheeky'],
+    ['Soch ke chalo 🧠', 'सोच के चलो!', 'calm'],
+    ['Jaldi chalo ⏰', 'जल्दी चलो!', 'calm'],
+    ['Phans gaye 😈', 'फँस गए!', 'cheeky'],
+    ['Bach gaya! 😅', 'बच गया!', 'happy'],
+    ['Nice move! 👏', 'नाइस मूव!', 'happy'],
+    ['Main aage hoon 🏆', 'मैं आगे हूँ!', 'excited'],
+    ['GG 🎉', 'जी जी! अच्छा खेले!', 'happy'],
+    ['Ek aur game! 🔁', 'एक और गेम!', 'excited'],
+  ],
+);
+
+export const KANCHE_CHAT: ChatSet = spokenSet(
+  ['🔮', '🟢', '🔥', '😱', '🤔', '😭', '😂', '🎁'],
+  [
+    ['Jam gaya! 🔒', 'जम गया!', 'excited'],
+    ['Gift ke liye thanks 🎁', 'गिफ़्ट के लिए थैंक्स!', 'cheeky'],
+    ['Arre, gift de diya 🤦', 'अरे, गिफ़्ट दे दिया!', 'sad'],
+    ['Khatra! Mat jhukao 🙏', 'ख़तरा! मत झुकाओ!', 'plead'],
+    ['Rasta band kar diya 🛑', 'रास्ता बंद कर दिया!', 'cheeky'],
+    ['Kaunsi taraf jhukaun? 🤔', 'कौन सी तरफ़ झुकाऊँ?', 'calm'],
+    ['Kanche lud gaye 😂', 'कंचे लुढ़क गए!', 'happy'],
+    ['Do group ek saath! 🔥', 'दो ग्रुप एक साथ!', 'excited'],
+    ['Yeh toh dekha hi nahi 😭', 'यह तो देखा ही नहीं!', 'sad'],
+    ['Aakhri chakkar! ⏳', 'आख़िरी चक्कर!', 'excited'],
+    ['Soch ke jhukao 🧠', 'सोच के झुकाओ!', 'calm'],
+    ['Jaldi chalo ⏰', 'जल्दी चलो!', 'calm'],
+    ['Phans gaye 😈', 'फँस गए!', 'cheeky'],
+    ['Bach gaya! 😅', 'बच गया!', 'happy'],
+    ['Nice move! 👏', 'नाइस मूव!', 'happy'],
+    ['Main aage hoon 🏆', 'मैं आगे हूँ!', 'excited'],
+    ['GG 🎉', 'जी जी! अच्छा खेले!', 'happy'],
+    ['Ek aur game! 🔁', 'एक और गेम!', 'excited'],
+  ],
+);
+
 export const CRAZY7_CHAT: ChatSet = {
   reactions: ['7️⃣', '🃏', '😈', '😭', '🔥', '😱', '😂', '👏'],
   messages: [
@@ -926,6 +1007,9 @@ const CHAT_SETS: Record<GameKind, ChatSet> = {
   gomoku: GOMOKU_CHAT,
   uttt: UTTT_CHAT,
   wordhunt: WORDHUNT_CHAT,
+  sikka: SIKKA_CHAT,
+  goti: GOTI_CHAT,
+  kanche: KANCHE_CHAT,
 };
 
 /** the emoji and quick lines a table uses (no game yet: Bluff's) */
@@ -934,7 +1018,7 @@ export function chatSetOf(game: GameKind | undefined | null): ChatSet {
 }
 
 /** quick lines are spoken aloud at these tables (no announcer there, so the voice is free); each has voice lines */
-const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt'];
+const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche'];
 export const speaksQuickChat = (game: GameKind | undefined | null): boolean => !!game && SPOKEN_GAMES.includes(game);
 
 export type ChatKind = 'reaction' | 'message';
@@ -1175,6 +1259,10 @@ export interface WatcherView {
   level: number | null;
   /** chose to watch, rather than waiting for a free seat */
   byChoice: boolean;
+  /** in live voice (watchers may talk while RoomView.watchTalk is on); missing from older servers: false */
+  live?: boolean;
+  /** in live voice with the mic on */
+  mic?: boolean;
 }
 
 /** sent only to watchers: every hand and the real cards of the last play */
@@ -1379,7 +1467,16 @@ export interface RoomView {
   pin?: string | null;
   /** the remove vote running now; null when none (missing from older servers) */
   vote?: RemoveVoteView | null;
+  /** watchers may type in room chat, send quick chat and emoji, and talk in live voice; the host turns it off or on any time with room:watchTalk (default on; missing from older servers: chat only, no voice) */
+  watchTalk?: boolean;
 }
+
+/** room notes and refusals for the host's watcher talk switch */
+export const WATCH_TALK_TEXT = {
+  on: (host: string) => `🗣️ ${host} let watchers talk`,
+  off: (host: string) => `🤐 ${host} muted watchers`,
+  refused: 'The host muted watchers',
+} as const;
 
 export type Role = 'user' | 'admin';
 
@@ -1854,6 +1951,25 @@ export interface GameSummary {
   hasReplay?: boolean;
 }
 
+/** saved games are cleared after this many days (stats and totals on the account stay) */
+export const GAME_HISTORY_DAYS = 30;
+/** games per page in the game history lists */
+export const GAME_PAGE_SIZE = 10;
+
+/** one page of a player's saved games, newest first (GET /api/me/games, /api/admin/users/:id/games) */
+export interface GamePage {
+  games: GameSummary[];
+  /** saved games matching the filter */
+  total: number;
+  /** the page sent, 1 = newest; lowered to the last page when older games were cleared meanwhile */
+  page: number;
+  size: number;
+  /** the filter used, null = every game */
+  game: GameKind | null;
+  /** saved games per game (whatever the filter), most first */
+  byGame: { game: GameKind; count: number }[];
+}
+
 /** extra numbers for the player's own profile page */
 export interface ProfileOverview {
   /** place by coins among all accounts, 1 = most coins */
@@ -1870,9 +1986,72 @@ export interface ProfileOverview {
 export interface AdminUser extends PublicUser {
   lastLoginAt: string | null;
   blocked: boolean;
+  /** a forgot-password reset code is on until then (ISO); null or missing: off */
+  resetCodeUntil?: string | null;
+  /** the account was deleted by an admin (personal data erased, login blocked) */
+  deleted?: boolean;
 }
 
-export type AuditAction = 'coins' | 'make_admin' | 'update' | 'password' | 'gift' | 'settings' | 'shop';
+export type AuditAction = 'coins' | 'make_admin' | 'update' | 'password' | 'gift' | 'settings' | 'shop' | 'friends' | 'delete';
+
+/** forgot password: an admin turns a 6-digit code on for one account; it lasts `hours`, and `tries` wrong codes end it */
+export const RESET_CODE = { digits: 6, hours: 24, tries: 5 } as const;
+
+/** POST /api/admin/users/:id/reset-code body: on makes a new code (any old one ends), off deletes it */
+export interface AdminResetCodeBody {
+  on: boolean;
+}
+
+/** POST /api/admin/users/:id/reset-code answer: the code is shown once, to send on WhatsApp; both null when turned off */
+export interface AdminResetCodeResponse {
+  code: string | null;
+  until: string | null;
+}
+
+/** POST /api/auth/reset body (rate limited like login); success answers AuthResponse (logged in) */
+export interface ResetPasswordBody {
+  username: string;
+  code: string;
+  password: string;
+}
+
+/** forgot-password texts; errors never tell whether the username exists or has a code */
+export const RESET_TEXT = {
+  wrong: 'Wrong username or code',
+  audit: 'Password reset with an admin code',
+  made: (until: string) => `Reset code made, valid until ${until}`,
+  off: 'Reset code turned off',
+  adminOnly: "Admins can't use reset codes",
+} as const;
+
+/** POST /api/admin/users/:id body extra: lockName with a new displayName holds it for NAME_CHANGE_DAYS (the player can't change it back) */
+export interface AdminUserChangeBody {
+  displayName?: string;
+  username?: string;
+  role?: Role;
+  blocked?: boolean;
+  lockName?: boolean;
+}
+
+/** POST /api/admin/users/:id answer; warning when the new name has a blocked word (an admin rename is never refused for it) */
+export interface AdminUserChangeResponse {
+  user: AdminUser;
+  warning?: string;
+}
+
+/** POST /api/admin/users/:id/delete body: the account's current username, typed to confirm */
+export interface AdminDeleteBody {
+  confirm: string;
+}
+
+/** a deleted account: username deleted_<last 6 of its id>, this display name */
+export const DELETED_NAME = 'Deleted player';
+export const DELETE_TEXT = {
+  confirm: 'Type the username to confirm',
+  self: "You can't delete your own account",
+  admin: "Admin accounts can't be deleted. Make them a player first",
+  audit: 'Account deleted, personal data erased',
+} as const;
 
 /** after a player changes their own display name, the next change waits this long */
 export const NAME_CHANGE_DAYS = 60;
@@ -1907,6 +2086,8 @@ export interface AppSettings {
   maintenance: AppMaintenance;
   /** room chat, quick chat and private messages on or off (missing in older documents: all on) */
   chat: AppChat;
+  /** blocked words for names, room chat and DMs (admin only, never in PublicSettings; missing: none) */
+  blockedWords?: string[];
   /** the admin who last changed it, and when; null if never changed */
   updatedBy: string | null;
   updatedAt: string | null;
@@ -1933,6 +2114,8 @@ export const HISTORY_PAGE_SIZE = 10;
 export interface AdminUserDetail {
   user: AdminUser;
   games: GameSummary[];
+  /** first page of saved games with the totals for paging (older servers leave it out) */
+  gamePage?: GamePage;
   /** first page of admin changes, newest first */
   history: AuditEntry[];
   /** all admin changes, for the page count */
@@ -2116,9 +2299,21 @@ export interface AdminRemoveBody {
 /** room:kicked payload: by the host, a vote, or an admin (closed the room or removed this player) */
 export interface RoomKickedEvent {
   code: string;
+  /** removed by a remove vote */
   vote?: boolean;
+  /** vote: minutes before they may join this room again (REMOVE_VOTE.banMs) */
+  banMin?: number;
+  /** vote mid-game on a casual table: counted as their forfeit (staked and ranked tables: a plain kick, nothing paid) */
+  forfeit?: boolean;
   admin?: 'closed' | 'removed';
 }
+
+/** what a removed player is told (apps add the Hindi) */
+export const KICKED_TEXT = {
+  host: (code: string) => `You were removed from room ${code} by the host`,
+  vote: (code: string, min: number) => `The room voted you out of room ${code}. You can come back in ${min} minutes`,
+  forfeit: 'It counts as a forfeit in this game',
+} as const;
 
 /** what players see when an admin closes their room or removes them */
 export const ADMIN_ROOM_TEXT = {
@@ -2128,6 +2323,29 @@ export const ADMIN_ROOM_TEXT = {
 
 /** the admin Rooms list reads the server again this often while open */
 export const ADMIN_ROOMS_REFRESH_MS = 10_000;
+
+/** one person on an account's friend list, as an admin sees it */
+export interface AdminFriend {
+  id: string;
+  username: string;
+  displayName: string;
+  avatar: string | null;
+  /** when the request was sent or the friendship accepted (ISO) */
+  since: string | null;
+}
+
+/** GET /api/admin/users/:id/friends: friends, open requests both ways, and the friend bans */
+export interface AdminFriendsResponse {
+  friends: AdminFriend[];
+  /** requests waiting for this account to answer */
+  incoming: AdminFriend[];
+  /** requests this account sent */
+  outgoing: AdminFriend[];
+  /** people this account may never be friends with (set by an admin, both ways) */
+  blocked: AdminFriend[];
+  /** true: this account can't send or accept any friend request (friends it already has stay) */
+  friendBan: boolean;
+}
 
 export interface FriendView {
   id: string;
@@ -2204,6 +2422,8 @@ export interface InviteEvent {
   fromId: string;
   fromName: string;
   code: string;
+  /** the room's game, so the invite and its notification can name it (missing from older servers) */
+  game?: GameKind;
   /** the host invited to a room locked with a PIN: the PIN, so the friend joins in one tap (missing otherwise) */
   pin?: string;
 }
@@ -2260,10 +2480,13 @@ export const PIN_TEXT = {
   locked: 'Too many wrong PINs. Try again in 10 minutes',
 } as const;
 
-/** remove vote: open for ms, needs minPeople people in the room, the same target waits cooldownMs, a removed player stays out banMs */
-export const REMOVE_VOTE = { ms: 30_000, minPeople: 3, cooldownMs: 2 * 60_000, banMs: 10 * 60_000 } as const;
+/**
+ * remove vote: open for ms, the host can be voted out only with minPeople or more seated people, the same target waits cooldownMs, a removed player stays out banMs;
+ * once every voter said yes to remove a non-host, the host has approveMs to approve (no answer: not removed)
+ */
+export const REMOVE_VOTE = { ms: 30_000, approveMs: 30_000, minPeople: 3, cooldownMs: 2 * 60_000, banMs: 10 * 60_000 } as const;
 
-/** the remove vote running in the room (RoomView.vote) */
+/** the remove vote running in the room (RoomView.vote); voters are seated, connected people (never watchers, bots or the target) */
 export interface RemoveVoteView {
   /** member id of the player who may be removed */
   target: string;
@@ -2271,17 +2494,22 @@ export interface RemoveVoteView {
   by: string;
   yes: number;
   no: number;
-  /** yes votes needed: more than half of the eligible voters (connected people other than the target), and at least 2 */
+  /** yes votes needed: every voter (a non-host target: every voter but the host; the host as target: every other seated person) */
   needed: number;
-  /** server time the vote fails if it hasn't passed */
+  /** server time the vote (or, while awaitingHost, the host's answer) runs out */
   endsAt: number;
-  /** I may vote: a connected person here who isn't the target */
+  /** I may vote: seated, connected, not the target (and not the host when the target isn't the host) */
   canVote: boolean;
   /** my vote so far; null when I haven't voted */
   myVote: boolean | null;
+  /** everyone said yes; the host now approves or declines with room:voteApprove before endsAt (missing from older servers: false) */
+  awaitingHost?: boolean;
+  /** the target is the host: passes on every other seated person's yes, then the host role moves on (missing from older servers: false) */
+  hostTarget?: boolean;
 }
 
-export type VoteOutcome = 'started' | 'passed' | 'failed';
+/** started, passed (removed), failed (a no or time up), approve (all said yes, waiting for the host), declined (the host said no or didn't answer) */
+export type VoteOutcome = 'started' | 'passed' | 'failed' | 'approve' | 'declined';
 
 export interface VoteNote {
   outcome: VoteOutcome;
@@ -2296,7 +2524,29 @@ export const VOTE_TEXT: Record<VoteOutcome, { en: (target: string, by: string) =
   started: { en: (t, b) => `${b} started a vote to remove ${t}`, hi: (t, b) => `${b} ne ${t} ko hatane ke liye vote shuru kiya` },
   passed: { en: (t) => `The vote passed: ${t} was removed`, hi: (t) => `Vote pass hua: ${t} ko hata diya gaya` },
   failed: { en: (t) => `The vote to remove ${t} failed`, hi: (t) => `${t} ko hatane ka vote fail hua` },
+  approve: { en: (t) => `Everyone voted to remove ${t}. Waiting for the host`, hi: (t) => `Sabne ${t} ko hatane ka vote diya. Host ka intezaar` },
+  declined: { en: (t) => `The host kept ${t} in the room`, hi: (t) => `Host ne ${t} ko room mein rakha` },
 };
+
+/** remove vote and host kick refusals (GameError texts) */
+export const VOTE_ERROR_TEXT = {
+  hostStarts: "You're the host. Use Remove instead",
+  watcher: 'Only players can start a vote',
+  watcherVote: 'Only players can vote',
+  hostTwo: 'The host can be voted out only when 3 or more people are playing',
+  notWaiting: 'No vote is waiting for you',
+  strictKick: "On staked and ranked tables the host can't remove a player mid-game",
+} as const;
+
+/** may I start a remove vote on targetId (the server checks again): I'm seated and not the host, the target is another person, none running; the host only with minPeople+ seated people */
+export function canStartRemoveVote(view: Pick<RoomView, 'meId' | 'hostId' | 'players' | 'watchers' | 'vote'>, targetId: string): boolean {
+  if (view.vote || targetId === view.meId || view.meId === view.hostId) return false;
+  const seated = view.players.filter((p) => !p.bot);
+  if (!seated.some((p) => p.id === view.meId)) return false;
+  const target = view.players.find((p) => p.id === targetId) ?? view.watchers.find((w) => w.id === targetId);
+  if (!target || ('bot' in target && target.bot)) return false;
+  return targetId !== view.hostId || seated.length >= REMOVE_VOTE.minPeople;
+}
 
 /** saved room settings per account: at most PRESETS_PER_GAME per game, names up to PRESET_NAME_MAX characters */
 export const PRESETS_PER_GAME = 5;
@@ -2650,7 +2900,7 @@ export interface RoomMessage {
 export const APP_NAME = 'Game Baithak';
 
 /** games built on the game registry (one folder per game on each side); Bluff, Crazy 7 and Rang are wired by hand */
-export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt'] as const;
+export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche'] as const;
 export type PluggedKind = (typeof PLUGGED_GAMES)[number];
 export const isPlugged = (k: GameKind | undefined | null): k is PluggedKind => (PLUGGED_GAMES as readonly string[]).includes(k ?? '');
 
@@ -2813,6 +3063,31 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'time', label: 'Time', default: 5, when: { id: 'mode', value: 'timed' }, choices: [{ value: 5, label: '5 min' }, { value: 10, label: '10 min' }] },
       { id: 'joda', label: 'Joda', default: false, choices: [{ value: false, label: 'Off', hint: 'Two gotis on one square can still be cut' }, { value: true, label: 'On', hint: "Two of one colour on a square can't be cut" }] },
     ] },
+  { kind: 'sikka', name: 'Sikka Line', emoji: '🪙', tagline: 'Drop coins, line them up before anyone else', category: 'board', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#ffb300', '#1565c0'],
+    options: [
+      { id: 'line', label: 'Line', default: 4, choices: [{ value: 4, label: '4 in a row' }, { value: 5, label: '5 in a row', hint: 'Bigger board, longer game' }] },
+      { id: 'board', label: 'Board', default: 'auto', choices: [{ value: 'auto', label: 'Auto', hint: 'Sized for the players and the line' }, { value: 'big', label: 'Bigger', hint: 'One size up' }] },
+    ] },
+  { kind: 'goti', name: 'Goti Kood', emoji: '🏁', tagline: 'Jump, capture, crown your kings', category: 'board', minPlayers: 2, maxPlayers: 2, teams: false, bots: true, isNew: true, colors: ['#8d6e63', '#212121'],
+    options: [
+      { id: 'style', label: 'Style', default: 'classic', choices: [
+        { value: 'classic', label: 'Classic 8 × 8', hint: 'Men move and capture forward, kings one step' },
+        { value: 'russian', label: 'Russian 8 × 8', hint: 'Men capture backward, flying kings' },
+        { value: 'international', label: 'International 10 × 10', hint: '20 each, take the most you can' },
+      ] },
+      { id: 'force', label: 'Must capture', default: true, choices: [{ value: true, label: 'Yes', hint: 'A capture must be taken' }, { value: false, label: 'No', hint: 'You may make a quiet move instead' }] },
+      { id: 'color', label: 'Host plays', default: 'random', choices: [{ value: 'random', label: 'Random' }, { value: 'white', label: 'White', hint: 'White moves first' }, { value: 'black', label: 'Black' }] },
+    ] },
+  { kind: 'kanche', name: 'Kanche Jhatka', emoji: '🔮', tagline: 'Drop a marble, tilt the tray, lock your colour', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#7c4dff', '#00bfa5'],
+    options: [
+      { id: 'tray', label: 'Tray', default: 7, choices: [{ value: 6, label: 'Small 6 × 6' }, { value: 7, label: 'Classic 7 × 7' }, { value: 8, label: 'Big 8 × 8' }] },
+      { id: 'pillars', label: 'Pillars', default: true, choices: [{ value: true, label: 'On', hint: 'Stone pillars stop marbles mid-tray' }, { value: false, label: 'Off', hint: 'An empty tray, wilder rolls' }] },
+      { id: 'lockSize', label: 'Lock size', default: 'auto', choices: [{ value: 'auto', label: 'Auto', hint: '4 with 2 players, 3 with 3 or 4' }, { value: 3, label: '3 touching' }, { value: 4, label: '4 touching' }] },
+      { id: 'grow', label: 'Grow rule', default: 'touch', choices: [{ value: 'touch', label: 'Touch', hint: 'One loose marble joins your locked group' }, { value: 'pair', label: 'Pair', hint: 'It takes 2 loose marbles together' }] },
+      { id: 'marbles', label: 'Marbles', default: 'auto', choices: [{ value: 'fewer', label: 'Fewer', hint: '2 less each' }, { value: 'auto', label: 'Auto' }, { value: 'more', label: 'More', hint: '2 more each' }] },
+      { id: 'preview', label: 'Tilt preview', default: true, choices: [{ value: true, label: 'On', hint: 'Ghost marbles and gift warning' }, { value: false, label: 'Off', hint: 'See the roll in your head' }] },
+      { id: 'glow', label: 'Khatra glow', default: true, choices: [{ value: true, label: 'On', hint: 'Marbles one tilt from locking glow' }, { value: false, label: 'Off' }] },
+    ] },
   { kind: 'snakes', name: 'Saanp Seedhi', emoji: '🐍', tagline: 'Climb the ladders, dodge the snakes', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#43a047', '#f9a825'],
     options: [
       { id: 'exact', label: 'Finish', default: true, choices: [{ value: true, label: 'Exact roll', hint: 'Land on 100 exactly or bounce back' }, { value: false, label: 'Any roll', hint: 'Reach 100 or more' }] },
@@ -2895,7 +3170,10 @@ export type PluggedView =
   | { kind: 'seabattle'; seabattle: SeaView }
   | { kind: 'gomoku'; gomoku: GomokuView }
   | { kind: 'uttt'; uttt: UtttView }
-  | { kind: 'wordhunt'; wordhunt: WordHuntView };
+  | { kind: 'wordhunt'; wordhunt: WordHuntView }
+  | { kind: 'sikka'; sikka: SikkaView }
+  | { kind: 'goti'; goti: GotiView }
+  | { kind: 'kanche'; kanche: KancheView };
 
 /** a registry game's move, sent with game:move */
 export type PluggedMove =
@@ -2913,7 +3191,10 @@ export type PluggedMove =
   | { kind: 'seabattle'; move: SeaMoveInput }
   | { kind: 'gomoku'; move: GomokuMoveInput }
   | { kind: 'uttt'; move: UtttMoveInput }
-  | { kind: 'wordhunt'; move: WordHuntMoveInput };
+  | { kind: 'wordhunt'; move: WordHuntMoveInput }
+  | { kind: 'sikka'; move: SikkaMoveInput }
+  | { kind: 'goti'; move: GotiMoveInput }
+  | { kind: 'kanche'; move: KancheMoveInput };
 
 /** per-account numbers for one game (stats.perGame[kind]); counters are the game's own (Ludo: kills, home, sixes, killed) */
 export type GameTally = { played: number; wins: number } & Partial<Record<string, number>>;
@@ -4189,7 +4470,18 @@ export interface AppChat {
   quick: boolean;
   /** private messages between friends */
   dm: boolean;
+  /** live voice in rooms (voice:live, rtc:signal); missing: on. Off: the server refuses voice and apps hide the voice buttons */
+  voice?: boolean;
 }
+
+/** blocked words: at most BLOCKED_WORDS_MAX, each 2 to BLOCKED_WORD_LEN characters; only admins ever see the list */
+export const BLOCKED_WORDS_MAX = 300;
+export const BLOCKED_WORD_LEN = 30;
+/** a blocked word in chat or a DM is shown as this */
+export const BLOCKED_MASK = '***';
+/** a name with a blocked word: refused for players and guests, a warning for admins */
+export const BLOCKED_NAME_TEXT = 'Pick another name';
+export const BLOCKED_NAME_WARNING = 'This name has a blocked word';
 
 /** longest banner and maintenance text */
 export const BANNER_MAX = 200;
@@ -4203,9 +4495,23 @@ export interface PublicSettings {
   maintenance: AppMaintenance;
   /** chat on or off; missing from older servers: all on */
   chat?: AppChat;
+  /** the ranked season, for the season strip on Home and in lobbies (missing from older servers) */
+  season?: PublicSeason;
   /** ISO; null when never changed */
   updatedAt: string | null;
 }
+
+/** the ranked season every app can see: the one on now and the next one once an admin booked it */
+export interface PublicSeason {
+  number: number;
+  /** ISO; null when not known */
+  startedAt: string | null;
+  /** ISO; null until an admin books the next season */
+  nextAt: string | null;
+}
+
+/** a new season is called out on Home and in lobbies for this many days after it starts */
+export const SEASON_NEWS_DAYS = 7;
 
 /** socket event every app gets with PublicSettings: on connect and whenever an admin saves */
 export const SETTINGS_EVENT = 'settings:update';
@@ -4218,6 +4524,8 @@ export interface SettingsPatch {
   maintenance?: AppMaintenance;
   /** merged per switch */
   chat?: Partial<AppChat>;
+  /** replaces the whole blocked words list (trimmed, lower case, duplicates dropped) */
+  blockedWords?: string[];
 }
 
 /** one line of the admin_audit log: who changed what, when */
@@ -4403,6 +4711,11 @@ export interface CoinAlertRules {
   /** unusual gains: net coins won, and times the typical active player's swing (median size of their net) */
   gainMin: number;
   gainTimes: number;
+  /** stake funnelling: accounts this many days old or younger, share of their staked losses going to one account, how many of them, coins received (missing: server defaults) */
+  stakesYoungDays?: number;
+  stakesOneWay?: number;
+  stakesGivers?: number;
+  stakesCoins?: number;
 }
 
 /** an account named in a coin alert */
@@ -4415,7 +4728,7 @@ export interface CoinAlertPerson {
 /** one likely case of coin farming; nothing is done automatically */
 export type CoinAlert =
   | { kind: 'pair'; from: CoinAlertPerson; to: CoinAlertPerson; games: number; net: number; oneWay: number }
-  | { kind: 'funnel'; to: CoinAlertPerson; from: CoinAlertPerson[]; received: number; given: number; givers: number; oneWay: number }
+  | { kind: 'funnel'; to: CoinAlertPerson; from: CoinAlertPerson[]; received: number; given: number; givers: number; oneWay: number; /** how the coins came: friend gifts, or staked games lost by young accounts (missing: gifts) */ via?: 'gifts' | 'stakes' }
   | { kind: 'gain'; who: CoinAlertPerson; net: number; games: number; /** the typical active player's swing */ typical: number };
 
 /** GET /api/admin/alerts: the last `rules.days` days, computed on demand (cached 5 minutes) */
@@ -4428,3 +4741,284 @@ export interface CoinAlertsReport {
   /** what was read: finished games, friend gifts and accounts that played */
   scanned: { games: number; gifts: number; players: number };
 }
+
+// ─── Sikka Line ───────────────────────────────────────────────────────────────────────────
+
+/** board sizes, smallest first: [cols, rows] */
+export const SIKKA_SIZES: readonly (readonly [number, number])[] = [[7, 6], [9, 7], [10, 8], [11, 9], [12, 10]];
+
+/** the board for the players, the line (opts.line), Jodi (2v2: the 2-player size) and Bigger (opts.board 'big': one size up) */
+export function sikkaSizeOf(players: number, line: number, jodi: boolean, big: boolean): { cols: number; rows: number } {
+  const step = (line >= 5 ? 1 : 0) + (jodi ? 0 : Math.max(0, Math.min(4, players) - 2)) + (big ? 1 : 0);
+  const [cols, rows] = SIKKA_SIZES[Math.min(SIKKA_SIZES.length - 1, step)];
+  return { cols, rows };
+}
+
+/** the row a coin dropped in col lands on (row 0 is the top), or -1 when the column is full */
+export function sikkaDropRow(cells: readonly number[], cols: number, rows: number, col: number): number {
+  for (let r = rows - 1; r >= 0; r--) if (cells[r * cols + col] === -1) return r;
+  return -1;
+}
+
+export interface SikkaView {
+  cols: number;
+  rows: number;
+  /** coins in a row that win (opts.line), lines longer than that win too */
+  line: number;
+  /** rows × cols, index row * cols + col (row 0 at the top): -1 empty, else the colour (index into PARTY_COLORS) */
+  cells: number[];
+  /** players in seat order (Jodi: slot order A1, B1, A2, B2) */
+  seats: string[];
+  /** each seat's colour, same order as seats (Jodi: partners share one) */
+  colors: number[];
+  /** Jodi: [[A1, A2], [B1, B2]]; null otherwise */
+  teams: [string[], string[]] | null;
+  /** who dropped first this game */
+  starter: string;
+  turnId: string | null;
+  /** coins on the board */
+  moves: number;
+  last: { seq: number; playerId: string; col: number; row: number; auto: boolean } | null;
+  /** once someone lines up: the winning cells end to end (line or more) */
+  win: number[] | null;
+  /** member ids who won (the winner, or both Jodi partners); [] for a draw or while playing */
+  winners: string[];
+  /** a full board with 2 players or in Jodi */
+  draw: boolean;
+  /** each player's longest line so far (Jodi: their colour's) */
+  best: Record<string, number>;
+  /** once over: finishing places */
+  places: Record<string, number>;
+}
+
+/** drop a coin in a column (0 = left) */
+export type SikkaMoveInput = { type: 'drop'; col: number };
+
+// ─── Goti Kood (checkers) ─────────────────────────────────────────────────────────────────
+
+export const GOTI_STYLES = ['classic', 'russian', 'international'] as const;
+export type GotiStyle = (typeof GOTI_STYLES)[number];
+/** w / b a man, W / B a king */
+export type GotiPiece = 'w' | 'b' | 'W' | 'B';
+export type GotiSide = 'w' | 'b';
+/** how a game ended: no legal move (or no pieces), resigned, draw agreed, same position 3 times, too many quiet moves, the other player left */
+export type GotiEnd = 'nomoves' | 'resign' | 'agreed' | 'repetition' | 'quiet' | 'left';
+
+export const gotiSizeOf = (style: GotiStyle): number => (style === 'international' ? 10 : 8);
+/** pieces stand only on dark squares: (row + col) odd */
+export const gotiDark = (i: number, size: number): boolean => (Math.floor(i / size) + (i % size)) % 2 === 1;
+/** the start: black men on the top 3 rows (4 on 10 × 10), white on the bottom ones; white moves up (towards row 0) and moves first */
+export function gotiStartCells(size: number): (GotiPiece | null)[] {
+  const rows = size >= 10 ? 4 : 3;
+  return Array.from({ length: size * size }, (_, i) => {
+    if (!gotiDark(i, size)) return null;
+    const r = Math.floor(i / size);
+    return r < rows ? 'b' : r >= size - rows ? 'w' : null;
+  });
+}
+/** plies in a row with no capture and no man move that make a draw: 40 moves each (International: 25 each) */
+export const gotiQuietLimit = (style: GotiStyle): number => (style === 'international' ? 50 : 80);
+
+export interface GotiView {
+  style: GotiStyle;
+  size: number;
+  /** size × size squares, index row * size + col (row 0 at the top, black's side); null empty */
+  cells: (GotiPiece | null)[];
+  /** member ids playing white (moves first) and black */
+  white: string;
+  black: string;
+  turnId: string | null;
+  toMove: GotiSide;
+  /** every legal move for the side to move as a full path [from, land1, land2, ...]; [] once over */
+  legal: number[][];
+  /** opts.force: a capture must be taken */
+  mustCapture: boolean;
+  /** plies played */
+  moves: number;
+  /** the last move: its path, the squares of the pieces it took, and whether it crowned a king */
+  last: { seq: number; playerId: string; path: number[]; captured: number[]; crowned: boolean; auto: boolean } | null;
+  /** plies in a row with no capture and no man move */
+  quiet: number;
+  quietLimit: number;
+  /** who offered a draw and waits for the other's answer; null when none */
+  drawOffer: string | null;
+  /** pieces each side has taken */
+  taken: Record<GotiSide, number>;
+  winner: string | null;
+  draw: boolean;
+  end: GotiEnd | null;
+}
+
+export type GotiMoveInput =
+  | { type: 'move'; path: number[] }
+  | { type: 'drawOffer' }
+  | { type: 'drawAnswer'; yes: boolean }
+  | { type: 'resign' };
+
+// ─── Kanche Jhatka (marble tilt) ──────────────────────────────────────────────────────────
+
+export type KancheDir = 'up' | 'down' | 'left' | 'right';
+export const KANCHE_DIRS: readonly KancheDir[] = ['up', 'down', 'left', 'right'];
+export type KancheGrow = 'touch' | 'pair';
+/** cell values besides a seat's colour 0–3 */
+export const KANCHE_PILLAR = -2;
+export const KANCHE_EMPTY = -1;
+/** a marble of a player who left: rolls and blocks, never locks or scores */
+export const KANCHE_GREY = 4;
+
+/** stone pillars (opts.pillars on) by tray size; never on an edge */
+export function kanchePillarsOf(size: number): number[] {
+  const at = (r: number, c: number) => r * size + c;
+  if (size === 6) return [at(2, 2), at(2, 3), at(3, 2), at(3, 3)];
+  if (size === 8) return [at(2, 2), at(2, 5), at(5, 2), at(5, 5)];
+  return [at(2, 2), at(2, 4), at(4, 2), at(4, 4)];
+}
+
+/** a cell in the first or last row or column (corners too) */
+export const kancheEdge = (i: number, size: number): boolean => {
+  const r = Math.floor(i / size);
+  const c = i % size;
+  return r === 0 || c === 0 || r === size - 1 || c === size - 1;
+};
+
+/** empty edge cells, where a marble may be placed */
+export const kancheFreeEdges = (cells: readonly number[], size: number): number[] => cells.flatMap((v, i) => (v === KANCHE_EMPTY && kancheEdge(i, size) ? [i] : []));
+
+/** Auto marbles each by tray size, for 2 / 3 / 4 players */
+const KANCHE_SUPPLY: Record<number, readonly [number, number, number]> = { 6: [10, 8, 6], 7: [14, 11, 9], 8: [18, 14, 11] };
+
+/** marbles each (opts.marbles: Fewer -2, More +2), capped so every player has the same and the tray keeps 4 cells spare */
+export function kancheSupplyOf(size: number, players: number, pillars: boolean, marbles: string): number {
+  const base = (KANCHE_SUPPLY[size] ?? KANCHE_SUPPLY[7])[Math.min(4, Math.max(2, players)) - 2];
+  const want = base + (marbles === 'fewer' ? -2 : marbles === 'more' ? 2 : 0);
+  const open = size * size - (pillars ? kanchePillarsOf(size).length : 0);
+  return Math.max(1, Math.min(want, Math.floor((open - 4) / Math.max(1, players))));
+}
+
+/** marbles touching side by side that lock (opts.lockSize: 'auto' is 4 with 2 players, 3 with 3–4) */
+export const kancheLockSizeOf = (players: number, opt: unknown): number => (opt === 3 || opt === 4 ? opt : players <= 2 ? 4 : 3);
+
+/** a tilt: every loose marble (grey too) rolls to the wall, a pillar, a locked marble or a stopped marble; order in a line is kept. moves: [from, to] of marbles that moved */
+export function kancheTilt(cells: readonly number[], locked: readonly boolean[], size: number, dir: KancheDir): { cells: number[]; moves: [number, number][] } {
+  const out = [...cells];
+  const moves: [number, number][] = [];
+  for (let line = 0; line < size; line++) {
+    // the k-th cell of this line, counted from the wall the tray tips towards
+    const at = (k: number): number =>
+      dir === 'up' ? k * size + line : dir === 'down' ? (size - 1 - k) * size + line : dir === 'left' ? line * size + k : line * size + (size - 1 - k);
+    let free = 0;
+    for (let k = 0; k < size; k++) {
+      const i = at(k);
+      const v = out[i];
+      if (v === KANCHE_EMPTY) continue;
+      if (v === KANCHE_PILLAR || locked[i]) {
+        free = k + 1;
+        continue;
+      }
+      const to = at(free);
+      if (to !== i) {
+        out[to] = v;
+        out[i] = KANCHE_EMPTY;
+        moves.push([i, to]);
+      }
+      free++;
+    }
+  }
+  return { cells: out, moves };
+}
+
+/** loose marbles that lock now: groups of one colour (not grey) touching side by side; touch: lockSize or more with a loose one; pair: a group with a locked marble needs 2+ loose ones */
+export function kancheLocks(cells: readonly number[], locked: readonly boolean[], size: number, lockSize: number, grow: KancheGrow): number[] {
+  const seen = new Uint8Array(cells.length);
+  const out: number[] = [];
+  for (let s = 0; s < cells.length; s++) {
+    const c = cells[s];
+    if (seen[s] || c < 0 || c === KANCHE_GREY) continue;
+    const group: number[] = [];
+    const stack = [s];
+    seen[s] = 1;
+    while (stack.length > 0) {
+      const i = stack.pop()!;
+      group.push(i);
+      const r = Math.floor(i / size);
+      const col = i % size;
+      for (const j of [r > 0 ? i - size : -1, r < size - 1 ? i + size : -1, col > 0 ? i - 1 : -1, col < size - 1 ? i + 1 : -1]) {
+        if (j >= 0 && !seen[j] && cells[j] === c) {
+          seen[j] = 1;
+          stack.push(j);
+        }
+      }
+    }
+    const loose = group.filter((i) => !locked[i]);
+    const hasLocked = loose.length < group.length;
+    const locks = grow === 'pair' && hasLocked ? loose.length >= 2 : group.length >= lockSize && loose.length >= 1;
+    if (locks) out.push(...loose);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+/** Khatra: loose marbles (where they are now) that would lock under at least one of the 4 tilts with no new marble */
+export function kancheKhatra(cells: readonly number[], locked: readonly boolean[], size: number, lockSize: number, grow: KancheGrow): number[] {
+  const hot = new Set<number>();
+  for (const dir of KANCHE_DIRS) {
+    const t = kancheTilt(cells, locked, size, dir);
+    const from = new Map(t.moves.map(([a, b]) => [b, a]));
+    for (const i of kancheLocks(t.cells, locked, size, lockSize, grow)) hot.add(from.get(i) ?? i);
+  }
+  return [...hot].sort((a, b) => a - b);
+}
+
+export interface KancheView {
+  size: number;
+  /** size × size, index row * size + col (row 0 at the top): KANCHE_PILLAR, KANCHE_EMPTY, a seat's colour 0–3 (PARTY_COLORS) or KANCHE_GREY */
+  cells: number[];
+  /** cells holding a locked marble (it never moves again) */
+  locked: number[];
+  /** players in seat order; seat i plays colour i */
+  seats: string[];
+  /** who played first; turns go round the seats from them */
+  starter: string;
+  turnId: string | null;
+  /** this turn so far: 'place' (drop a marble on an empty edge cell) or 'tilt' (placed, or no edge cell is free) */
+  step: 'place' | 'tilt';
+  /** the marble placed this turn before the tilt; null when none */
+  placed: number | null;
+  lockSize: number;
+  grow: KancheGrow;
+  /** marbles each player starts with (= rounds) */
+  supply: number;
+  /** marbles each player still has to place */
+  left: Record<string, number>;
+  /** the round now (Chakkar), 1 to supply; the last is Aakhri Chakkar */
+  round: number;
+  /** locked marbles: the score */
+  score: Record<string, number>;
+  /** points locked by their own tilt, and by someone else's (gifts) */
+  selfLocked: Record<string, number>;
+  gifted: Record<string, number>;
+  /** marbles lost when no edge cell was free */
+  lost: Record<string, number>;
+  /** each player's biggest locked group */
+  biggest: Record<string, number>;
+  /** players who left; their marbles are grey */
+  gone: string[];
+  /** opts.preview: apps show ghost marbles and the gift warning */
+  preview: boolean;
+  /** opts.glow: khatra is filled */
+  glow: boolean;
+  /** loose marbles one tilt would lock, at the start of this turn; [] when glow is off */
+  khatra: number[];
+  /** the last tilt: the marble placed before it, every roll [from, to], the cells that locked and gifts by member id */
+  last: { seq: number; playerId: string; placed: number | null; dir: KancheDir; moves: [number, number][]; locked: number[]; gifts: Record<string, number>; auto: boolean } | null;
+  /** each player's last tilt (the arrow on their chip) */
+  lastDir: Record<string, KancheDir | null>;
+  winner: string | null;
+  /** once over: places 1..n, never shared */
+  places: Record<string, number>;
+}
+
+/** place (again: moves this turn's marble), tilt, or both at once (bots, timeouts); cell null in a turn: no edge cell is free */
+export type KancheMoveInput =
+  | { type: 'place'; cell: number }
+  | { type: 'tilt'; dir: KancheDir }
+  | { type: 'turn'; cell: number | null; dir: KancheDir };

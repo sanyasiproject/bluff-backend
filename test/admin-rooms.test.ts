@@ -219,7 +219,8 @@ describe.skipIf(!MONGO)('admin live rooms', () => {
       [0, false],
     ]);
     await wait(100);
-    expect(await Promise.all(tokens.map(coinsOf))).toEqual(before);
+    // the stake held at the start came back: nobody is down a coin
+    expect(await Promise.all(tokens.map(coinsOf))).toEqual(before.map((c) => c + 100));
     for (const t of tokens) expect((await api().get('/api/me').set(bearer(t))).body.user.stats).toMatchObject({ gamesPlayed: 0, wins: 0, losses: 0 });
 
     // the old seat is gone: moves are refused and a new room opens straight away
@@ -256,7 +257,8 @@ describe.skipIf(!MONGO)('admin live rooms', () => {
     const removed = games[0].players.find((p: { name: string }) => p.name === 'remove_b');
     expect(removed).toMatchObject({ kicked: true, coinChange: 0, won: false });
     await wait(100);
-    expect(await Promise.all(tokens.map(coinsOf))).toEqual(before);
+    // the stake held at the start came back: nobody is down a coin
+    expect(await Promise.all(tokens.map(coinsOf))).toEqual(before.map((c) => c + 100));
     expect((await send(other, 'room:create', {})).ok).toBe(true);
     expect((await auditLines()).at(-1)!.changes).toEqual([`Removed remove_b (account ${otherAccount}) from room ${code}`]);
 

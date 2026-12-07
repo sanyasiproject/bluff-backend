@@ -1,10 +1,16 @@
 import { ObjectId } from 'mongodb';
 import webpush from 'web-push';
 import type { Collections } from '../db/documents.js';
-import type { InviteEvent } from '../types.js';
+import { gameInfo, type InviteEvent } from '../types.js';
 
 /** an invite is useless after a while; the push service drops it if the phone stays offline longer */
 const INVITE_TTL_SEC = 10 * 60;
+/** phones kept per account; subscribing another drops the oldest */
+export const PUSH_MAX_PHONES = 5;
+/** sends running at once for one invite */
+const PUSH_CONCURRENCY = 3;
+/** failed sends in a row (not 404/410) before a phone is forgotten */
+export const PUSH_MAX_FAILS = 3;
 
 /** the browser push service's address and keys for one phone */
 export interface PushTarget {
@@ -68,6 +74,9 @@ export class PushService {
       { $set: { userId, p256dh: sub.p256dh, auth: sub.auth, updatedAt: now }, $setOnInsert: { _id: new ObjectId(), createdAt: now } },
       { upsert: true },
     );
+    // keep only the newest phones of this account
+    const old = await this.cols.push.find({ userId }, { projection: { _id: 1 } }).sort({ updatedAt: -1, _id: -1 }).skip(PUSH_MAX_PHONES).toArray();
+    if (old.length > 0) await this.cols.push.deleteMany({ _id: { $in: old.map((p) => p._id) } });
   }
 
   async unsubscribe(userId: ObjectId, endpoint: string): Promise<void> {
@@ -80,30 +89,43 @@ export class PushService {
     const userId = new ObjectId(toUserId);
     // blocked accounts get nothing
     if ((await this.cols.users.countDocuments({ _id: userId, blocked: { $ne: true } }, { limit: 1 })) === 0) return 0;
-    const phones = await this.cols.push.find({ userId }).toArray();
+    const phones = await this.cols.push.find({ userId }).sort({ updatedAt: -1 }).limit(PUSH_MAX_PHONES).toArray();
     const payload: InvitePush = {
       kind: 'invite',
-      title: `${invite.fromName} invited you to Bluff`,
+      title: invite.game ? `${invite.fromName} invited you to play ${gameInfo(invite.game).name}` : `${invite.fromName} invited you to play`,
       body: `Tap to join room ${invite.code}`,
       url: `/?room=${invite.code}`,
       tag: `invite-${invite.fromId}`,
     };
     const text = JSON.stringify(payload);
-    const results = await Promise.all(
-      phones.map(async (p) => {
-        try {
-          await this.send!({ endpoint: p.endpoint, keys: { p256dh: p.p256dh, auth: p.auth } }, text, { TTL: INVITE_TTL_SEC });
-          await this.cols.push.updateOne({ _id: p._id }, { $set: { lastSentAt: new Date() } });
-          return 1;
-        } catch (err) {
-          const status = (err as { statusCode?: number }).statusCode;
-          // the phone unsubscribed or the browser data was cleared
-          if (status === 404 || status === 410) await this.cols.push.deleteOne({ _id: p._id });
-          else console.error('[push] could not send:', status ?? (err as Error).message);
-          return 0;
+    const sendOne = async (p: (typeof phones)[number]): Promise<number> => {
+      try {
+        await this.send!({ endpoint: p.endpoint, keys: { p256dh: p.p256dh, auth: p.auth } }, text, { TTL: INVITE_TTL_SEC });
+        await this.cols.push.updateOne({ _id: p._id }, { $set: { lastSentAt: new Date() }, $unset: { fails: '' } });
+        return 1;
+      } catch (err) {
+        const status = (err as { statusCode?: number }).statusCode;
+        // the phone unsubscribed or the browser data was cleared
+        if (status === 404 || status === 410) await this.cols.push.deleteOne({ _id: p._id });
+        else {
+          console.error('[push] could not send:', status ?? (err as Error).message);
+          // a phone that keeps failing is forgotten too
+          await this.cols.push.deleteOne({ _id: p._id, fails: { $gte: PUSH_MAX_FAILS - 1 } });
+          await this.cols.push.updateOne({ _id: p._id }, { $inc: { fails: 1 } });
         }
-      }),
-    );
-    return results.reduce<number>((a, b) => a + b, 0);
+        return 0;
+      }
+    };
+    // a few sends at a time
+    let sent = 0;
+    let next = 0;
+    const worker = async () => {
+      while (next < phones.length) {
+        const got = await sendOne(phones[next++]!);
+        sent += got;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(PUSH_CONCURRENCY, phones.length) }, worker));
+    return sent;
   }
 }
