@@ -102,6 +102,7 @@ export function toPublicUser(u: WithId<UserDoc>): PublicUser {
     // this season's standing (Bronze 0 before any ranked game) and earlier seasons
     rank: rankViewOf(u.ranked, undefined, undefined, seasonsPlayed(u)),
     nameChangeAt: nextNameChangeOf(u),
+    resetCodeOn: !!u.resetCode && u.resetCode.until.getTime() > Date.now() && u.resetCode.tries < RESET_CODE.tries,
     loginStreak: loginStreakOf(u),
     spunToday: u.lastSpinDay === istDay(),
   };

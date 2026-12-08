@@ -364,6 +364,8 @@ export function adminRoutes(
     ah(async (req, res) => {
       const on = parseFlag(asPayload(req.body).on, 'on');
       const body: AdminResetCodeResponse = await store.users.setResetCode(String(req.params.id), on, actorOf(res));
+      // the player's open app reloads their account, so Profile shows or hides Change password at once
+      friendHooks.notify(String(req.params.id));
       res.set('Cache-Control', 'no-store');
       res.json(body);
     }),

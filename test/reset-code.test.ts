@@ -164,4 +164,28 @@ describe.skipIf(!MONGO)('forgot password with an admin code', () => {
     expect((await reset(p.username, code!, 'x')).status).toBe(400);
     expect((await api().post('/api/auth/reset').send({ username: 5, code: '123456', password: 'new-pass-22' })).body.error).toBe(RESET_TEXT.wrong);
   });
+
+  it('the player\'s app is told when the admin turns a code on or off (Profile shows Change password only then)', async () => {
+    const p = await account();
+    const on = async () => (await api().get('/api/me').set(bearer(p.token)).expect(200)).body.user.resetCodeOn as boolean;
+    expect(await on()).toBe(false);
+    const s = connect(url, { transports: ['websocket'], forceNew: true, auth: { token: p.token } });
+    sockets.push(s);
+    await new Promise<void>((resolve) => s.once('connect', () => resolve()));
+    let told = new Promise<void>((resolve) => s.once('friends:changed', () => resolve()));
+    const { code } = (await makeCode(p.id).expect(200)).body as AdminResetCodeResponse;
+    await told;
+    expect(await on()).toBe(true);
+    told = new Promise<void>((resolve) => s.once('friends:changed', () => resolve()));
+    await makeCode(p.id, false).expect(200);
+    await told;
+    expect(await on()).toBe(false);
+    // used from Profile: the same door as Forgot password, and the card goes away
+    const again = (await makeCode(p.id).expect(200)).body as AdminResetCodeResponse;
+    expect(again.code).not.toBe(null);
+    const res = await reset(p.username, again.code!);
+    expect(res.status).toBe(200);
+    expect((res.body as AuthResponse).user.resetCodeOn).toBe(false);
+    expect(code).toMatch(/^\d{6}$/);
+  });
 });

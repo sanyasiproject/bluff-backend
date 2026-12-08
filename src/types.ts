@@ -2004,6 +2004,8 @@ export interface PublicUser {
   displayName: string;
   /** when this player may change their own name again (ISO); null: now. The first change is free, then one every NAME_CHANGE_DAYS; admins any time (missing from older servers) */
   nameChangeAt?: string | null;
+  /** an admin turned a password reset code on for this account (still usable): Profile shows Change password with the code (missing from older servers: off) */
+  resetCodeOn?: boolean;
   /** chosen avatar ("face.bg"); null shows the first letter */
   avatar: string | null;
   /** chosen card back (CARD_BACKS id); null until picked (shown as the classic back) */
