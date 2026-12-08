@@ -124,6 +124,21 @@ describe.skipIf(!MONGO)('server health (MongoDB)', () => {
     await client.close();
   });
 
+  it('a failed monthly clean-up gives the month back, so the next check runs it again', async () => {
+    const at = new Date('2031-07-02T10:00:00Z');
+    const real = store.games.clearOldGames.bind(store.games);
+    store.games.clearOldGames = async () => {
+      throw new Error('timeout');
+    };
+    try {
+      await expect(store.games.clearOldGamesMonthly(at)).rejects.toThrow('timeout');
+    } finally {
+      store.games.clearOldGames = real;
+    }
+    expect(await store.games.clearOldGamesMonthly(at)).not.toBeNull();
+    expect(await store.games.clearOldGamesMonthly(at)).toBeNull();
+  });
+
   it('a logout ends that login’s game connection only; blocking ends them all', async () => {
     const kim = await register('health_kim');
     const second = (await api().post('/api/auth/login').send({ username: 'health_kim', password: 'secret-pass-1' })).body.token as string;

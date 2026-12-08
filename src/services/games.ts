@@ -539,7 +539,14 @@ export class GameRecorder {
   async clearOldGamesMonthly(now = new Date()): Promise<number | null> {
     const month = istDay(now).slice(0, 7);
     const claim = await this.cols.settings.updateOne({ _id: 'app', gamesClearedMonth: { $ne: month } }, { $set: { gamesClearedMonth: month } });
-    return claim.modifiedCount === 0 ? null : this.clearOldGames(now);
+    if (claim.modifiedCount === 0) return null;
+    try {
+      return await this.clearOldGames(now);
+    } catch (err) {
+      // a failed run (a timeout) gives the month back, so the next check tries again instead of waiting a month
+      await this.cols.settings.updateOne({ _id: 'app', gamesClearedMonth: month }, { $unset: { gamesClearedMonth: '' } }).catch(() => undefined);
+      throw err;
+    }
   }
 
   /** a saved game's replay for someone who played in it (or an admin); null when it isn't theirs or has none */

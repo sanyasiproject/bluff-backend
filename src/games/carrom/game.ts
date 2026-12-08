@@ -1,5 +1,5 @@
 import { secureRandom, type RandomInt } from '../../rand.js';
-import { aimOf, CARROM_SIDES, launchOf, nearestFit, simulate, startCoins, strikerFits, type CarromCoin, type CarromSide } from '../../carrom/index.js';
+import { aimOf, CARROM_SIDES, freeSpot, launchOf, nearestFit, simulate, startCoins, strikerFits, type CarromCoin, type CarromSide } from '../../carrom/index.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, CarromGameEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { CARROM_RULES, CARROM_TURN_MS, gameOpt, type CarromLength, type CarromMode, type CarromShotView, type CarromView, type Card, type GameConfig } from '../../types.js';
@@ -267,7 +267,16 @@ export class CarromGame implements TableGame<Card> {
 
   private drop(id: string, kicked: boolean): GameEvent[] {
     this.stepSeq++;
-    if (this.queen.state === 'pending' && this.queen.by === id) this.queen = { state: 'board', by: null };
+    // a queen waiting for this player's cover goes back to the centre, so the rest can still win her
+    if (this.queen.state === 'pending' && this.queen.by === id) {
+      this.queen = { state: 'board', by: null };
+      const list = this.pocketed.get(id);
+      if (list?.includes('Q')) list.splice(list.indexOf('Q'), 1);
+      if (!this.coins.some((c) => c.id === 'Q')) {
+        const [x, y] = freeSpot(this.coins);
+        this.coins.push({ id: 'Q', c: 'q', x, y });
+      }
+    }
     const still = this.order.filter((p) => !this.isOut(p));
     // Classic: a side with nobody left loses; Freestyle plays on while 2 are in
     const sidesLeft = this.teams ? this.teams.filter((t) => t.every((p) => !this.isOut(p))) : still.map((p) => [p]);

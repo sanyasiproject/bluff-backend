@@ -237,6 +237,18 @@ describe('Carrom game', () => {
     expect(k.aborted).toBe(true);
   });
 
+  it('Points mode: the queen waiting for a cover goes back to the centre when her player walks out', () => {
+    const g = game(['a', 'b', 'c'], 'freestyle');
+    g.coins = parked(['W2', 'B1']);
+    g.queen = { state: 'pending', by: 'a' };
+    g.pocketed.get('a')!.push('Q');
+    g.leave('a');
+    expect(g.over).toBe(false);
+    expect(g.queen).toEqual({ state: 'board', by: null });
+    expect(g.coins.some((c) => c.id === 'Q')).toBe(true);
+    expect(g.pocketed.get('a')).not.toContain('Q');
+  });
+
   it('the view carries the last shot to replay it on the phone', () => {
     const g = game(['a', 'b']);
     g.coins = parked(['W2', 'B1', 'Q']);
