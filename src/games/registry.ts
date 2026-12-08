@@ -1,4 +1,6 @@
 import { isPlugged, type GameKind, type PluggedKind } from '../types.js';
+import { ankModule } from './ank/module.js';
+import { bingoModule } from './bingo/module.js';
 import { bombModule } from './bomb/module.js';
 import { carromModule } from './carrom/module.js';
 import { chessModule } from './chess/module.js';
@@ -9,12 +11,15 @@ import { fruitModule } from './fruit/module.js';
 import { gomokuModule } from './gomoku/module.js';
 import { gotiModule } from './goti/module.js';
 import { kancheModule } from './kanche/module.js';
+import { navaModule } from './nava/module.js';
 import { ludoModule } from './ludo/module.js';
+import { rastaModule } from './rasta/module.js';
 import { rmcsModule } from './rmcs/module.js';
 import { seabattleModule } from './seabattle/module.js';
 import { sikkaModule } from './sikka/module.js';
 import { snakesModule } from './snakes/module.js';
 import { spikesModule } from './spikes/module.js';
+import { tapuModule } from './tapu/module.js';
 import { utttModule } from './uttt/module.js';
 import { wordhuntModule } from './wordhunt/module.js';
 import type { GameModule, PluggedGame } from './module.js';
@@ -40,6 +45,11 @@ export const MODULES: Record<PluggedKind, GameModule<any>> = {
   sikka: sikkaModule,
   goti: gotiModule,
   kanche: kancheModule,
+  bingo: bingoModule,
+  nava: navaModule,
+  rasta: rastaModule,
+  ank: ankModule,
+  tapu: tapuModule,
 };
 
 export const moduleOf = (kind: PluggedKind): GameModule<PluggedGame> => MODULES[kind];

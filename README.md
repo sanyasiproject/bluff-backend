@@ -420,6 +420,72 @@ handshake; a game won't start while a seated person's app lacks it ("must update
   locked group). Announcer: "Jam gaya! Asha locks 4 🔒", "Gift! Asha locked 4 for Ravi 🎁" (both in one line, joined by " · ",
   when one tilt does both), "Aakhri Chakkar! Last round", "Asha wins with 12 locked marbles 🎉".
 
+### Navakankari (`config.game: 'nava'`, `src/games/nava/`)
+
+- 2 players, nine men's morris. 24 points on 3 nested squares (`NAVA_POINTS`; point = ring × 8 + k, ring 0 outer, k 0–7
+  clockwise from the top-left corner; `navaXY` for drawing). Cells: -1 empty, else the seat (seat i plays `PARTY_COLORS[i]`).
+- Placing: players alternate putting one of their 9 gotis (`NAVA_GOTIS`) on any empty point; then sliding to an empty
+  neighbour (`NAVA_ADJ`). The starter places first and slides first. `opts.flying` (default on): with exactly 3 on the board
+  and none in hand a player may move to any empty point.
+- A place or slide that completes a line of three (`NAVA_MILLS`, `navaMillsAt`) takes one rival goti (`navaRemovable`: not one
+  in a line unless all are). Two lines at once take 1, or 2 one at a time with `opts.doubleMill` 2. Nothing to take: skipped.
+  The take is its own step (`step` `'remove'`, `removeLeft`), same player and turn. `legal` lists the choices for the step.
+- Ends: down to 2 gotis (`'two'`) or no move at the start of your turn while sliding (`'blocked'`) loses; 50 slides in a row
+  with nothing taken (`'quiet'`) or the same sliding position 3 times (`'repetition'`) draws (both place 1); `resign` any time.
+  Random first player; on Play again the last loser places first (a draw keeps the random pick). Turn timer: the room's;
+  every step (the take too) re-arms it and a timeout plays the Hard bot's step. Leaving hands the game to the other; a kick
+  stops it.
+- Bots (`brain.ts`, negamax on the `core.ts` play/undo board; a search move is the place/slide plus its takes): eval gotis
+  × 100, open twos × 12 (× 30 for a flier), lines × 8, slides × 2, stuck gotis × -3; draws by repetition or the quiet rule
+  score 0. Normal depth 2 with noise, Hard depth 4 on a node cap (deterministic, < 50 ms), Expert deepens for 200 ms.
+  Simulated: Hard and Expert beat Normal nearly every game.
+- Counters `stats.perGame.nava.mills/taken`. Announcer: "Asha makes a line of three! ⭕", "Asha makes two lines at once! 🔥",
+  "Ravi can fly now ✈️" (once each), "Ravi is down to 2 gotis. Asha wins 🎉", "Ravi has no moves left. Asha wins 🎉".
+
+### Rasta Rok (`config.game: 'rasta'`, `src/games/rasta/`)
+
+- 2 or 4 players (3 refused: "Rasta Rok is for 2 or 4 players"), a road-block race on a 9 × 9 board (`RASTA_SIZE`; cell =
+  row × 9 + col, row 0 at the top). Sides by seat (`rastaSideOf`): 2 players bottom and top; 4 players bottom, left, top,
+  right (clockwise). Each pawn starts mid-edge (`rastaStart`); the goal is the opposite edge (`rastaAtGoal`).
+- A turn: step one square (not diagonally), or place a wall (10 each with 2 players, 5 with 4: `rastaWallsOf`). A wall
+  `{ r, c, o }` is 2 squares long in a groove (r, c 0..7 the crossing at its middle); walls can't overlap or cross
+  (`rastaWallFits`) and must leave every pawn on the board a way to its goal (`rastaCanWall`, pawns ignored). Next to a
+  pawn: jump straight over it, or step beside it when a wall, the edge or another pawn is behind (`rastaSteps`). A pawn
+  boxed in by pawns with no wall to place loses its turn.
+- First to the far side wins at once (`end` `'goal'`); the rest rank by shortest path left (`rastaDist`), ties by seat
+  order after the winner. After `RASTA_TURN_LIMIT` (400) turns the game ends `'limit'`: shortest path wins, ties by seat
+  order after the starter. No draws, no resign. Random first player; on Play again the worst `lastPlace` starts.
+  Turn timer: the room's; a timeout plays the Hard bot's move.
+- Leaving: the pawn leaves the board (`pawns[seat] = -1`), its walls stay, its turns are skipped, it ranks last (a later
+  leaver higher); one player left wins (`'left'`). A kick leaving one player stops the game.
+- Bots (`brain.ts` on `core.ts`, a typed-array play/undo board checked against the shared helpers in tests): eval = the
+  rival's path (2 players) or the leader's (4) minus mine, + 0.3 × walls in hand; candidate walls block the target's
+  current shortest path and must lengthen it. Normal steps along its path, 30% of the time a wall gaining 2+, with noise;
+  Hard a deterministic 2-ply (< 50 ms); Expert alpha-beta with iterative deepening (2 players) or a 2-ply half-paranoid
+  reply (4), 250 ms, and just runs a race it has won. Simulated 1v1: Hard and Expert beat Normal every game.
+- Counters `stats.perGame.rasta.walls/jumps` (walls placed; steps over or beside a pawn). Announcer: "Asha has no walls
+  left", "Asha is one step away! 🏁", "Asha reaches the far side and wins 🎉", "Turn limit reached. Asha is closest and
+  wins 🎉".
+
+### Tapu (`config.game: 'tapu'`, `src/games/tapu/`)
+
+- 2–4 players, last island standing. `opts.size` 7 (default) / 8; tiles `size × size` (row × size + col). One piece each,
+  starting on `tapuStarts` (2: middles of the top and bottom rows; 3: two top corners and the bottom middle; 4: the corners).
+- A turn: step one square in any of 8 directions onto a tile with no piece (`tapuMoves`), then sink one tile that is still
+  there with no piece on it (`tapuSinkable`; the tile just left counts). `step` `'move'` / `'sink'`; `steps` lists the cells
+  the player to move may step to.
+- Whoever can't step at the start of their turn is out (checked right after the turn before, in turn order, a chain at
+  once): the piece leaves the board, its tile stays; place = players left + 1. The last one who can still move wins. No draws.
+- Random first player; on Play again the worst `lastPlace` starts. Turn timer: the room's; the step doesn't restart it
+  (`turnKey` moves when the turn ends); a timeout plays the Hard bot's whole turn, or only its sink once the person stepped.
+- Leaving: a forfeit, the piece leaves the board and counts as out then; one left wins. A kick leaving one player stops the game.
+- Bots (`brain.ts`, search on `core.ts`): turns = a step with the sinks that cut the rivals' steps most (top 8) plus the
+  tile farthest away; alpha-beta on steps (mine − 1.5 × theirs, plus tiles reached first late in the game); 3–4 players a
+  paranoid search (me against everyone). Normal 1 turn with noise, Hard 3 turns (deterministic: a node cap, < 50 ms), Expert
+  deepens for 200 ms (3–4 players: 4 turns, 250 ms). Simulated 1v1: Hard beats Normal ~94%, Expert beats Normal ~99%.
+- Counters `stats.perGame.tapu.tiles/trapped` (tiles sunk; players who went out right after your turn). Announcer:
+  "Asha is stuck and out 🌊", "Ravi is the last one who can move and wins 🎉".
+
 ## Rules worth knowing
 
 - **Fair play on staked and ranked tables** (`Room.strict`, `RoomView.strict`): Stop (`room:lobby`) from a player still in the game is their forfeit (`FORFEIT_TEXT.stopped`) and the rest play on; anyone else's Stop is refused (`STRICT_STOP_TEXT`). The turn timer always runs there (`STRICT_TURN_SEC`, 30 s, when the host left it off). Casual tables keep the plain Stop: back to the lobby, no coins moved. Rated chess (`ChessTable.rated`) counts too (`Room.fairLocked`): the host's Stop is their resign, and the host can't remove a player still in a locked game (`room:kick`); a passed remove vote there is a kick, nothing paid.
@@ -622,6 +688,9 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 | `rang:call` | – (Rang: "last card") |
 | `rang:challenge` | – (Rang: challenge the single +4 that hit you) |
 | `game:move` | `PluggedMove` `{ kind, move }` (registry games; `kind` must be the game on, else "That move is for another game"). Ludo: `{ kind: 'ludo', move: { type: 'roll' } }` or `{ kind: 'ludo', move: { type: 'move', token: 0..3 } }` (a goti in `LudoView.movable`). Saanp Seedhi: `{ kind: 'snakes', move: { type: 'roll' } }`. Raja Mantri: `{ kind: 'rmcs', move: { type: 'open' } }` or `{ kind: 'rmcs', move: { type: 'guess', target: memberId } }`. Darts: `{ kind: 'darts', move: { type: 'throw', x, y } }`. Dots and Boxes: `{ kind: 'dots', move: { type: 'line', line } }`. Colour Wars: `{ kind: 'colorwar', move: { type: 'tap', cell } }`. Fruit: `{ kind: 'fruit', move: { type: 'strike', round, reaction } }`. Spike Attack: `{ kind: 'spikes', move: { type: 'move', x, y } }`. Chess: `{ kind: 'chess', move: { type: 'move', uci, ply } }` (`ply` = moves so far), `{ type: 'resign' }`, `{ type: 'draw', offer: boolean }` (offer/accept, or decline/withdraw), `{ type: 'takeback', accept?: boolean }` (ask, or answer), `{ type: 'abort' }`, `{ type: 'claimTimeout' }`. Carrom: `{ kind: 'carrom', move: { type: 'shot', x, dx, dy, power } }` (x 0..1 on my baseline, (dx, dy) unit direction in my frame, dy > 0 into the board). Bomb Pass: `{ kind: 'bomb', move: { type: 'answer', task, choice } }`. Sea Battle: `{ kind: 'seabattle', move: { type: 'place', ships? } }`, `{ type: 'ready' }`, `{ type: 'fire', target, x, y }`, `{ type: 'radar', target, x, y }`, `{ type: 'salvo', target, cells }`, `{ type: 'torpedo', target, row }`. Five in a Row: `{ kind: 'gomoku', move: { type: 'place', at } }` (y × size + x; the first stone on the centre). Ultimate Tic-Tac-Toe: `{ kind: 'uttt', move: { type: 'place', board, cell } }` (0..8 each, in a board of `UtttView.active`). Word Grid Hunt: `{ kind: 'wordhunt', move: { type: 'word', round, path } }` (tile indexes; the answer is in `WordHuntView.lastTry`, at most 4 words a second). Sikka Line: `{ kind: 'sikka', move: { type: 'drop', col } }` (0 = left; "Pick a column on the board", "That column is full"). Goti Kood: `{ kind: 'goti', move: { type: 'move', path } }` (one of `GotiView.legal`; "That move is not allowed", "You must capture", "Take the most pieces you can"), `{ type: 'drawOffer' }` (your turn; "You already offered a draw"), `{ type: 'drawAnswer', yes }` ("No draw offer to answer"), `{ type: 'resign' }`. Kanche Jhatka: `{ kind: 'kanche', move: { type: 'place', cell } }` (an empty edge cell, row × size + col; again to move it), `{ type: 'tilt', dir }` (`'up' | 'down' | 'left' | 'right'`), `{ type: 'turn', cell, dir }` (both at once; `cell` null when no edge cell is free) ("Drop it on an empty edge cell", "Place a marble first", "Pick a way to tilt"). Errors come back in the ack as `{ ok: false, error }` (e.g. "Not your turn", "Roll the dice first", "Move a goti first", "That goti can't move 3", "Pick one of your gotis", "Invalid move"; Raja Mantri: "Your chit is already open", "Wait for everyone to open their chit", "Only the Mantri finds the Chor", "Pick one of the two players left", "This round is over"; Darts: "Aim at the board", "Wait for the next turn"; Dots: "Pick a line between two dots", "That line is already drawn"; Colour Wars: "Tap a cell on the board", "Pick an empty cell to start", "Tap one of your own cells"; Fruit: "Wait for the countdown", "Wait for the item to show", "Too late, that item is over", "You already struck this one", "Too fast to be real, that strike did not count", "That strike doesn't match the clock, it did not count"; Spikes: "Wait for the countdown", "You're out"; Chess: "Illegal move", "The position has changed, try again", "Too late to abort, both sides have moved", "Make a move first", "No takebacks in rated games", "Nothing to take back", "No takeback to answer") |
+| `game:move` (Tapu) | `{ kind: 'tapu', move: { type: 'move', to } }` (a cell in `TapuView.steps`), `{ type: 'sink', at }` (a tile with no piece; ends the turn), `{ type: 'turn', to, sink }` (both at once, checked in that order; nothing changes if either is wrong). Errors: "You can't step there", "Sink a tile first" (a step during the sink step), "Step first" (a sink before the step), "Sink an empty tile" |
+| `game:move` (Navakankari) | `{ kind: 'nava', move: { type: 'place', to } }` (placing), `{ type: 'move', from, to }` (sliding or flying), `{ type: 'remove', at }` (after a line of three), `{ type: 'resign' }` (any time). Errors: "Place on an empty point", "Place all your gotis first", "Placing is over", "Move one of your gotis to an empty point next to it" (flying: "Move one of your gotis to an empty point"), "Take one of their gotis first", "That goti is in a line of three. Take another", "Pick one of their gotis" |
+| game:move (Rasta Rok) | `{ kind: 'rasta', move: { type: 'step', to } }` (a cell from `RastaView.steps`; "You can't step there") or `{ type: 'wall', r, c, o }` (`o` `'h'` / `'v'`; "No walls left", "That wall doesn't fit there", "That wall would shut someone in") |
 | `chat:send` | `{ kind: 'reaction' \| 'message', index, on? }` (`on: 'pile'`, reactions only, while a game is on: the emoji lands on the last play instead of floating up; a Quick Chat line also goes into the room's chat list) |
 | `room:say` | `{ text }` (1–`ROOM_CHAT_LENGTH` 200 characters, one line): a typed line for everyone in the room, sent to all as `room:msg` (blocked words as `***`, kept that way) |
 | `room:messages` | → `{ messages }`: the room's chat list, oldest first (last `ROOM_CHAT_MAX` 500 lines, kept in memory only and gone when the room closes) |

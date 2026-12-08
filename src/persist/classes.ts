@@ -5,6 +5,8 @@ import { Board } from '../chess/core/board.js';
 import { CarromSim } from '../carrom/physics.js';
 import { Crazy7Game } from '../crazy7/game.js';
 import { Game } from '../game.js';
+import { AnkGame } from '../games/ank/game.js';
+import { BingoGame } from '../games/bingo/game.js';
 import { BombGame } from '../games/bomb/game.js';
 import { seeded } from '../games/bomb/tasks.js';
 import { CarromGame } from '../games/carrom/game.js';
@@ -17,11 +19,14 @@ import { GomokuGame } from '../games/gomoku/game.js';
 import { GotiGame } from '../games/goti/game.js';
 import { KancheGame } from '../games/kanche/game.js';
 import { LudoGame } from '../games/ludo/game.js';
+import { NavaGame } from '../games/nava/game.js';
+import { RastaGame } from '../games/rasta/game.js';
 import { RmcsGame } from '../games/rmcs/game.js';
 import { SeaGame } from '../games/seabattle/game.js';
 import { SikkaGame } from '../games/sikka/game.js';
 import { SnakesGame } from '../games/snakes/game.js';
 import { SpikesGame } from '../games/spikes/game.js';
+import { TapuGame } from '../games/tapu/game.js';
 import { UtttCore } from '../games/uttt/core.js';
 import { UtttGame } from '../games/uttt/game.js';
 import { dictionary } from '../games/wordhunt/dictionary.js';
@@ -59,6 +64,11 @@ export const ROOM_CLASSES: ClassSpec[] = [
   plain('SikkaGame', SikkaGame),
   plain('UtttCore', UtttCore),
   plain('WordHuntGame', WordHuntGame),
+  plain('BingoGame', BingoGame),
+  plain('NavaGame', NavaGame),
+  plain('RastaGame', RastaGame),
+  plain('AnkGame', AnkGame),
+  plain('TapuGame', TapuGame),
   plain('Position', Position as unknown as ClassSpec['ctor']),
   plain('Board', Board),
   chessHistory,

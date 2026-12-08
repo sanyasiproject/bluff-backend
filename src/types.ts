@@ -106,7 +106,7 @@ export const SHIELD_MAX_CARDS = 2;
 export const BET_STEPS = [50, 100, 250, 500, 1_000, 5_000, 10_000, 50_000, 100_000, 500_000] as const;
 
 /** which game a room plays */
-export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt' | 'sikka' | 'goti' | 'kanche';
+export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt' | 'sikka' | 'goti' | 'kanche' | 'bingo' | 'nava' | 'rasta' | 'ank' | 'tapu';
 
 /** how well Bluff bots play; the host picks it in the lobby (Crazy 7 bots always play their best) */
 export const BOT_LEVELS = ['normal', 'hard', 'expert'] as const;
@@ -936,6 +936,117 @@ export const KANCHE_CHAT: ChatSet = spokenSet(
   ],
 );
 
+export const BINGO_CHAT: ChatSet = spokenSet(
+  ['🔢', '🎱', '🔥', '😱', '🤔', '😭', '😂', '👏'],
+  [
+    ['BINGO! 🎉', 'बिंगो!', 'excited'],
+    ['Ek line aur 👀', 'एक लाइन और!', 'excited'],
+    ['Mera number bolo 🙏', 'मेरा नंबर बोलो!', 'plead'],
+    ['Yeh number kisne bola? 😭', 'यह नंबर किसने बोला?', 'sad'],
+    ['Seedhi line ban gayi ➖', 'सीधी लाइन बन गई!', 'happy'],
+    ['Tirchhi line! ↗️', 'तिरछी लाइन!', 'happy'],
+    ['Sab kat gaye mere 😂', 'सब कट गए मेरे!', 'happy'],
+    ['Grid jamaa li 😎', 'ग्रिड जमा ली!', 'cheeky'],
+    ['Jaldi bolo ⏰', 'जल्दी बोलो!', 'calm'],
+    ['Soch ke bolo 🧠', 'सोच के बोलो!', 'calm'],
+    ['Kismat ka khel 🍀', 'किस्मत का खेल!', 'calm'],
+    ['Bas ek number chahiye 😱', 'बस एक नंबर चाहिए!', 'excited'],
+    ['Bach gaya! 😅', 'बच गया!', 'happy'],
+    ['Nice call! 👏', 'नाइस कॉल!', 'happy'],
+    ['Main aage hoon 🏆', 'मैं आगे हूँ!', 'excited'],
+    ['GG 🎉', 'जी जी! अच्छा खेले!', 'happy'],
+    ['Ek aur game! 🔁', 'एक और गेम!', 'excited'],
+  ],
+);
+
+export const NAVA_CHAT: ChatSet = spokenSet(
+  ['⚪', '⚫', '🔥', '😱', '🤔', '😭', '😈', '👏'],
+  [
+    ['Teen ki line! 🔥', 'तीन की लाइन!', 'excited'],
+    ['Goti utha li 😈', 'गोटी उठा ली!', 'cheeky'],
+    ['Meri goti mat uthao 🙏', 'मेरी गोटी मत उठाओ!', 'plead'],
+    ['Rasta band 🛑', 'रास्ता बंद!', 'cheeky'],
+    ['Ab udne ka time ✈️', 'अब उड़ने का टाइम!', 'excited'],
+    ['Do line ek saath! 😱', 'दो लाइन एक साथ!', 'excited'],
+    ['Chakki chal rahi hai 🔄', 'चक्की चल रही है!', 'happy'],
+    ['Yeh toh dekha hi nahi 😭', 'यह तो देखा ही नहीं!', 'sad'],
+    ['Soch ke chalo 🧠', 'सोच के चलो!', 'calm'],
+    ['Jaldi chalo ⏰', 'जल्दी चलो!', 'calm'],
+    ['Phans gaye 😈', 'फँस गए!', 'cheeky'],
+    ['Bach gaya! 😅', 'बच गया!', 'happy'],
+    ['Nice move! 👏', 'नाइस मूव!', 'happy'],
+    ['Main aage hoon 🏆', 'मैं आगे हूँ!', 'excited'],
+    ['GG 🎉', 'जी जी! अच्छा खेले!', 'happy'],
+    ['Ek aur game! 🔁', 'एक और गेम!', 'excited'],
+  ],
+);
+
+export const RASTA_CHAT: ChatSet = spokenSet(
+  ['🧱', '🏃', '🔥', '😱', '🤔', '😭', '😈', '👏'],
+  [
+    ['Deewar laga di 🧱', 'दीवार लगा दी!', 'cheeky'],
+    ['Rasta mat roko 🙏', 'रास्ता मत रोको!', 'plead'],
+    ['Lamba ghoomna padega 😂', 'लंबा घूमना पड़ेगा!', 'cheeky'],
+    ['Kood gaya! 🦘', 'कूद गया!', 'excited'],
+    ['Bas do kadam 🏁', 'बस दो कदम!', 'excited'],
+    ['Deewarein khatam 😭', 'दीवारें ख़त्म!', 'sad'],
+    ['Bhool-bhulaiya bana di 🌀', 'भूल-भुलैया बना दी!', 'happy'],
+    ['Yeh toh dekha hi nahi 😭', 'यह तो देखा ही नहीं!', 'sad'],
+    ['Soch ke chalo 🧠', 'सोच के चलो!', 'calm'],
+    ['Jaldi chalo ⏰', 'जल्दी चलो!', 'calm'],
+    ['Phans gaye 😈', 'फँस गए!', 'cheeky'],
+    ['Bach gaya! 😅', 'बच गया!', 'happy'],
+    ['Nice move! 👏', 'नाइस मूव!', 'happy'],
+    ['Main aage hoon 🏆', 'मैं आगे हूँ!', 'excited'],
+    ['GG 🎉', 'जी जी! अच्छा खेले!', 'happy'],
+    ['Ek aur game! 🔁', 'एक और गेम!', 'excited'],
+  ],
+);
+
+export const ANK_CHAT: ChatSet = spokenSet(
+  ['🧮', '🎯', '🔥', '😱', '🤔', '😭', '😂', '👏'],
+  [
+    ['Bilkul exact! 🎯', 'बिल्कुल एग्ज़ैक्ट!', 'excited'],
+    ['Bas thoda sa door 😭', 'बस थोड़ा सा दूर!', 'sad'],
+    ['Yeh target hota hi nahi 🤔', 'यह टारगेट होता ही नहीं!', 'calm'],
+    ['Dimaag ghoom gaya 😵', 'दिमाग़ घूम गया!', 'sad'],
+    ['Guna karo, phir ghatao ✖️', 'गुणा करो, फिर घटाओ!', 'calm'],
+    ['Sabse pehle maine kiya 😎', 'सबसे पहले मैंने किया!', 'cheeky'],
+    ['Calculator kahan hai? 😂', 'कैलकुलेटर कहाँ है?', 'happy'],
+    ['Thoda time aur do 🙏', 'थोड़ा टाइम और दो!', 'plead'],
+    ['Maths ka master 🧠', 'मैथ्स का मास्टर!', 'happy'],
+    ['Time khatam hone wala hai ⏰', 'टाइम ख़त्म होने वाला है!', 'excited'],
+    ['Kya tareeka hai! 😱', 'क्या तरीका है!', 'excited'],
+    ['Bach gaya! 😅', 'बच गया!', 'happy'],
+    ['Nice answer! 👏', 'नाइस आंसर!', 'happy'],
+    ['Main aage hoon 🏆', 'मैं आगे हूँ!', 'excited'],
+    ['GG 🎉', 'जी जी! अच्छा खेले!', 'happy'],
+    ['Ek aur game! 🔁', 'एक और गेम!', 'excited'],
+  ],
+);
+
+export const TAPU_CHAT: ChatSet = spokenSet(
+  ['🏝️', '🌊', '🔥', '😱', '🤔', '😭', '😈', '👏'],
+  [
+    ['Tapu doob gaya 🌊', 'टापू डूब गया!', 'cheeky'],
+    ['Mera rasta mat dubao 🙏', 'मेरा रास्ता मत डुबाओ!', 'plead'],
+    ['Ghir gaye! 😈', 'घिर गए!', 'cheeky'],
+    ['Ek hi tile bachi 😱', 'एक ही टाइल बची!', 'excited'],
+    ['Beech mein raho 🧭', 'बीच में रहो!', 'calm'],
+    ['Kahan jaun? 😭', 'कहाँ जाऊँ?', 'sad'],
+    ['Akela tapu, mera 😎', 'अकेला टापू, मेरा!', 'cheeky'],
+    ['Yeh toh dekha hi nahi 😭', 'यह तो देखा ही नहीं!', 'sad'],
+    ['Soch ke chalo 🧠', 'सोच के चलो!', 'calm'],
+    ['Jaldi chalo ⏰', 'जल्दी चलो!', 'calm'],
+    ['Phans gaye 😈', 'फँस गए!', 'cheeky'],
+    ['Bach gaya! 😅', 'बच गया!', 'happy'],
+    ['Nice move! 👏', 'नाइस मूव!', 'happy'],
+    ['Main aage hoon 🏆', 'मैं आगे हूँ!', 'excited'],
+    ['GG 🎉', 'जी जी! अच्छा खेले!', 'happy'],
+    ['Ek aur game! 🔁', 'एक और गेम!', 'excited'],
+  ],
+);
+
 export const CRAZY7_CHAT: ChatSet = {
   reactions: ['7️⃣', '🃏', '😈', '😭', '🔥', '😱', '😂', '👏'],
   messages: [
@@ -1010,6 +1121,11 @@ const CHAT_SETS: Record<GameKind, ChatSet> = {
   sikka: SIKKA_CHAT,
   goti: GOTI_CHAT,
   kanche: KANCHE_CHAT,
+  bingo: BINGO_CHAT,
+  nava: NAVA_CHAT,
+  rasta: RASTA_CHAT,
+  ank: ANK_CHAT,
+  tapu: TAPU_CHAT,
 };
 
 /** the emoji and quick lines a table uses (no game yet: Bluff's) */
@@ -1018,7 +1134,7 @@ export function chatSetOf(game: GameKind | undefined | null): ChatSet {
 }
 
 /** quick lines are spoken aloud at these tables (no announcer there, so the voice is free); each has voice lines */
-const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche'];
+const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu'];
 export const speaksQuickChat = (game: GameKind | undefined | null): boolean => !!game && SPOKEN_GAMES.includes(game);
 
 export type ChatKind = 'reaction' | 'message';
@@ -2900,7 +3016,7 @@ export interface RoomMessage {
 export const APP_NAME = 'Game Baithak';
 
 /** games built on the game registry (one folder per game on each side); Bluff, Crazy 7 and Rang are wired by hand */
-export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche'] as const;
+export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu'] as const;
 export type PluggedKind = (typeof PLUGGED_GAMES)[number];
 export const isPlugged = (k: GameKind | undefined | null): k is PluggedKind => (PLUGGED_GAMES as readonly string[]).includes(k ?? '');
 
@@ -3088,6 +3204,25 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'preview', label: 'Tilt preview', default: true, choices: [{ value: true, label: 'On', hint: 'Ghost marbles and gift warning' }, { value: false, label: 'Off', hint: 'See the roll in your head' }] },
       { id: 'glow', label: 'Khatra glow', default: true, choices: [{ value: true, label: 'On', hint: 'Marbles one tilt from locking glow' }, { value: false, label: 'Off' }] },
     ] },
+  { kind: 'bingo', name: 'Bingo', emoji: '🔢', tagline: 'Fill your grid, call numbers, light up B-I-N-G-O', category: 'board', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#ec407a', '#5e35b1'],
+    options: [
+      { id: 'setup', label: 'Setup time', default: 60, choices: [{ value: 30, label: '30 s' }, { value: 60, label: '60 s' }, { value: 90, label: '90 s' }] },
+    ] },
+  { kind: 'nava', name: 'Navakankari', emoji: '⭕', tagline: 'Make lines of three, take their gotis', category: 'board', minPlayers: 2, maxPlayers: 2, teams: false, bots: true, isNew: true, colors: ['#a1887f', '#3e2723'],
+    options: [
+      { id: 'flying', label: 'Flying', default: true, choices: [{ value: true, label: 'On', hint: 'With 3 gotis left, jump to any empty point' }, { value: false, label: 'Off', hint: 'Always slide to a next point' }] },
+      { id: 'doubleMill', label: 'Two lines at once', default: 1, choices: [{ value: 1, label: 'Take 1' }, { value: 2, label: 'Take 2', hint: 'Two lines in one move take two gotis' }] },
+    ] },
+  { kind: 'rasta', name: 'Rasta Rok', emoji: '🧱', tagline: 'Race to the far side, slow rivals with walls', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#8d6e63', '#26a69a'], options: [] },
+  { kind: 'ank', name: 'Ank Nishana', emoji: '🧮', tagline: 'Same six numbers for all. Hit the target', category: 'party', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#00897b', '#f9a825'],
+    options: [
+      { id: 'time', label: 'Round', default: 60, choices: [{ value: 45, label: '45 s' }, { value: 60, label: '60 s' }, { value: 90, label: '90 s' }] },
+      { id: 'large', label: 'Big numbers', default: 'mix', choices: [{ value: 'mix', label: 'Mix', hint: '1 or 2 big numbers each round' }, { value: 1, label: '1 big' }, { value: 2, label: '2 big' }] },
+    ] },
+  { kind: 'tapu', name: 'Tapu', emoji: '🏝️', tagline: 'Step, sink a tile, be the last one who can move', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#29b6f6', '#2e7d32'],
+    options: [
+      { id: 'size', label: 'Island', default: 7, choices: [{ value: 7, label: '7 × 7' }, { value: 8, label: '8 × 8', hint: 'More tiles, longer game' }] },
+    ] },
   { kind: 'snakes', name: 'Saanp Seedhi', emoji: '🐍', tagline: 'Climb the ladders, dodge the snakes', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#43a047', '#f9a825'],
     options: [
       { id: 'exact', label: 'Finish', default: true, choices: [{ value: true, label: 'Exact roll', hint: 'Land on 100 exactly or bounce back' }, { value: false, label: 'Any roll', hint: 'Reach 100 or more' }] },
@@ -3173,7 +3308,12 @@ export type PluggedView =
   | { kind: 'wordhunt'; wordhunt: WordHuntView }
   | { kind: 'sikka'; sikka: SikkaView }
   | { kind: 'goti'; goti: GotiView }
-  | { kind: 'kanche'; kanche: KancheView };
+  | { kind: 'kanche'; kanche: KancheView }
+  | { kind: 'bingo'; bingo: BingoView }
+  | { kind: 'nava'; nava: NavaView }
+  | { kind: 'rasta'; rasta: RastaView }
+  | { kind: 'ank'; ank: AnkView }
+  | { kind: 'tapu'; tapu: TapuView };
 
 /** a registry game's move, sent with game:move */
 export type PluggedMove =
@@ -3194,7 +3334,12 @@ export type PluggedMove =
   | { kind: 'wordhunt'; move: WordHuntMoveInput }
   | { kind: 'sikka'; move: SikkaMoveInput }
   | { kind: 'goti'; move: GotiMoveInput }
-  | { kind: 'kanche'; move: KancheMoveInput };
+  | { kind: 'kanche'; move: KancheMoveInput }
+  | { kind: 'bingo'; move: BingoMoveInput }
+  | { kind: 'nava'; move: NavaMoveInput }
+  | { kind: 'rasta'; move: RastaMoveInput }
+  | { kind: 'ank'; move: AnkMoveInput }
+  | { kind: 'tapu'; move: TapuMoveInput };
 
 /** per-account numbers for one game (stats.perGame[kind]); counters are the game's own (Ludo: kills, home, sixes, killed) */
 export type GameTally = { played: number; wins: number } & Partial<Record<string, number>>;
@@ -5022,3 +5167,529 @@ export type KancheMoveInput =
   | { type: 'place'; cell: number }
   | { type: 'tilt'; dir: KancheDir }
   | { type: 'turn'; cell: number | null; dir: KancheDir };
+
+// ─── Bingo ────────────────────────────────────────────────────────────────────────────────
+
+/** a 5 × 5 grid holds 1–25 once each; index row * 5 + col */
+export const BINGO_SIZE = 5;
+export const BINGO_MAX = 25;
+/** lines that light the letters, one each */
+export const BINGO_WORD = 'BINGO';
+/** lines to win */
+export const BINGO_GOAL = 5;
+/** seconds to call a number when the room's turn timer is off (on: its turnSec) */
+export const BINGO_CALL_SEC = 20;
+
+/** the 12 lines: 5 rows, 5 columns, then the 2 diagonals */
+export const BINGO_LINES: readonly (readonly number[])[] = [
+  ...Array.from({ length: 5 }, (_, r) => Array.from({ length: 5 }, (_, c) => r * 5 + c)),
+  ...Array.from({ length: 5 }, (_, c) => Array.from({ length: 5 }, (_, r) => r * 5 + c)),
+  [0, 6, 12, 18, 24],
+  [4, 8, 12, 16, 20],
+];
+
+/** a full grid: 25 cells holding 1–25 once each */
+export function bingoFull(grid: readonly number[]): boolean {
+  if (grid.length !== BINGO_MAX) return false;
+  const seen = new Set(grid);
+  return seen.size === BINGO_MAX && grid.every((n) => Number.isInteger(n) && n >= 1 && n <= BINGO_MAX);
+}
+
+/** a layout in progress: 25 cells, 0 empty, no number twice */
+export function bingoPartialOk(grid: readonly number[]): boolean {
+  if (grid.length !== BINGO_MAX) return false;
+  const nums = grid.filter((n) => n !== 0);
+  return new Set(nums).size === nums.length && nums.every((n) => Number.isInteger(n) && n >= 1 && n <= BINGO_MAX);
+}
+
+/** fills the empty cells (0) with the missing numbers in random order; rand(n) gives 0..n-1 */
+export function bingoFill(grid: readonly number[], rand: (n: number) => number): number[] {
+  const out = grid.length === BINGO_MAX ? [...grid] : Array<number>(BINGO_MAX).fill(0);
+  const missing = Array.from({ length: BINGO_MAX }, (_, i) => i + 1).filter((n) => !out.includes(n));
+  for (let i = missing.length - 1; i > 0; i--) {
+    const j = rand(i + 1);
+    [missing[i], missing[j]] = [missing[j], missing[i]];
+  }
+  return out.map((n) => (n === 0 ? missing.pop()! : n));
+}
+
+/** the lines (indexes into BINGO_LINES) a grid has completed with these numbers called */
+export function bingoDoneLines(grid: readonly number[], called: readonly number[]): number[] {
+  const hit = new Set(called);
+  return BINGO_LINES.flatMap((l, i) => (l.every((c) => hit.has(grid[c])) ? [i] : []));
+}
+
+export interface BingoView {
+  /** setup: everyone fills their grid; play: turns calling numbers */
+  phase: 'setup' | 'play' | 'over';
+  /** players in seat order */
+  seats: string[];
+  /** setup length (s, opts.setup) and when it ends (server time) */
+  setupSec: number;
+  setupEndsAt: number;
+  /** done arranging (setup) */
+  ready: Record<string, boolean>;
+  /** my own grid: 25 cells, 0 empty during setup; null for watchers */
+  mine: number[] | null;
+  /** every player's grid, only once the game is over ({} before) */
+  grids: Record<string, number[]>;
+  /** numbers called so far, oldest first */
+  called: number[];
+  /** who called first; turns go round the seats from them */
+  starter: string;
+  turnId: string | null;
+  /** seconds per call, and when the caller's time runs out (server time; then a number is called for them); null outside play */
+  callSec: number;
+  callEndsAt: number | null;
+  /** completed lines per player (public; their numbers stay hidden) */
+  lines: Record<string, number>;
+  /** the last call; auto for a timeout or stand-in call */
+  last: { seq: number; playerId: string; num: number; auto: boolean } | null;
+  /** players who reached BINGO_GOAL lines on the winning call */
+  bingo: string[];
+  winner: string | null;
+  /** once over: places 1..n, never shared */
+  places: Record<string, number>;
+  /** server time when this view was made */
+  now: number;
+}
+
+/** setup: grid saves my layout so far (0 empty), auto fills my empty cells at random, ready locks it (empties filled); play: call a number */
+export type BingoMoveInput =
+  | { type: 'grid'; grid: number[] }
+  | { type: 'auto' }
+  | { type: 'ready' }
+  | { type: 'call'; num: number };
+
+// ─── Navakankari (nine men's morris) ──────────────────────────────────────────────────────
+
+/** 24 points: ring r (0 outer, 1 middle, 2 inner), k 0–7 clockwise from the top-left corner; point = r * 8 + k (even k corners, odd k side middles) */
+export const NAVA_POINTS = 24;
+/** gotis each */
+export const NAVA_GOTIS = 9;
+/** moves in a row with no goti taken (after placing ends, both players' moves counted) that draw */
+export const NAVA_QUIET_LIMIT = 50;
+
+/** a point's spot on a 7 × 7 drawing grid: [x, y], 0..6 */
+export function navaXY(p: number): [number, number] {
+  const d = Math.floor(p / 8);
+  const k = p % 8;
+  const lo = d;
+  const hi = 6 - d;
+  const xs = [lo, 3, hi, hi, hi, 3, lo, lo];
+  const ys = [lo, lo, lo, 3, hi, hi, hi, 3];
+  return [xs[k], ys[k]];
+}
+
+/** neighbours of each point: along its ring, and across rings at side middles */
+export const NAVA_ADJ: readonly (readonly number[])[] = Array.from({ length: NAVA_POINTS }, (_, p) => {
+  const r = Math.floor(p / 8);
+  const k = p % 8;
+  const out = [r * 8 + ((k + 7) % 8), r * 8 + ((k + 1) % 8)];
+  if (k % 2 === 1) {
+    if (r > 0) out.push(p - 8);
+    if (r < 2) out.push(p + 8);
+  }
+  return out.sort((a, b) => a - b);
+});
+
+/** the 16 lines of three: 4 sides of each ring, then the 4 cross lines */
+export const NAVA_MILLS: readonly (readonly number[])[] = [
+  ...[0, 1, 2].flatMap((r) => [0, 2, 4, 6].map((k) => [r * 8 + k, r * 8 + k + 1, r * 8 + ((k + 2) % 8)])),
+  ...[1, 3, 5, 7].map((k) => [k, 8 + k, 16 + k]),
+];
+
+/** cells: NAVA_POINTS entries, -1 empty or the seat (0 / 1). The lines through p that are all p's owner's */
+export function navaMillsAt(cells: readonly number[], p: number): number[][] {
+  const s = cells[p];
+  if (s < 0) return [];
+  return NAVA_MILLS.filter((m) => m.includes(p) && m.every((q) => cells[q] === s)).map((m) => [...m]);
+}
+
+/** the gotis of seat `victim` that may be taken: those not in a line, or all of them when every one is in a line */
+export function navaRemovable(cells: readonly number[], victim: number): number[] {
+  const own = cells.flatMap((v, i) => (v === victim ? [i] : []));
+  const free = own.filter((p) => navaMillsAt(cells, p).length === 0);
+  return free.length > 0 ? free : own;
+}
+
+/** moves for seat `side` in the moving phase: [from, to]; fly: may land on any empty point */
+export function navaMoves(cells: readonly number[], side: number, fly: boolean): [number, number][] {
+  const out: [number, number][] = [];
+  for (let p = 0; p < NAVA_POINTS; p++) {
+    if (cells[p] !== side) continue;
+    const to = fly ? cells.flatMap((v, i) => (v === -1 ? [i] : [])) : NAVA_ADJ[p].filter((q) => cells[q] === -1);
+    for (const q of to) out.push([p, q]);
+  }
+  return out;
+}
+
+/** how a game ended: down to 2 gotis, no move on their turn, 50 moves with nothing taken, same position 3 times, resigned, the other left */
+export type NavaEnd = 'two' | 'blocked' | 'quiet' | 'repetition' | 'resign' | 'left';
+
+export interface NavaView {
+  /** NAVA_POINTS points: -1 empty, else the seat (0 / 1; seat i plays PARTY_COLORS[i]) */
+  cells: number[];
+  /** the two players; seat 0 first in this list */
+  seats: string[];
+  /** who placed first this game */
+  starter: string;
+  turnId: string | null;
+  /** place: gotis still go on; move: sliding (or flying); over */
+  phase: 'place' | 'move' | 'over';
+  /** play: place or move; remove: the player to move just made a line and takes a goti */
+  step: 'play' | 'remove';
+  /** gotis the player to move still takes (1, or 2 with opts.doubleMill) */
+  removeLeft: number;
+  /** gotis not yet placed, and on the board, per player */
+  inHand: Record<string, number>;
+  onBoard: Record<string, number>;
+  /** opts.flying: a player down to 3 gotis may fly */
+  flying: boolean;
+  /** the player to move's legal choices for this step: points to place on, [from, to] moves, or gotis to take; empty once over */
+  legal: { place: number[]; move: [number, number][]; remove: number[] };
+  /** moves in a row with nothing taken (moving phase) and the limit */
+  quiet: number;
+  quietLimit: number;
+  /** plies played (placements, moves and takes each count one) */
+  moves: number;
+  /** the last step: a place (from null), a move, or a take (at in `to`); lines it made */
+  last: { seq: number; playerId: string; type: 'place' | 'move' | 'remove'; from: number | null; to: number; mills: number; auto: boolean } | null;
+  /** gotis each player has taken */
+  taken: Record<string, number>;
+  winner: string | null;
+  draw: boolean;
+  end: NavaEnd | null;
+  places: Record<string, number>;
+}
+
+/** place a goti (placing phase), move one (moving phase), take an opponent's goti after a line, or resign */
+export type NavaMoveInput =
+  | { type: 'place'; to: number }
+  | { type: 'move'; from: number; to: number }
+  | { type: 'remove'; at: number }
+  | { type: 'resign' };
+
+// ─── Rasta Rok (road block) ───────────────────────────────────────────────────────────────
+
+/** a 9 × 9 board, cell = row * 9 + col (row 0 at the top) */
+export const RASTA_SIZE = 9;
+/** walls each: 10 with 2 players, 5 with 4 */
+export const rastaWallsOf = (players: number): number => (players <= 2 ? 10 : 5);
+/** turns in all after which the game stops and the shortest path left ranks everyone */
+export const RASTA_TURN_LIMIT = 400;
+
+/** a wall 2 squares long in a groove; r, c 0..7 is the groove crossing at its middle (below-right of cell r, c). h: between rows r and r+1 over cols c, c+1; v: between cols c and c+1 over rows r, r+1 */
+export interface RastaWall {
+  r: number;
+  c: number;
+  o: 'h' | 'v';
+}
+
+/** the edge a seat starts on: 0 bottom (goal: top row), 1 left (goal: right col), 2 top (goal: bottom row), 3 right (goal: left col); 2 players use bottom and top */
+export const rastaSideOf = (seat: number, players: number): number => (players <= 2 ? seat * 2 : seat % 4);
+
+/** a side's start cell, the middle of its edge */
+export function rastaStart(side: number): number {
+  const m = (RASTA_SIZE - 1) / 2;
+  const e = RASTA_SIZE - 1;
+  return side === 0 ? e * RASTA_SIZE + m : side === 1 ? m * RASTA_SIZE : side === 2 ? m : m * RASTA_SIZE + e;
+}
+
+/** the cell is on that side's goal edge */
+export function rastaAtGoal(side: number, cell: number): boolean {
+  const r = Math.floor(cell / RASTA_SIZE);
+  const c = cell % RASTA_SIZE;
+  const e = RASTA_SIZE - 1;
+  return side === 0 ? r === 0 : side === 1 ? c === e : side === 2 ? r === e : c === 0;
+}
+
+/** a wall stands between two side-by-side cells */
+export function rastaBlocked(walls: readonly RastaWall[], a: number, b: number): boolean {
+  const ra = Math.floor(a / RASTA_SIZE);
+  const ca = a % RASTA_SIZE;
+  const rb = Math.floor(b / RASTA_SIZE);
+  const cb = b % RASTA_SIZE;
+  if (ca === cb) {
+    const r = Math.min(ra, rb);
+    return walls.some((w) => w.o === 'h' && w.r === r && (w.c === ca || w.c === ca - 1));
+  }
+  const c = Math.min(ca, cb);
+  return walls.some((w) => w.o === 'v' && w.c === c && (w.r === ra || w.r === ra - 1));
+}
+
+/** in the board, not on, over or across another wall */
+export function rastaWallFits(walls: readonly RastaWall[], w: RastaWall): boolean {
+  const max = RASTA_SIZE - 2;
+  if (!Number.isInteger(w.r) || !Number.isInteger(w.c) || w.r < 0 || w.c < 0 || w.r > max || w.c > max || (w.o !== 'h' && w.o !== 'v')) return false;
+  return !walls.some((x) => (x.r === w.r && x.c === w.c) || (x.o === w.o && (w.o === 'h' ? x.r === w.r && Math.abs(x.c - w.c) === 1 : x.c === w.c && Math.abs(x.r - w.r) === 1)));
+}
+
+/** the 4 side-by-side cells of a cell that no wall blocks */
+export function rastaOpen(walls: readonly RastaWall[], cell: number): number[] {
+  const r = Math.floor(cell / RASTA_SIZE);
+  const c = cell % RASTA_SIZE;
+  const out: number[] = [];
+  if (r > 0) out.push(cell - RASTA_SIZE);
+  if (r < RASTA_SIZE - 1) out.push(cell + RASTA_SIZE);
+  if (c > 0) out.push(cell - 1);
+  if (c < RASTA_SIZE - 1) out.push(cell + 1);
+  return out.filter((n) => !rastaBlocked(walls, cell, n));
+}
+
+/** steps from a cell to a side's goal edge, pawns ignored (BFS); -1 when walled off */
+export function rastaDist(walls: readonly RastaWall[], from: number, side: number): number {
+  if (from < 0) return -1;
+  const dist = new Map<number, number>([[from, 0]]);
+  const queue = [from];
+  for (let q = 0; q < queue.length; q++) {
+    const at = queue[q];
+    if (rastaAtGoal(side, at)) return dist.get(at)!;
+    for (const n of rastaOpen(walls, at)) {
+      if (!dist.has(n)) {
+        dist.set(n, dist.get(at)! + 1);
+        queue.push(n);
+      }
+    }
+  }
+  return -1;
+}
+
+/** a wall may go there: it fits and every pawn still on the board (cell >= 0) keeps a way to its goal */
+export function rastaCanWall(walls: readonly RastaWall[], w: RastaWall, pawns: readonly number[], sides: readonly number[]): boolean {
+  if (!rastaWallFits(walls, w)) return false;
+  const next = [...walls, w];
+  return pawns.every((p, i) => p < 0 || rastaDist(next, p, sides[i]) >= 0);
+}
+
+/** where pawn `me` may step: a free side-by-side cell; next to a pawn, straight over it, or diagonally beside it when a wall, the edge or a pawn is behind */
+export function rastaSteps(walls: readonly RastaWall[], pawns: readonly number[], me: number): number[] {
+  const at = pawns[me];
+  if (at < 0) return [];
+  const taken = new Set(pawns.filter((p) => p >= 0));
+  const out = new Set<number>();
+  for (const n of rastaOpen(walls, at)) {
+    if (!taken.has(n)) {
+      out.add(n);
+      continue;
+    }
+    const over = n + (n - at);
+    const straight = rastaOpen(walls, n).includes(over) && Math.abs((over % RASTA_SIZE) - (n % RASTA_SIZE)) <= 1;
+    if (straight && !taken.has(over)) {
+      out.add(over);
+      continue;
+    }
+    for (const d of rastaOpen(walls, n)) if (d !== at && d !== over && !taken.has(d)) out.add(d);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** how a game ended: someone reached their goal, the others left, or the turn limit */
+export type RastaEnd = 'goal' | 'left' | 'limit';
+
+export interface RastaView {
+  /** players in seat order */
+  seats: string[];
+  /** each seat's side (rastaSideOf): 0 bottom, 1 left, 2 top, 3 right */
+  sides: number[];
+  /** each seat's pawn cell; -1 once they left */
+  pawns: number[];
+  /** walls on the board, with who placed each */
+  walls: (RastaWall & { by: string })[];
+  wallsLeft: Record<string, number>;
+  /** who moved first; turns go round the seats from them */
+  starter: string;
+  turnId: string | null;
+  /** each player's shortest path to their goal now (pawns ignored) */
+  dist: Record<string, number>;
+  /** cells the player to move may step to (rastaSteps); [] once over */
+  steps: number[];
+  /** turns played */
+  moves: number;
+  /** the last turn: a step (from, to) or a wall */
+  last: { seq: number; playerId: string; type: 'step' | 'wall'; from: number | null; to: number | null; wall: RastaWall | null; jump: boolean; auto: boolean } | null;
+  winner: string | null;
+  end: RastaEnd | null;
+  places: Record<string, number>;
+}
+
+/** step the pawn (to: a cell from rastaSteps), or place a wall */
+export type RastaMoveInput = { type: 'step'; to: number } | { type: 'wall'; r: number; c: number; o: 'h' | 'v' };
+
+// ─── Ank Nishana (number target) ──────────────────────────────────────────────────────────
+
+export const ANK_ROUNDS = 5;
+/** numbers each round, the big ones and the small ones (1–10, twice each in the bag) */
+export const ANK_COUNT = 6;
+export const ANK_LARGE: readonly number[] = [25, 50, 75, 100];
+export const ANK_SMALL: readonly number[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+/** the target is always in this range and reachable */
+export const ANK_TARGET_MIN = 101;
+export const ANK_TARGET_MAX = 999;
+/** steps an answer may have (6 numbers make at most 5) */
+export const ANK_MAX_STEPS = 5;
+
+export type AnkOp = '+' | '-' | '*' | '/';
+/** one step: a and b index the values so far (0–5 the round's numbers, 6 + k step k's result); each value is used at most once */
+export interface AnkStep {
+  a: number;
+  op: AnkOp;
+  b: number;
+}
+/** why an answer was refused: an index that is unknown or used twice, a result below 0, a division that isn't whole (or by 0), too many steps */
+export type AnkError = 'index' | 'negative' | 'fraction' | 'steps';
+
+/** a step's result, or the error */
+export function ankApply(x: number, op: AnkOp, y: number): number | AnkError {
+  if (op === '+') return x + y;
+  if (op === '*') return x * y;
+  if (op === '-') return x - y < 0 ? 'negative' : x - y;
+  return y === 0 || x % y !== 0 ? 'fraction' : x / y;
+}
+
+/** runs an answer: every value (the numbers, then each step's result) or the first error */
+export function ankRun(nums: readonly number[], steps: readonly AnkStep[]): { values: number[]; error: AnkError | null } {
+  const values = [...nums];
+  if (steps.length > ANK_MAX_STEPS) return { values, error: 'steps' };
+  const used = new Set<number>();
+  for (const s of steps) {
+    const ok = (i: number) => Number.isInteger(i) && i >= 0 && i < values.length && !used.has(i);
+    if (!ok(s.a) || !ok(s.b) || s.a === s.b || !['+', '-', '*', '/'].includes(s.op)) return { values, error: 'index' };
+    const v = ankApply(values[s.a], s.op, values[s.b]);
+    if (typeof v !== 'number') return { values, error: v };
+    used.add(s.a);
+    used.add(s.b);
+    values.push(v);
+  }
+  return { values, error: null };
+}
+
+/** points for an answer this far from the target: exact 10, within 5 → 7, within 10 → 5, else 0 (the first exact answer gets ANK_FIRST_BONUS more) */
+export const ankPoints = (diff: number): number => (diff === 0 ? 10 : diff <= 5 ? 7 : diff <= 10 ? 5 : 0);
+export const ANK_FIRST_BONUS = 1;
+
+/** a step as players read it: "75 × 4 = 300" */
+export function ankStepText(values: readonly number[], s: AnkStep): string {
+  const sign = { '+': '+', '-': '−', '*': '×', '/': '÷' }[s.op];
+  const v = ankApply(values[s.a], s.op, values[s.b]);
+  return `${values[s.a]} ${sign} ${values[s.b]} = ${typeof v === 'number' ? v : '?'}`;
+}
+
+/** one player's locked answer: steps, the value they picked (index into the values), how far off, points and when (ms after the round started) */
+export interface AnkAnswer {
+  steps: AnkStep[];
+  answer: number;
+  value: number;
+  diff: number;
+  points: number;
+  first: boolean;
+  ms: number;
+}
+
+/** a finished round, shown to everyone */
+export interface AnkReveal {
+  round: number;
+  nums: number[];
+  target: number;
+  /** every player's answer; null when they sent none */
+  answers: Record<string, AnkAnswer | null>;
+  /** a best solution from the solver (exact when one exists) and its value */
+  best: AnkStep[];
+  bestValue: number;
+}
+
+export interface AnkView {
+  round: number;
+  rounds: number;
+  /** countdown before the numbers show, play, reveal of the round just played, over */
+  phase: 'countdown' | 'play' | 'reveal' | 'over';
+  /** round length (s, opts.time) */
+  time: number;
+  /** this round's numbers and target; [] and 0 during the countdown */
+  nums: number[];
+  target: number;
+  /** play starts and ends (server time); reveal: the next countdown starts at nextAt, else null */
+  startsAt: number;
+  endsAt: number;
+  nextAt: number | null;
+  /** players in seat order */
+  seats: string[];
+  /** my locked answer this round (watchers: null) */
+  mine: AnkAnswer | null;
+  /** who has locked an answer this round (the answers stay hidden until the reveal) */
+  locked: Record<string, boolean>;
+  /** the round just finished (reveal and over), else null */
+  reveal: AnkReveal | null;
+  /** every finished round, oldest first (for the end screen) */
+  history: AnkReveal[];
+  /** totals over finished rounds, exact answers, and total answer time (ms; no answer counts the whole round) */
+  scores: Record<string, number>;
+  exacts: Record<string, number>;
+  timeMs: Record<string, number>;
+  winner: string | null;
+  places: Record<string, number>;
+  now: number;
+}
+
+/** lock my answer for this round: the steps and the index of the value I give (0–5 a number as it is, 6 + k a step's result) */
+export type AnkMoveInput = { type: 'submit'; round: number; steps: AnkStep[]; answer: number };
+
+// ─── Tapu (last island) ───────────────────────────────────────────────────────────────────
+
+/** start cells by board size and players (index row * size + col): 2 the middles of the top and bottom rows, 3 two top corners and the bottom middle, 4 the corners clockwise from the top-left */
+export function tapuStarts(size: number, players: number): number[] {
+  const e = size - 1;
+  const at = (r: number, c: number) => r * size + c;
+  if (players <= 2) return [at(0, Math.floor(e / 2)), at(e, Math.ceil(e / 2))];
+  if (players === 3) return [at(0, 0), at(0, e), at(e, Math.floor(size / 2))];
+  return [at(0, 0), at(0, e), at(e, e), at(e, 0)];
+}
+
+/** where a piece at `at` may step: any of the 8 cells around it that still has a tile and no piece; pieces -1 are off the board */
+export function tapuMoves(tiles: readonly boolean[], pieces: readonly number[], size: number, at: number): number[] {
+  if (at < 0) return [];
+  const r = Math.floor(at / size);
+  const c = at % size;
+  const out: number[] = [];
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      const nr = r + dr;
+      const nc = c + dc;
+      if ((dr === 0 && dc === 0) || nr < 0 || nc < 0 || nr >= size || nc >= size) continue;
+      const i = nr * size + nc;
+      if (tiles[i] && !pieces.includes(i)) out.push(i);
+    }
+  }
+  return out;
+}
+
+/** tiles that may be sunk: still there and no piece on them */
+export const tapuSinkable = (tiles: readonly boolean[], pieces: readonly number[]): number[] => tiles.flatMap((t, i) => (t && !pieces.includes(i) ? [i] : []));
+
+export interface TapuView {
+  size: number;
+  /** size × size, index row * size + col: true while the tile is there */
+  tiles: boolean[];
+  /** players in seat order; seat i plays PARTY_COLORS[i] */
+  seats: string[];
+  /** each seat's piece cell; -1 once out (its tile stays) */
+  pieces: number[];
+  /** who moved first; turns go round the seats from them */
+  starter: string;
+  turnId: string | null;
+  /** move: step the piece; sink: remove one empty tile */
+  step: 'move' | 'sink';
+  /** cells the player to move may step to (move step); [] otherwise */
+  steps: number[];
+  /** players out, first out first (could not move, or left) */
+  out: string[];
+  /** turns played */
+  moves: number;
+  /** the last turn: the step and the tile sunk (null while it's still to come or when none was left) */
+  last: { seq: number; playerId: string; from: number; to: number; sunk: number | null; auto: boolean } | null;
+  winner: string | null;
+  places: Record<string, number>;
+}
+
+/** step the piece, then sink a tile; turn does both at once (bots and timeouts) */
+export type TapuMoveInput = { type: 'move'; to: number } | { type: 'sink'; at: number } | { type: 'turn'; to: number; sink: number };
