@@ -70,6 +70,7 @@ import {
   parseCode,
   parseConfig,
   parseFlag,
+  parseCupStart,
   parseGames,
   parsePluggedMove,
   parseGift,
@@ -178,6 +179,8 @@ export function registerHandlers(
   const lastPush = new WeakMap<Room, number>();
   const livePush = new Map<Room, ReturnType<typeof setTimeout>>();
   const broadcast = (room: Room) => {
+    // a cup game that just ended moves its winner on before anyone sees it
+    room.syncCup();
     // saved soon; a restored room resumes its clocks before anything reads them
     roomChanged(room);
     // the turn clock and held seats first, so every view carries their time left
@@ -199,7 +202,8 @@ export function registerHandlers(
 
   const publish = (room: Room, notes: Announcement[]) => {
     broadcast(room);
-    for (const note of notes) io.to(room.code).emit('announce', note);
+    // cup results and next matches come with whatever moved the room
+    for (const note of [...notes, ...room.takeCupNotes()]) io.to(room.code).emit('announce', note);
   };
 
   /** wrong room PINs per network */
@@ -1082,7 +1086,7 @@ export function registerHandlers(
         await startGame(room, member, 'Rematch');
       } catch (err) {
         // can't deal again (e.g. someone is short of coins): everyone lands in the lobby instead
-        broadcast(room);
+        publish(room, []);
         throw err;
       }
     });
@@ -1229,6 +1233,19 @@ export function registerHandlers(
     });
 
     // host lets watchers chat and talk, or mutes them; any time
+    // host starts a knockout cup from the lobby, or ends it
+    on('cup:start', (p) => {
+      const { room, member } = current();
+      room.startCup(member.id, parseCupStart(p));
+      publish(room, []);
+    });
+
+    on('cup:end', () => {
+      const { room, member } = current();
+      room.endCup(member.id);
+      publish(room, []);
+    });
+
     on('room:watchTalk', (p) => {
       const { room, member } = current();
       const talk = parseFlag(p.on, 'Watchers can talk');

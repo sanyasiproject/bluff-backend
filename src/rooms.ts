@@ -1,6 +1,7 @@
 import { NO_WEAR, shopLookOf } from './services/shop.js';
 import { randomBytes, randomInt } from 'node:crypto';
 import { computeAwards } from './awards.js';
+import { currentGroup, markGone, newCup, playersOf, recordWin } from './cup.js';
 import { cardName, describeClaim, ordinal, secureRandom } from './cards.js';
 import { Crazy7Game } from './crazy7/game.js';
 import { RangGame } from './rang/game.js';
@@ -8,7 +9,7 @@ import type { PluggedGame } from './games/module.js';
 import { maybeModule, moduleOf } from './games/registry.js';
 import { rangCardName, rangColorName } from './rang/names.js';
 import { Game, GameError } from './game.js';
-import type { GameEvent, GameRecord, Member, MemberAccount, TableGame, WatchRequest } from './models.js';
+import type { CupState, GameEvent, GameRecord, Member, MemberAccount, TableGame, WatchRequest } from './models.js';
 import { dealSecrets, secretView } from './secrets.js';
 import { ReplayRecorder } from './replay.js';
 import { assertCanStartVote, dropExpired, tallyVote, voteResult, voteView, type RemoveVote, type VoteSeats } from './removeVote.js';
@@ -50,6 +51,10 @@ import {
   VOTE_ERROR_TEXT,
   WATCH_TALK_TEXT,
   type GameKind,
+  CUP,
+  CUP_TEXT,
+  cupRoundName,
+  cupSizes,
 } from './types.js';
 
 /** why a stake is too high for the bots at the table, for players to read */
@@ -172,6 +177,12 @@ export class Room {
   /** the room's chat list, oldest first; gone with the room */
   messages: RoomMessage[] = [];
   private messageSeq = 0;
+  /** the knockout cup on in this room, or just won; null when none */
+  cup: CupState | null = null;
+  /** cup notes waiting for the next publish */
+  private cupNotes: Announcement[] = [];
+  /** the game id whose cup result is already in */
+  private cupSettled = '';
 
   constructor(readonly code: string) {}
 
@@ -234,8 +245,8 @@ export class Room {
       socketId: null,
       lastSeen: Date.now(),
       // late or extra people watch, and get a seat in the next game
-      watching: watch || this.phase === 'playing' || this.players().length >= this.seatLimit,
-      watchByChoice: watch,
+      watching: watch || !!this.cup || this.phase === 'playing' || this.players().length >= this.seatLimit,
+      watchByChoice: watch || !!this.cup,
       slot: null,
       userId: account?.userId ?? null,
       coins: account?.coins ?? null,
@@ -280,6 +291,7 @@ export class Room {
     this.lastChat.delete(id);
     this.forgetSwaps(id);
     if (this.phase === 'lobby') this.fillSeats();
+    this.cupLeft(id);
     if (this.hostId === id) {
       // the host role only ever goes to a person
       const people = this.members.filter((m) => !m.bot);
@@ -301,6 +313,7 @@ export class Room {
     this.assertNotStarting();
     if (this.phase !== 'lobby') throw new GameError('Bots can only join in the lobby');
     if (this.rankedTable) throw new GameError("Bots can't play ranked games");
+    if (this.cup && !this.cup.championId) throw new GameError(CUP_TEXT.noBots);
     if (this.players().length >= this.seatLimit) throw new GameError(`All ${this.seatLimit} seats are taken`);
     const bot = this.addMember(name);
     bot.bot = true;
@@ -418,6 +431,7 @@ export class Room {
     this.lastChat.delete(targetId);
     this.forgetSwaps(targetId);
     if (this.phase === 'lobby') this.fillSeats();
+    this.cupLeft(targetId);
     return { kicked: target, events };
   }
 
@@ -469,6 +483,7 @@ export class Room {
     if (targetId !== by) this.assertHost(by);
     this.assertNotStarting();
     if (this.phase !== 'lobby') throw new GameError('You can switch between playing and watching in the lobby');
+    if (this.cup && !this.cup.championId) throw new GameError(CUP_TEXT.locked);
     const m = this.member(targetId);
     if (m.bot) throw new GameError('Bots always play. Remove the bot instead');
     if (watching) {
@@ -520,6 +535,11 @@ export class Room {
     this.assertHost(by);
     this.assertNotStarting();
     if (this.phase !== 'lobby') throw new GameError('Settings can only change in the lobby');
+    if (this.cup && !this.cup.championId) {
+      if (config.game !== this.cup.game) throw new GameError(CUP_TEXT.sameGame);
+      if (config.stake > 0 || config.ranked) throw new GameError(CUP_TEXT.free);
+      if (config.teams && gameInfo(config.game).teams) throw new GameError(CUP_TEXT.noTeams);
+    }
     // a ranked Bluff table is for people only (Crazy 7 keeps the setting but ignores it)
     if (config.ranked && (config.game ?? 'bluff') === 'bluff' && this.hasBots) throw new GameError('Ranked tables are for people only. Remove the bots first');
     // picking a stake above what the bots allow is refused; picking a lower bot level brings the stake down with it
@@ -868,6 +888,8 @@ export class Room {
       throw new GameError('Only the host can end the game');
     }
     this.notePlaces();
+    if (this.phase === 'over') this.syncCup();
+    else this.noteCupStopped();
     this.game = null;
     this.c7 = null;
     this.rang = null;
@@ -879,6 +901,134 @@ export class Room {
     this.secretCards.clear();
     this.seatHeld.clear();
     this.fillSeats();
+    this.seatCup();
+  }
+
+  /** host starts a knockout cup in the lobby: every person not watching by choice takes part.
+   *  size: players in each game; order: round 1 seats as the host placed them, or null for a random draw */
+  startCup(by: string, opts: { size: number; order: string[] | null } = { size: 2, order: null }, rand: (n: number) => number = secureRandom): void {
+    this.assertHost(by);
+    this.assertNotStarting();
+    if (this.phase !== 'lobby') throw new GameError(CUP_TEXT.lobbyOnly);
+    if (this.cup && !this.cup.championId) throw new GameError(CUP_TEXT.running);
+    const info = gameInfo(this.config.game);
+    const sizes = cupSizes(info);
+    if (sizes.length === 0) throw new GameError(CUP_TEXT.oneVsOne(info.name));
+    if (!sizes.includes(opts.size)) throw new GameError(CUP_TEXT.badSize(info.name, sizes[sizes.length - 1]));
+    if (this.config.stake > 0 || this.config.ranked) throw new GameError(CUP_TEXT.free);
+    if (this.config.teams && info.teams) throw new GameError(CUP_TEXT.noTeams);
+    if (this.hasBots) throw new GameError(CUP_TEXT.noBots);
+    const entrants = this.members.filter((m) => !m.bot && !m.watchByChoice);
+    if (entrants.length < CUP.min || entrants.length > CUP.max) throw new GameError(CUP_TEXT.needCount);
+    const order = opts.order;
+    if (order && (order.length !== entrants.length || new Set(order).size !== order.length || !entrants.every((m) => order.includes(m.id)))) {
+      throw new GameError(CUP_TEXT.badOrder);
+    }
+    this.cup = newCup(this.config.game, entrants.map((m) => ({ id: m.id, name: m.name })), opts.size, order, rand);
+    this.cupNotes.push(this.note('room', CUP_TEXT.started(entrants.length, info.name, !!order)));
+    this.cupNews();
+    this.seatCup();
+  }
+
+  /** host ends the cup (or clears a won one): seats free up as before a cup */
+  endCup(by: string): void {
+    this.assertHost(by);
+    this.assertNotStarting();
+    if (this.phase !== 'lobby') throw new GameError(CUP_TEXT.lobbyOnly);
+    if (!this.cup) return;
+    const won = !!this.cup.championId;
+    this.cup = null;
+    for (const m of this.members) {
+      m.watchByChoice = false;
+      m.watching = true;
+      m.ready = false;
+    }
+    this.fillSeats();
+    if (!won) this.cupNotes.push(this.note('room', CUP_TEXT.ended(this.member(by).name)));
+  }
+
+  /** cup notes made since the last call, for the room to hear */
+  takeCupNotes(): Announcement[] {
+    const out = this.cupNotes;
+    this.cupNotes = [];
+    return out;
+  }
+
+  /** the cup game just ended: 1st place goes on at once, so the game-over screen already shows it (once per game) */
+  syncCup(): void {
+    if (!this.cup || this.phase !== 'over' || this.cupSettled === this.gameId) return;
+    this.cupSettled = this.gameId;
+    this.noteCupResult();
+  }
+
+  /** the current cup game's players who are all in the table's game: this is their game */
+  private cupGameOn(): boolean {
+    const grp = this.cup && currentGroup(this.cup);
+    const g = this.table;
+    return !!grp && !!g && playersOf(this.cup!, grp).every((id) => g.order.includes(id));
+  }
+
+  /** a cup game stopped before its end: it's played again */
+  private noteCupStopped(): void {
+    if (this.cupGameOn()) this.cupNotes.push(this.note('room', CUP_TEXT.again));
+  }
+
+  /** a finished cup game: 1st place goes on; a draw is played again */
+  private noteCupResult(): void {
+    const cup = this.cup;
+    const grp = cup && currentGroup(cup);
+    const g = this.table;
+    if (!cup || !grp || !g || !this.cupGameOn()) return;
+    const here = playersOf(cup, grp);
+    const won = !g.aborted ? g.winners().filter((id) => here.includes(id)) : [];
+    if (won.length !== 1) {
+      this.cupNotes.push(this.note('room', CUP_TEXT.again));
+      return;
+    }
+    const round = cupRoundName(cup.current!.round, cup.rounds.length);
+    const others = recordWin(cup, won[0]);
+    this.cupNotes.push(this.note('room', CUP_TEXT.won(round, cup.names[won[0]], others.map((id) => cup.names[id]))));
+    this.cupNews();
+  }
+
+  /** an entrant left: they're out; a game left with one player goes to them */
+  private cupLeft(id: string): void {
+    const cup = this.cup;
+    if (!cup || cup.championId || !(id in cup.names) || cup.gone.includes(id)) return;
+    const before = cup.current && `${cup.current.round}:${cup.current.group}`;
+    const grp = currentGroup(cup);
+    const inNow = !!grp && grp.ids.includes(id);
+    markGone(cup, id);
+    const moved = (cup.current && `${cup.current.round}:${cup.current.group}`) !== before;
+    // the room already says who left; the cup adds who goes through
+    if (inNow && grp!.how === 'walkover') this.cupNotes.push(this.note('room', CUP_TEXT.walkover(cup.names[grp!.winner!], cup.names[id])));
+    if (this.phase === 'lobby') this.seatCup();
+    if (moved || cup.championId) this.cupNews();
+  }
+
+  /** the next game, or the champion */
+  private cupNews(): void {
+    const cup = this.cup!;
+    if (cup.championId) {
+      this.cupNotes.push(this.note('room', CUP_TEXT.champion(cup.names[cup.championId])));
+      return;
+    }
+    const grp = currentGroup(cup);
+    if (grp) this.cupNotes.push(this.note('room', CUP_TEXT.next(cupRoundName(cup.current!.round, cup.rounds.length), playersOf(cup, grp).map((id) => cup.names[id]))));
+  }
+
+  /** in the lobby during a cup: the players of the current game sit, everyone else watches */
+  private seatCup(): void {
+    const grp = this.cup && currentGroup(this.cup);
+    if (!grp || this.phase !== 'lobby') return;
+    const seat = playersOf(this.cup!, grp);
+    for (const p of this.members) {
+      const plays = seat.includes(p.id);
+      if (plays === !p.watching) continue;
+      p.watching = !plays;
+      p.watchByChoice = !plays;
+      p.ready = false;
+    }
   }
 
   /** keeps each seat's place from a finished registry game; a stopped one clears them */
@@ -1142,6 +1292,7 @@ export class Room {
       pin: meId === this.hostId ? this.pin : null,
       vote: voteView(this.vote, this.voteSeats(), meId),
       watchTalk: this.watchTalk !== false,
+      cup: this.cup && { game: this.cup.game, size: this.cup.size, picked: this.cup.picked, names: this.cup.names, rounds: this.cup.rounds, current: this.cup.current, championId: this.cup.championId, gone: this.cup.gone },
     };
   }
 

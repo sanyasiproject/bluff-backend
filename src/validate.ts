@@ -307,6 +307,15 @@ export function parseRole(value: unknown): Role {
   return value;
 }
 
+/** cup:start: players in each game (2 to 4, default 2), and round 1 seats as the host placed them (member ids) or null for a random draw */
+export function parseCupStart(p: { size?: unknown; order?: unknown }): { size: number; order: string[] | null } {
+  const size = p.size === undefined ? 2 : p.size;
+  if (typeof size !== 'number' || !Number.isInteger(size) || size < 2 || size > 4) throw new GameError('Players in each game must be 2, 3 or 4');
+  if (p.order === undefined || p.order === null) return { size, order: null };
+  if (!Array.isArray(p.order) || p.order.length > 12 || !p.order.every((id) => typeof id === 'string' && id.length <= 32)) throw new GameError('Place every player in a group once');
+  return { size, order: p.order as string[] };
+}
+
 export function parseFlag(value: unknown, what: string): boolean {
   if (typeof value !== 'boolean') throw new GameError(`${what} must be true or false`);
   return value;

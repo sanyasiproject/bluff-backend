@@ -1585,7 +1585,105 @@ export interface RoomView {
   vote?: RemoveVoteView | null;
   /** watchers may type in room chat, send quick chat and emoji, and talk in live voice; the host turns it off or on any time with room:watchTalk (default on; missing from older servers: chat only, no voice) */
   watchTalk?: boolean;
+  /** the room's knockout cup, while one is on or just won; null when none (missing from older servers) */
+  cup?: CupView | null;
 }
+
+/** Knockout cup: 3 to 8 people play one game kind, one game at a time in this room, until one is left */
+export const CUP = { min: 3, max: 8 } as const;
+
+/** how a game of the cup was decided: played, a free pass (alone in the group), or everyone else left */
+export type CupHow = 'played' | 'bye' | 'walkover';
+
+/** one game of the cup: 2 to 4 players, the winner goes on */
+export interface CupGroupView {
+  /** member ids in seat order; null while an earlier game that fills the spot is still to play */
+  ids: (string | null)[];
+  winner: string | null;
+  how: CupHow | null;
+}
+
+export interface CupView {
+  game: GameKind;
+  /** players in each game: 2 is one against one; groups come out smaller when the numbers don't divide */
+  size: number;
+  /** the host placed everyone in round 1; false: names drawn at random */
+  picked: boolean;
+  /** every entrant's name by member id, kept after they leave */
+  names: Record<string, string>;
+  /** round 1 first; the last round is the final */
+  rounds: CupGroupView[][];
+  /** the game to play next; null once there is a champion */
+  current: { round: number; group: number } | null;
+  championId: string | null;
+  /** entrants who left the room: out of the cup */
+  gone: string[];
+}
+
+/** a cup's shape: for each round, how many players are in each game. Groups are filled as evenly as they can be (8 in 4s: 4+4, then a final of 2) */
+export function cupShape(players: number, size: number): number[][] {
+  const rounds: number[][] = [];
+  let n = players;
+  while (n > 1) {
+    const games = Math.ceil(n / size);
+    rounds.push(Array.from({ length: games }, (_, i) => Math.floor(n / games) + (i < n % games ? 1 : 0)));
+    n = games;
+  }
+  return rounds;
+}
+
+/** where each game's winner sits next round, as [game, seat], by game index in this round.
+ *  Free passes (games of 1) feed real games first, so nobody gets two in a row */
+export function cupFeeds(rounds: { ids: unknown[] }[][], round: number): [number, number][] {
+  const next = rounds[round + 1];
+  if (!next) return [];
+  const games = rounds[round];
+  const order = [...games.keys()].sort((a, b) => Number(games[b].ids.length === 1) - Number(games[a].ids.length === 1) || a - b);
+  const seats: [number, number][] = next.flatMap((g, gi) => g.ids.map((_, si) => [gi, si] as [number, number]));
+  const out: [number, number][] = [];
+  order.forEach((game, i) => (out[game] = seats[i]));
+  return out;
+}
+
+/** each game's number across the whole cup (Game 1, 2, …), by round and index; free passes get none */
+export function cupGameNumbers(rounds: { ids: unknown[] }[][]): (number | null)[][] {
+  let n = 0;
+  return rounds.map((r) => r.map((g) => (g.ids.length > 1 ? ++n : null)));
+}
+
+/** the game sizes the host may pick for this game: 2 up to 4, as the game allows */
+export function cupSizes(info: { minPlayers: number; maxPlayers: number }): number[] {
+  if (info.minPlayers > 2) return [];
+  return [2, 3, 4].filter((n) => n <= info.maxPlayers);
+}
+
+/** Final, Semi-final, Quarter-final, then Round 1 for anything earlier */
+export function cupRoundName(round: number, rounds: number): string {
+  const left = rounds - round;
+  return left === 1 ? 'Final' : left === 2 ? 'Semi-final' : left === 3 ? 'Quarter-final' : `Round ${round + 1}`;
+}
+
+/** room notes and refusals for the knockout cup */
+export const CUP_TEXT = {
+  started: (n: number, game: string, picked: boolean) => `🏆 Knockout cup: ${n} players, ${game}. ${picked ? 'The host made the groups' : 'Names drawn at random'}`,
+  next: (round: string, names: string[]) => `⚔️ ${round}: ${names.join(' vs ')}`,
+  won: (round: string, winner: string, others: string[]) => `✅ ${winner} beat ${others.join(', ')} in the ${round}`,
+  walkover: (winner: string, loser: string) => `🚶 ${loser} left, ${winner} goes through`,
+  again: 'No winner in that game, it is played again',
+  champion: (name: string) => `🏆 ${name} won the cup!`,
+  ended: (host: string) => `${host} ended the cup`,
+  needCount: `A cup needs ${CUP.min} to ${CUP.max} players. Watchers don't take part`,
+  noBots: 'A cup is for people only. Remove the bots first',
+  free: 'A cup is played for free. Set the stake to 0 and turn Ranked off',
+  noTeams: 'A cup is everyone for themselves. Turn 2v2 off first',
+  oneVsOne: (game: string) => `${game} can't be played in a cup`,
+  badSize: (game: string, max: number) => `${game} games take up to ${max} players`,
+  badOrder: 'Place every player in a group once',
+  running: 'A cup is already on',
+  locked: 'The cup decides who plays. End the cup to change seats',
+  sameGame: 'The cup plays one game. End the cup to change it',
+  lobbyOnly: 'The cup can start or end in the lobby',
+} as const;
 
 /** room notes and refusals for the host's watcher talk switch */
 export const WATCH_TALK_TEXT = {

@@ -1,7 +1,7 @@
 import type { Switches } from './switches.js';
 import type { GameStatsService } from './services/gameStats.js';
 import type { ChessFinish, ChessSettlement } from './services/chess.js';
-import type { Award, Card, ChessPerf, ChessRatingBadge, CoinResult, GameConfig, GameReplay, InviteEvent, LifetimeStats, LudoLookChoice, PlayReveal, Rank, RankDivisionId, SazaBadge, ShopLookKind } from './types.js';
+import type { Award, Card, CupView, ChessPerf, ChessRatingBadge, CoinResult, GameConfig, GameReplay, InviteEvent, LifetimeStats, LudoLookChoice, PlayReveal, Rank, RankDivisionId, SazaBadge, ShopLookKind } from './types.js';
 import type { BetResult, Habits, PlayerStats } from './tableTypes.js';
 // game-facing shapes live in tableTypes.ts (pure, shared with the apps' offline rules)
 export type { Habits, BetResult, PlayerStats, TableGame, GameEvent, GomokuEvent, UtttEvent, WordHuntEvent, CarromGameEvent, BombEvent, SeaEvent, ChessEvent, FruitEvent, SpikesEvent, SnakesEvent, DartsEvent, DotsEvent, ColorWarEvent, RmcsEvent, LudoEvent, MissionCounts } from './tableTypes.js';
@@ -109,6 +109,9 @@ export interface MemberAccount {
 }
 
 /** someone asking to watch a game in progress; the host lets them in or not */
+/** a room's knockout cup, as everyone sees it */
+export type CupState = CupView;
+
 export interface WatchRequest {
   id: string;
   name: string;
