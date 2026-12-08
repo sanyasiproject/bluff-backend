@@ -19,8 +19,6 @@ export const PHYS = {
   drag: 0.1,
   /** below this speed a piece stops */
   stopV: 0.004,
-  /** the shot must point at least this far into the board (unit direction's forward part) */
-  minForward: 0.05,
   /** quieter hits and wall knocks than this aren't reported */
   soundV: 0.06,
   maxEvents: 400,
@@ -60,22 +58,11 @@ export interface CarromResult {
   ms: number;
 }
 
-/** a shot direction in a player's frame (du to their right, df into the board), normalised and turned into the board */
+/** a shot direction in a player's frame (du to their right, df into the board), normalised; any way round, backward shots too */
 export function aimOf(du: number, df: number): [number, number] {
-  let len = Math.sqrt(du * du + df * df);
-  if (!(len > 0)) {
-    du = 0;
-    df = 1;
-    len = 1;
-  }
-  du = du / len;
-  df = df / len;
-  // no backward shots: at least a little into the board
-  if (!(df >= PHYS.minForward)) {
-    df = PHYS.minForward;
-    du = (du < 0 ? -1 : 1) * Math.sqrt(1 - df * df);
-  }
-  return [du, df];
+  const len = Math.sqrt(du * du + df * df);
+  if (!(len > 0)) return [0, 1];
+  return [du / len, df / len];
 }
 
 /** a shot from a player's baseline: x 0..1 along it, (du, df) as aimOf takes it, power 0..1 */

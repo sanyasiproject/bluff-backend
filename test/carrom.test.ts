@@ -112,7 +112,7 @@ describe('Carrom game', () => {
     expect(g.colors!.get('a')).toBe('w');
     expect(g.turnId).toBe('a');
     expect(() => game(['a', 'b', 'c'])).toThrow(/Classic/);
-    expect(() => carromModule.checkStart!(cfg('classic'), 3)).toThrow(/Freestyle/);
+    expect(() => carromModule.checkStart!(cfg('classic'), 3)).toThrow(/Pick Points/);
     expect(() => carromModule.checkStart!(cfg('freestyle'), 3)).not.toThrow();
     expect(game(['a', 'b', 'c'], 'freestyle').teams).toBeNull();
   });

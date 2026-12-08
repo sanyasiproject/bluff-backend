@@ -73,7 +73,7 @@ export class CarromGame implements TableGame<Card> {
     if (order.length < 2 || order.length > 4) throw new GameError('Carrom needs 2 to 4 players');
     this.mode = gameOpt<string>(config, 'mode') === 'freestyle' ? 'freestyle' : 'classic';
     this.length = gameOpt<string>(config, 'length') === 'full' ? 'full' : 'quick';
-    if (this.mode === 'classic' && order.length === 3) throw new GameError('Classic carrom is for 2 or 4 players (2v2). Pick Freestyle for 3');
+    if (this.mode === 'classic' && order.length === 3) throw new GameError('Classic carrom is for 2 or 4 players (2v2). Pick Points for 3');
     this.bots = new Set(botIds);
     const sides = CARROM_SIDES[order.length as 2 | 3 | 4];
     order.forEach((id, i) => {

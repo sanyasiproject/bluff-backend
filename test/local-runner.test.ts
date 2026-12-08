@@ -254,7 +254,7 @@ describe('local runner: refused moves', () => {
     expect(() => createLocalGame('ludo', {}, seatsOf(0, 2))).toThrow(/person/);
     expect(() => createLocalGame('ludo', {}, seatsOf(2, 1), { teams: true })).toThrow(/Teams/);
     expect(() => createLocalGame('gomoku', {}, seatsOf(2, 2), { teams: true })).toThrow(/Teams/);
-    expect(() => createLocalGame('carrom', { mode: 'classic' }, seatsOf(2, 1))).toThrow(/Freestyle/);
+    expect(() => createLocalGame('carrom', { mode: 'classic' }, seatsOf(2, 1))).toThrow(/Pick Points/);
     expect(() => createLocalGame('dots', {}, [{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }])).toThrow(GameError);
     expect(() => createLocalGame('fruit' as LocalKind, {}, seatsOf(2, 0))).toThrow(/offline/);
     // unknown options fall back to the defaults; chess is never rated

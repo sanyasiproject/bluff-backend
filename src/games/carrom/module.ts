@@ -63,7 +63,7 @@ export const carromModule: GameModule<CarromGame> = {
   // sims in short slices off the event loop
   botThink: (g, botId, rand) => decide(seatOf(g, botId), g.config.botLevel, rand),
   checkStart(config: GameConfig, players: number) {
-    if (gameOpt<string>(config, 'mode') !== 'freestyle' && players === 3) throw new GameError('Classic carrom is for 2 or 4 players (2v2). Pick Freestyle for 3');
+    if (gameOpt<string>(config, 'mode') !== 'freestyle' && players === 3) throw new GameError('Classic carrom is for 2 or 4 players (2v2). Pick Points for 3');
   },
   turnKey: (g) => `${g.stepSeq}|${g.turnId}`,
   inPlay: (g, id) => g.inPlay(id),

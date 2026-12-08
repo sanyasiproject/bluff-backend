@@ -60,7 +60,7 @@ describe('room rules for the new games', () => {
   it('Classic carrom refuses 3 players before the start; Freestyle takes them', () => {
     const { r, people } = lobby(['Asha', 'Ravi', 'Meena']);
     r.setConfig(people[0].id, config('carrom', { mode: 'classic', length: 'quick' }));
-    expect(() => r.start(people[0].id)).toThrow(/Freestyle/);
+    expect(() => r.start(people[0].id)).toThrow(/Pick Points/);
     expect(r.phase).toBe('lobby');
     r.setConfig(people[0].id, config('carrom', { mode: 'freestyle', length: 'quick' }));
     r.start(people[0].id);

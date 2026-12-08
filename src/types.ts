@@ -3249,11 +3249,11 @@ export const GAME_CATALOG: readonly GameInfo[] = [
     options: [
       { id: 'mode', label: 'Mode', default: 'classic', choices: [
         { value: 'classic', label: 'Classic', hint: 'Your colour only, cover the queen. 4 play as 2v2' },
-        { value: 'freestyle', label: 'Freestyle', hint: 'Any coin scores: white 20, black 10, queen 50' },
+        { value: 'freestyle', label: 'Points', hint: 'Any coin scores: white 20, black 10, queen 50. Most points wins' },
       ] },
       { id: 'length', label: 'Length', default: 'quick', choices: [
         { value: 'quick', label: 'Quick', hint: 'One board' },
-        { value: 'full', label: 'Full', hint: 'Classic: first to 25. Freestyle: 3 boards' },
+        { value: 'full', label: 'Full', hint: 'Classic: first to 25. Points: 3 boards' },
       ] },
     ] },
   { kind: 'seabattle', name: 'Sea Battle', emoji: '🚢', tagline: 'Hide your fleet, hunt everyone else’s', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#0277bd', '#1a237e'],

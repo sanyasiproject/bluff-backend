@@ -40,13 +40,15 @@ describe('carrom board', () => {
     expect(Math.abs(x - 0.5)).toBeLessThan(0.15);
   });
 
-  it('no backward shots: the direction is turned into the board', () => {
+  it('any direction, backward shots too: the direction is only normalised', () => {
     const [du, df] = aimOf(0.3, -1);
-    expect(df).toBeCloseTo(PHYS.minForward, 12);
+    expect(Math.sqrt(du * du + df * df)).toBeCloseTo(1, 12);
+    expect(df).toBeLessThan(0);
     expect(du).toBeGreaterThan(0);
     expect(aimOf(0, 0)).toEqual([0, 1]);
+    // side 0 sits at the bottom: a backward shot heads down the board (y grows)
     const l = launchOf(0, 0.5, 0, -1, 1);
-    expect(l.vy).toBeLessThan(0);
+    expect(l.vy).toBeGreaterThan(0);
   });
 });
 
