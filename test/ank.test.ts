@@ -119,10 +119,10 @@ describe('Ank Nishana solver', () => {
 });
 
 describe('Ank Nishana rounds and numbers', () => {
-  it('needs 2 to 8 players and reads its options', () => {
-    expect(() => setUp(['A'])).toThrow('Ank Nishana needs 2 to 8 players');
-    expect(() => setUp(Array.from({ length: 9 }, (_, i) => `P${i}`))).toThrow('Ank Nishana needs 2 to 8 players');
-    expect(setUp(Array.from({ length: 8 }, (_, i) => `P${i}`)).g.order).toHaveLength(8);
+  it('needs 2 to 5 players and reads its options', () => {
+    expect(() => setUp(['A'])).toThrow('Ank Nishana needs 2 to 5 players');
+    expect(() => setUp(Array.from({ length: 6 }, (_, i) => `P${i}`))).toThrow('Ank Nishana needs 2 to 5 players');
+    expect(setUp(Array.from({ length: 5 }, (_, i) => `P${i}`)).g.order).toHaveLength(5);
     const d = setUp().g;
     expect([d.roundMs, d.large]).toEqual([60_000, 'mix']);
     const o = setUp(['A', 'B'], [], { time: 45, large: 2 }).g;
@@ -216,16 +216,14 @@ describe('Ank Nishana answers and scoring', () => {
     expect(() => send(g, 'A', { steps: [], answer: 0 })).toThrow('This round is over');
   });
 
-  it('scores 10 (+1 for the first exact), 7 within 5, 5 within 10, else 0; no answer 0', () => {
-    const { g, clock } = playing(['A', 'B', 'C', 'D', 'E', 'F']);
+  it('scores 10 (+1 for the first exact), 7 within 5, 5 within 10; no answer 0', () => {
+    const { g, clock } = playing(['A', 'B', 'C', 'D', 'F']);
     clock.t = g.startsAt + 4_000;
     expect(send(g, 'B', { steps: EXACT, answer: 7 })).toEqual([{ kind: 'ank', ev: { type: 'lock', playerId: 'B' } }]);
     clock.t += 1_000;
     send(g, 'A', { steps: EXACT, answer: 7 });
     send(g, 'C', { steps: OFF2, answer: 6 });
     send(g, 'D', { steps: OFF8, answer: 7 });
-    // a plain number as it is
-    send(g, 'E', { steps: OFF12, answer: 0 });
     expect(g.view('B', true).mine).toMatchObject({ value: 302, diff: 0, points: 11, first: true, ms: 4_000 });
     expect(g.view('A', true).mine).toMatchObject({ value: 302, points: 10, first: false, ms: 5_000 });
     clock.t = g.endsAt;
@@ -235,15 +233,25 @@ describe('Ank Nishana answers and scoring', () => {
     expect(r).toMatchObject({ round: 1, nums: NUMS, target: 302, bestValue: 302 });
     expect(ankRun(NUMS, r.best).values).toContain(302);
     expect(Object.fromEntries(Object.entries(r.answers).map(([id, a]) => [id, a && [a.value, a.diff, a.points]]))).toEqual({
-      A: [302, 0, 10], B: [302, 0, 11], C: [300, 2, 7], D: [310, 8, 5], E: [75, 227, 0], F: null,
+      A: [302, 0, 10], B: [302, 0, 11], C: [300, 2, 7], D: [310, 8, 5], F: null,
     });
     expect(r.answers.C!.steps).toEqual(OFF2);
     const v = g.view('F', true);
-    expect(v.scores).toEqual({ A: 10, B: 11, C: 7, D: 5, E: 0, F: 0 });
-    expect(v.exacts).toEqual({ A: 1, B: 1, C: 0, D: 0, E: 0, F: 0 });
+    expect(v.scores).toEqual({ A: 10, B: 11, C: 7, D: 5, F: 0 });
+    expect(v.exacts).toEqual({ A: 1, B: 1, C: 0, D: 0, F: 0 });
     expect(v.timeMs.F).toBe(60_000);
     expect(ankModule.tallies(g, 'B')).toEqual({ exacts: 1, bestScore: 0 });
     expect(ankModule.describe(g, ev[0], name)).toEqual(['round', 'B hits it first! 🎯']);
+  });
+
+  it('a plain number as it is: further than 10 off scores 0', () => {
+    const { g, clock } = playing(['A', 'E']);
+    clock.t = g.startsAt + 4_000;
+    send(g, 'E', { steps: OFF12, answer: 0 });
+    clock.t = g.endsAt;
+    ankModule.auto(g)!.run();
+    const a = g.view('A', true).reveal!.answers.E!;
+    expect([a.value, a.diff, a.points]).toEqual([75, 227, 0]);
   });
 
   it('the round ends at once when everyone still in has locked', () => {

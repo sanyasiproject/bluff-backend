@@ -64,7 +64,7 @@ export class BingoGame implements TableGame<Card> {
     botIds: string[] = [],
     readonly now: () => number = Date.now,
   ) {
-    if (order.length < 2 || order.length > 8) throw new GameError('Bingo needs 2 to 8 players');
+    if (order.length < 2 || order.length > 5) throw new GameError('Bingo needs 2 to 5 players');
     const setup = Number(gameOpt<number>(config, 'setup'));
     this.setupSec = setup === 30 || setup === 90 ? setup : 60;
     this.callSec = config.turnTimer && Number(config.turnSec) > 0 ? Number(config.turnSec) : BINGO_CALL_SEC;

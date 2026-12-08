@@ -3204,7 +3204,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'preview', label: 'Tilt preview', default: true, choices: [{ value: true, label: 'On', hint: 'Ghost marbles and gift warning' }, { value: false, label: 'Off', hint: 'See the roll in your head' }] },
       { id: 'glow', label: 'Khatra glow', default: true, choices: [{ value: true, label: 'On', hint: 'Marbles one tilt from locking glow' }, { value: false, label: 'Off' }] },
     ] },
-  { kind: 'bingo', name: 'Bingo', emoji: '🔢', tagline: 'Fill your grid, call numbers, light up B-I-N-G-O', category: 'board', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#ec407a', '#5e35b1'],
+  { kind: 'bingo', name: 'Bingo', emoji: '🔢', tagline: 'Fill your grid, call numbers, light up B-I-N-G-O', category: 'board', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#ec407a', '#5e35b1'],
     options: [
       { id: 'setup', label: 'Setup time', default: 60, choices: [{ value: 30, label: '30 s' }, { value: 60, label: '60 s' }, { value: 90, label: '90 s' }] },
     ] },
@@ -3214,7 +3214,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'doubleMill', label: 'Two lines at once', default: 1, choices: [{ value: 1, label: 'Take 1' }, { value: 2, label: 'Take 2', hint: 'Two lines in one move take two gotis' }] },
     ] },
   { kind: 'rasta', name: 'Rasta Rok', emoji: '🧱', tagline: 'Race to the far side, slow rivals with walls', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#8d6e63', '#26a69a'], options: [] },
-  { kind: 'ank', name: 'Ank Nishana', emoji: '🧮', tagline: 'Same six numbers for all. Hit the target', category: 'party', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#00897b', '#f9a825'],
+  { kind: 'ank', name: 'Ank Nishana', emoji: '🧮', tagline: 'Same six numbers for all. Hit the target', category: 'party', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#00897b', '#f9a825'],
     options: [
       { id: 'time', label: 'Round', default: 60, choices: [{ value: 45, label: '45 s' }, { value: 60, label: '60 s' }, { value: 90, label: '90 s' }] },
       { id: 'large', label: 'Big numbers', default: 'mix', choices: [{ value: 'mix', label: 'Mix', hint: '1 or 2 big numbers each round' }, { value: 1, label: '1 big' }, { value: 2, label: '2 big' }] },
@@ -3274,9 +3274,9 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'time', label: 'Round', default: 120, choices: [{ value: 90, label: '1.5 min' }, { value: 120, label: '2 min' }, { value: 180, label: '3 min' }] },
     ] },
   CHESS_CATALOG,
-  { kind: 'bluff', name: 'Bluff', emoji: '🃏', tagline: 'Lie with a straight face, catch the liars', category: 'cards', minPlayers: 2, maxPlayers: 8, teams: true, bots: true, colors: ['#2e7d32', '#004d40'], options: [] },
-  { kind: 'crazy7', name: 'Crazy 7', emoji: '7️⃣', tagline: 'Match suit or number, 7s make them pick', category: 'cards', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, colors: ['#6a1b9a', '#283593'], options: [] },
-  { kind: 'rang', name: 'Rang', emoji: '🌈', tagline: 'Colour cards, wilds and +4s', category: 'cards', minPlayers: 2, maxPlayers: 8, teams: true, bots: true, colors: ['#e53935', '#1e88e5'], options: [] },
+  { kind: 'bluff', name: 'Bluff', emoji: '🃏', tagline: 'Lie with a straight face, catch the liars', category: 'cards', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, colors: ['#2e7d32', '#004d40'], options: [] },
+  { kind: 'crazy7', name: 'Crazy 7', emoji: '7️⃣', tagline: 'Match suit or number, 7s make them pick', category: 'cards', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, colors: ['#6a1b9a', '#283593'], options: [] },
+  { kind: 'rang', name: 'Rang', emoji: '🌈', tagline: 'Colour cards, wilds and +4s', category: 'cards', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, colors: ['#e53935', '#1e88e5'], options: [] },
 ];
 
 export const gameInfo = (k: GameKind | undefined | null): GameInfo => GAME_CATALOG.find((g) => g.kind === (k ?? 'bluff')) ?? GAME_CATALOG.find((g) => g.kind === 'bluff')!;

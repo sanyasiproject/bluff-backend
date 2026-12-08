@@ -34,7 +34,7 @@ function botGame(players: number, level: BotLevel, seed: number, opts: object = 
 }
 
 describe('Ank Nishana bots', () => {
-  it.each([2, 3, 4, 5, 8])('%i bots finish 200 games, every answer a real step list', (players) => {
+  it.each([2, 3, 4, 5])('%i bots finish 200 games, every answer a real step list', (players) => {
     const levels: BotLevel[] = ['normal', 'hard', 'expert'];
     for (let seed = 1; seed <= 200; seed++) {
       const g = botGame(players, levels[seed % 3], seed, seed % 2 ? {} : { large: 1 + (seed % 4 > 1 ? 1 : 0), time: 45 });

@@ -28,7 +28,7 @@ function playOut(levels: BotLevel[], seed: number, starter = 0): { g: BingoGame;
 }
 
 describe('Bingo bots', () => {
-  it.each([2, 3, 4, 5, 6, 7, 8])('%i bots finish 200 games, every call legal, one winner', (n) => {
+  it.each([2, 3, 4, 5])('%i bots finish 200 games, every call legal, one winner', (n) => {
     const LV: BotLevel[] = ['normal', 'hard', 'expert'];
     for (let s = 0; s < 200; s++) {
       const { g, winner } = playOut(Array.from({ length: n }, (_, i) => LV[(i + s) % 3]), 1000 * n + s, s % n);
