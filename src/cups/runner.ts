@@ -1,0 +1,1373 @@
+// Runs every unfinished cup: changes queued per cup and saved before they count, match rooms watched, deadlines, notices and the champion.
+import { randomInt } from 'node:crypto';
+import type { CupDoc } from '../db/documents.js';
+import { GameError } from '../game.js';
+import { warmDictionary } from '../games/wordhunt/dictionary.js';
+import type { GameRecord } from '../models.js';
+import type { Room } from '../rooms.js';
+import { safe } from '../safe.js';
+import { gameName, SWITCH_TEXT } from '../switches.js';
+import {
+  CUPS,
+  SERVER_RESTART_TEXT,
+  type CupCard,
+  type CupInviteEvent,
+  type CupMatchLink,
+  type CupMatchView,
+  type CupMineEvent,
+  type CupReadyEvent,
+  type CupSettings,
+  type CupTable,
+  type CupTrophy,
+  type CupView,
+  type GameConfig,
+  type GameKind,
+  type MyCupsResponse,
+} from '../types.js';
+import {
+  accountSide,
+  cupOver,
+  cupSettingsProblems,
+  gameFits,
+  giveWalkover,
+  liveSides,
+  matchSides,
+  nextSides,
+  noShow,
+  pickGame,
+  replayMatch,
+  replayTable,
+  reportTable,
+  sideLeft,
+  stopTable,
+  tableStarted,
+  waitText,
+  type CupEvent,
+} from './engine/index.js';
+import { addEntrant, dropEntrant, newCupDoc, newCupId, nextHost, nounOf, seatsOf, setPairs, setRules, setSeeds, startCup } from './lobby.js';
+import type { CupApp, CupGameEnd, CupRunnerDeps, CupTimes, CupUser } from './model.js';
+import { absentAccounts, accountPlaces, appHas, arrangeSeats, connectedAt, CUP_SEEN_MS, finishedGame, isDuo, linkFor, matchConfig, memberOf, missingApp, presentAt } from './rooms.js';
+import { CUP_APPLIED_KEEP, CUP_KEEP_MS } from './store.js';
+import { CUP_FEED_TEXT, CUP_PUSH_TEXT, CUP_ROOM_TEXT, CUP_TEXT } from './text.js';
+import { activeEntrants, cardOf, coreOf, decidedText, myCounts, nameOf, playerName, viewOf } from './view.js';
+
+export const DEFAULT_CUP_TIMES: CupTimes = {
+  autoStartMs: 3_000,
+  nextGameMs: 8_000,
+  liveGraceMs: 180_000,
+  checkMs: 30_000,
+  lobbyMs: 86_400_000,
+  idleMs: 5 * 86_400_000,
+  minuteMs: 60_000,
+};
+
+/** cup:update goes out at most this often per cup (changes in between are sent together) */
+const UPDATE_GAP_MS = 300;
+/** changes retried after a clash with another write */
+const MAX_TRIES = 5;
+/** setTimeout's longest wait */
+const MAX_WAIT_MS = 2 ** 31 - 1;
+/** finished cups kept in memory for their rooms */
+const FINISHED_KEEP = 50;
+/** a refused start (an old app, a rule of the game) is tried again after this long */
+const REFUSED_WAIT_MS = 30_000;
+/** the same friend can be invited to a cup again after this long */
+const INVITE_GAP_MS = 30_000;
+/** a match's missing players can be nudged once this often */
+const NUDGE_GAP_MS = 60_000;
+/** GET /api/me/cups: finished cups from this many days back, at most this many cups */
+const MY_CUPS_DAYS = 30;
+const MY_CUPS_MAX = 30;
+
+/** one change to a cup and what to do once it is saved */
+export class CupTx {
+  /** nothing changed: no write */
+  skip = false;
+  readonly after: (() => void)[] = [];
+  /** notes for match rooms once saved, by room code */
+  readonly notes = new Map<string, string>();
+}
+
+/** a table's key in the runner's maps */
+export const tableKey = (cupId: string, matchId: string, board: number) => `${cupId}:${matchId}:${board}`;
+
+export class CupRunner {
+  readonly times: CupTimes;
+  /** crypto randomness for draws, coins and surprise games */
+  readonly rand = (n: number): number => (n <= 1 ? 0 : randomInt(n));
+  /** cups in the lobby or running, as last saved */
+  private readonly cups = new Map<string, CupDoc>();
+  /** cups that finished lately (their rooms still show the result) */
+  private readonly finished = new Map<string, CupDoc>();
+  private readonly queues = new Map<string, Promise<unknown>>();
+  /** changes queued per cup (room checks wait for them) */
+  private readonly pendingOps = new Map<string, number>();
+  private readonly inFlight = new Set<Promise<unknown>>();
+  private frozen = false;
+  private bootAt = Date.now();
+  private readonly cupTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly roomTimers = new Map<string, { kind: 'auto' | 'next'; timer: ReturnType<typeof setTimeout> }>();
+  private readonly flushTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly lastFlush = new Map<string, number>();
+  private readonly dirty = new Map<string, CupDoc>();
+  /** the last cup:mine counts sent to each account */
+  private readonly mineSent = new Map<string, string>();
+  /** live tables whose room went missing (or stopped playing), since when */
+  private readonly lost = new Map<string, number>();
+  /** games started at a table that the cup hasn't recorded yet, by table key */
+  private readonly starting = new Map<string, string>();
+  /** when each room's next game starts (series, replays, deciders) */
+  private readonly nextGame = new Map<string, number>();
+  private readonly tableLocks = new Map<string, Promise<unknown>>();
+  private readonly roomSoon = new Set<string>();
+  private roomSoonTimer: ReturnType<typeof setTimeout> | null = null;
+  /** players whose app can't play their match's game, by account */
+  private readonly noApp = new Set<string>();
+  /** cups a room pointed at that the database doesn't have */
+  private readonly unknown = new Set<string>();
+  /** cups being read from the database */
+  private readonly loading = new Map<string, Promise<CupDoc | null>>();
+  /** the note a room's game stops with (the host's replay or walkover), by room code */
+  private readonly stopNotes = new Map<string, string>();
+  /** rooms whose start was refused: the next try waits until then */
+  private readonly noStartUntil = new Map<string, number>();
+  private readonly nudgedAt = new Map<string, number>();
+  private readonly invitedAt = new Map<string, number>();
+  /** create, join and invite per account in the last minute */
+  private readonly hits = new Map<string, number[]>();
+  private checkTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(readonly deps: CupRunnerDeps) {
+    this.times = { ...DEFAULT_CUP_TIMES, ...deps.times };
+  }
+
+  /** a running cup in memory (null: lobby, finished or unknown) */
+  cup(id: string): CupDoc | null {
+    return this.cups.get(id) ?? null;
+  }
+
+  /** saves and broadcasts still running, for a clean shutdown */
+  pending(): Promise<unknown>[] {
+    return [...this.inFlight];
+  }
+
+  private track<T>(p: Promise<T>): Promise<T> {
+    this.inFlight.add(p);
+    const done = () => void this.inFlight.delete(p);
+    p.then(done, done);
+    return p;
+  }
+
+  /** shutdown: no more changes, timers stop (the next server carries on from what was saved) */
+  freeze(): void {
+    this.frozen = true;
+    for (const t of this.cupTimers.values()) clearTimeout(t);
+    for (const t of this.roomTimers.values()) clearTimeout(t.timer);
+    for (const t of this.flushTimers.values()) clearTimeout(t);
+    if (this.roomSoonTimer) clearTimeout(this.roomSoonTimer);
+    if (this.checkTimer) clearInterval(this.checkTimer);
+    this.cupTimers.clear();
+    this.roomTimers.clear();
+    this.flushTimers.clear();
+    this.roomSoonTimer = null;
+    this.checkTimer = null;
+  }
+
+  close(): void {
+    this.freeze();
+  }
+
+  /** a per-minute allowance for create, join and invite */
+  limit(userId: string, max = 20): void {
+    const now = Date.now();
+    const log = (this.hits.get(userId) ?? []).filter((t) => now - t < 60_000);
+    if (log.length >= max) throw new GameError(CUP_TEXT.tooFast);
+    log.push(now);
+    this.hits.set(userId, log);
+    if (this.hits.size > 5_000) for (const [k, v] of this.hits) if (v.every((t) => now - t >= 60_000)) this.hits.delete(k);
+  }
+
+  /** runs one cup's changes one at a time */
+  private queue<T>(id: string, work: () => Promise<T>): Promise<T> {
+    const before = this.queues.get(id) ?? Promise.resolve();
+    this.pendingOps.set(id, (this.pendingOps.get(id) ?? 0) + 1);
+    const run = before.then(work, work);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.queues.set(id, tail);
+    void tail.then(() => {
+      const left = (this.pendingOps.get(id) ?? 1) - 1;
+      if (left > 0) this.pendingOps.set(id, left);
+      else {
+        this.pendingOps.delete(id);
+        if (this.queues.get(id) === tail) this.queues.delete(id);
+        this.roomsOf(id);
+      }
+    });
+    return run;
+  }
+
+  /** changes are queued on this cup */
+  busy(id: string): boolean {
+    return (this.pendingOps.get(id) ?? 0) > 0;
+  }
+
+  /**
+   * changes a cup: fn works on a copy (re-run on a fresh read after a clash with another write); the copy counts only once saved,
+   * then its after-steps run once, followers get the update and timers follow
+   */
+  mutate<T>(id: string, fn: (d: CupDoc, tx: CupTx) => T): Promise<T> {
+    if (this.frozen) return Promise.reject(new GameError(SERVER_RESTART_TEXT.en));
+    return this.queue(id, async () => {
+      for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
+        if (this.frozen) throw new GameError(SERVER_RESTART_TEXT.en);
+        const base = attempt === 0 ? (this.cups.get(id) ?? (await this.deps.store.load(id))) : await this.deps.store.load(id);
+        if (!base) throw new GameError(CUP_TEXT.notFound);
+        const d = structuredClone(base);
+        const tx = new CupTx();
+        const out = fn(d, tx);
+        if (tx.skip) {
+          if (attempt > 0) this.keep(base);
+          return out;
+        }
+        d.updatedAt = new Date();
+        d.nextAt = this.dueAt(d);
+        if (!(await this.track(this.deps.store.save(d)))) continue;
+        d.rev++;
+        this.commit(d, base, tx);
+        return out;
+      }
+      throw new GameError(CUP_TEXT.busy);
+    });
+  }
+
+  /** a fresher copy read after a clash becomes the one in memory (a finished cup is kept a while for its rooms) */
+  private keep(d: CupDoc): void {
+    if (d.status === 'lobby' || d.status === 'running') {
+      this.cups.set(d._id, d);
+      return;
+    }
+    this.cups.delete(d._id);
+    this.finished.delete(d._id);
+    this.finished.set(d._id, d);
+    if (this.finished.size > FINISHED_KEEP) this.finished.delete(this.finished.keys().next().value!);
+  }
+
+  /** a cup in memory: unfinished, or finished lately */
+  private doc(id: string): CupDoc | null {
+    return this.cups.get(id) ?? this.finished.get(id) ?? null;
+  }
+
+  /** a saved change counts: kept in memory (unfinished cups only), after-steps run, followers and rooms hear, timers follow */
+  private commit(d: CupDoc, base: CupDoc, tx: CupTx): void {
+    this.keep(d);
+    for (const f of tx.after) {
+      try {
+        f();
+      } catch (err) {
+        console.error('[cups] after a change:', err);
+      }
+    }
+    for (const [code, text] of tx.notes) {
+      const room = this.deps.rooms.peek(code);
+      if (room?.cupMatch?.cupId === d._id) this.deps.ops.publish(room, [room.note('room', text)]);
+    }
+    this.broadcast(d);
+    for (const id of new Set([...base.entrantIds, ...d.entrantIds])) this.sendMine(id);
+    this.armCup(d);
+    this.roomsOfDoc(d);
+  }
+
+  /** the full view for followers (who is online and seated at each table worked out now) */
+  viewOf(d: CupDoc): CupView {
+    return viewOf(
+      d,
+      (id) => this.deps.presence.isOnline(id),
+      (t) => this.hereAt(d, t),
+    );
+  }
+
+  /** a table's room while it is open and still this cup's (a closed room's code can come back for another room) */
+  private roomOf(d: CupDoc, t: CupTable): Room | null {
+    const room = t.room ? this.deps.rooms.peek(t.room) : null;
+    return room?.cupMatch?.cupId === d._id ? room : null;
+  }
+
+  /** the table's players seated and connected in its room */
+  private hereAt(d: CupDoc, t: CupTable): string[] {
+    const room = this.roomOf(d, t);
+    return room ? t.players.filter((id) => connectedAt(room, id)) : [];
+  }
+
+  /** cup:update to everyone following the cup, at most once per UPDATE_GAP_MS (the newest view) */
+  private broadcast(d: CupDoc): void {
+    this.dirty.set(d._id, d);
+    if (this.flushTimers.has(d._id) || this.frozen) return;
+    const wait = Math.max(0, (this.lastFlush.get(d._id) ?? 0) + UPDATE_GAP_MS - Date.now());
+    const timer = setTimeout(() => this.flush(d._id), wait);
+    timer.unref?.();
+    this.flushTimers.set(d._id, timer);
+  }
+
+  private flush(id: string): void {
+    this.flushTimers.delete(id);
+    const d = this.dirty.get(id);
+    this.dirty.delete(id);
+    if (!d) return;
+    this.lastFlush.set(id, Date.now());
+    if (this.lastFlush.size > 2_000) for (const [k, at] of this.lastFlush) if (Date.now() - at > 60_000) this.lastFlush.delete(k);
+    try {
+      this.deps.io.to(`cup:${id}`).emit('cup:update', this.viewOf(d));
+    } catch (err) {
+      console.error('[cups] could not send an update:', err);
+    }
+  }
+
+  /** cup:mine to an account's open apps when its ready matches or lobby cups change */
+  private sendMine(userId: string): void {
+    const sockets = this.deps.presence.socketsOf(userId);
+    if (sockets.length === 0) {
+      this.mineSent.delete(userId);
+      return;
+    }
+    const counts: CupMineEvent = { ready: 0, lobby: 0 };
+    for (const d of this.cups.values()) {
+      if (!d.entrantIds.includes(userId)) continue;
+      const c = myCounts(d, userId);
+      counts.ready += c.ready;
+      counts.lobby += c.lobby;
+    }
+    const key = `${counts.ready}:${counts.lobby}`;
+    if (this.mineSent.get(userId) === key) return;
+    this.mineSent.set(userId, key);
+    for (const sid of sockets) this.deps.io.to(sid).emit('cup:mine', counts);
+  }
+
+  /** when the cup next has work due: the lobby's or a quiet cup's end, a match's time to join */
+  private dueAt(d: CupDoc): number | null {
+    const at: number[] = [];
+    if (d.status === 'lobby') at.push(d.createdAt + this.times.lobbyMs);
+    if (d.status === 'running') {
+      at.push((d.lastGameAt ?? d.startedAt ?? d.createdAt) + this.times.idleMs);
+      for (const m of d.matches) if (this.judged(m)) at.push(m.deadline!);
+    }
+    return at.length > 0 ? Math.min(...at) : null;
+  }
+
+  /** a match whose time to join is judged at its deadline: ready or live with a table still waiting, not paused */
+  private judged(m: CupMatchView): boolean {
+    return (m.status === 'ready' || m.status === 'live') && m.deadline !== null && !m.hold && m.tables.some((t) => t.status === 'waiting');
+  }
+
+  /** the cup's timer for its next due work */
+  private armCup(d: CupDoc): void {
+    const old = this.cupTimers.get(d._id);
+    if (old) clearTimeout(old);
+    this.cupTimers.delete(d._id);
+    if (this.frozen || (d.status !== 'lobby' && d.status !== 'running') || d.nextAt === null) return;
+    const timer = setTimeout(() => this.tick(d._id), Math.min(MAX_WAIT_MS, Math.max(0, d.nextAt - Date.now())));
+    timer.unref?.();
+    this.cupTimers.set(d._id, timer);
+  }
+
+  /** the cup's due work: re-checked inside the change, so a timer that fires late or twice does nothing wrong */
+  private tick(id: string): void {
+    this.cupTimers.delete(id);
+    if (this.frozen) return;
+    this.mutate(id, (d, tx) => this.due(d, tx, Date.now()))
+      .catch((err: Error) => {
+        if (!(err instanceof GameError)) console.error('[cups] timer:', err);
+      })
+      .finally(() => {
+        const d = this.cups.get(id);
+        if (d && !this.cupTimers.has(id)) {
+          d.nextAt = this.dueAt(d);
+          this.armCup(d);
+        }
+      });
+  }
+
+  /** checks the cup's rooms soon (outside the room broadcast that asked) */
+  soonRoom(code: string): void {
+    if (this.frozen) return;
+    this.roomSoon.add(code);
+    if (this.roomSoonTimer) return;
+    this.roomSoonTimer = setTimeout(() => {
+      this.roomSoonTimer = null;
+      const codes = [...this.roomSoon];
+      this.roomSoon.clear();
+      for (const c of codes) this.checkRoom(c);
+    }, 0);
+    this.roomSoonTimer.unref?.();
+  }
+
+  /** every room of a cup is checked soon */
+  private roomsOf(id: string): void {
+    const d = this.doc(id);
+    if (d) this.roomsOfDoc(d);
+  }
+
+  private roomsOfDoc(d: CupDoc): void {
+    for (const m of d.matches) for (const t of m.tables) if (t.room) this.soonRoom(t.room);
+  }
+
+  /** a feed line, newest first */
+  feed(d: CupDoc, kind: CupView['feed'][number]['kind'], text: string, match?: string): void {
+    d.feed = [{ at: Date.now(), kind, text, ...(match ? { match } : {}) }, ...d.feed].slice(0, CUPS.feedKeep);
+  }
+
+  // ---------- match rooms ----------
+
+  /** SocketHooks: a cup match room was broadcast (checked right after, never inside the broadcast) */
+  onRoom(room: Room): void {
+    if (room.cupMatch) this.soonRoom(room.code);
+  }
+
+  /** a match room against its cup: the link follows the cup, games the cup won't count stop, old lobbies close, a full table starts */
+  private checkRoom(code: string): void {
+    const room = this.deps.rooms.peek(code);
+    if (this.frozen || !room?.cupMatch) return;
+    safe(room, 'cup room', () => this.checkRoomNow(room));
+  }
+
+  private checkRoomNow(room: Room): void {
+    const link = room.cupMatch!;
+    const d = this.doc(link.cupId);
+    if (!d) {
+      if (this.unknown.has(link.cupId)) this.dropRoom(room, CUP_ROOM_TEXT.closedEnded);
+      else
+        void this.load(link.cupId)
+          .then(() => this.soonRoom(room.code))
+          .catch((err: Error) => console.error('[cups] could not load a cup:', err.message));
+      return;
+    }
+    if (this.busy(d._id)) return;
+    if (d.status === 'ended') return this.dropRoom(room, CUP_ROOM_TEXT.closedEnded);
+    const m = d.matches.find((x) => x.id === link.matchId);
+    // the table this room is on now; once all are done, the last one it played (the decider after its board)
+    const t = m && (m.tables.find((x) => x.room === room.code && x.status !== 'done') ?? [...m.tables].reverse().find((x) => x.room === room.code));
+    if (!m || !t) return this.dropRoom(room, CUP_ROOM_TEXT.closedMoved);
+    const key = tableKey(d._id, m.id, t.board);
+    // a game the cup won't count (the match is settled, or the table moved on to another game): stopped
+    const counted = room.gameId === t.gameId || room.gameId === this.starting.get(key);
+    if (room.phase === 'playing' && (m.status === 'done' || t.status !== 'live' || !counted) && room.gameId !== this.starting.get(key)) {
+      this.clearRoomTimer(room.code);
+      const note = this.stopNotes.get(room.code) ?? (m.status === 'done' ? CUP_ROOM_TEXT.decided(decidedText(d, m)) : CUP_ROOM_TEXT.noCount);
+      this.stopNotes.delete(room.code);
+      this.deps.ops.stop(room, note);
+      return;
+    }
+    const fresh = linkFor(d, m, t, this.nextGameAt(room, m, t));
+    const changed = JSON.stringify(fresh) !== JSON.stringify(link);
+    const notes = changed && fresh.decided && !link.decided ? [room.note('room', CUP_ROOM_TEXT.decided(fresh.decided))] : [];
+    if (changed) room.cupMatch = fresh;
+    if (m.status === 'done' || d.status !== 'running') {
+      this.clearRoomTimer(room.code);
+      if (room.phase === 'lobby') return this.deps.ops.close(room, fresh.decided ?? CUP_ROOM_TEXT.closedOver);
+      if (changed) this.deps.ops.publish(room, notes);
+      return;
+    }
+    if (changed) this.deps.ops.publish(room, notes);
+    this.armRoom(room, m, t);
+  }
+
+  /** a room its cup no longer plays in: a game on stops, then the room closes (a finished game's screen stays) */
+  private dropRoom(room: Room, reason: string): void {
+    this.clearRoomTimer(room.code);
+    this.nextGame.delete(room.code);
+    if (room.phase === 'playing') this.deps.ops.stop(room, CUP_ROOM_TEXT.noCount);
+    if (room.phase !== 'over' && this.deps.rooms.isOpen(room)) this.deps.ops.close(room, reason);
+  }
+
+  /** reads a cup into memory (a room or request for a cup this server hasn't loaded); one read at a time per cup */
+  private load(id: string): Promise<CupDoc | null> {
+    const have = this.doc(id);
+    if (have) return Promise.resolve(have);
+    const reading = this.loading.get(id);
+    if (reading) return reading;
+    const read = this.deps.store
+      .load(id)
+      .then((d) => {
+        if (!d) {
+          this.unknown.add(id);
+          return null;
+        }
+        if (!this.doc(id)) {
+          this.keep(d);
+          this.armCup(d);
+        }
+        return this.doc(id);
+      })
+      .finally(() => this.loading.delete(id));
+    this.loading.set(id, read);
+    return read;
+  }
+
+  /** when a room's next game starts: a table waiting again while its room shows the last game's end */
+  private nextGameAt(room: Room, m: CupMatchView, t: CupTable): number | null {
+    const open = (m.status === 'ready' || m.status === 'live') && !m.hold && t.status === 'waiting' && room.phase === 'over';
+    if (!open) {
+      this.nextGame.delete(room.code);
+      return null;
+    }
+    let at = this.nextGame.get(room.code);
+    if (at === undefined) {
+      at = Date.now() + this.times.nextGameMs;
+      this.nextGame.set(room.code, at);
+    }
+    return at;
+  }
+
+  /** a waiting table's room: the next game after a short wait, or (lobby) a countdown once every player is here and connected */
+  private armRoom(room: Room, m: CupMatchView, t: CupTable): void {
+    const code = room.code;
+    const timer = this.roomTimers.get(code);
+    const open = (m.status === 'ready' || m.status === 'live') && !m.hold && t.status === 'waiting';
+    if (!open || room.phase === 'playing') return this.clearRoomTimer(code);
+    if (room.phase === 'over') {
+      const at = this.nextGame.get(code);
+      if (at !== undefined && timer?.kind !== 'next') this.setRoomTimer(code, 'next', at - Date.now(), () => this.nextGameNow(code));
+      return;
+    }
+    const all = t.players.length >= 2 && t.players.every((id) => connectedAt(room, id));
+    if (!all) {
+      if (timer?.kind === 'auto') this.clearRoomTimer(code);
+      return;
+    }
+    if (timer?.kind === 'auto') return;
+    // a start that was just refused (an old app, a rule of the game) waits a while before the next try
+    const wait = Math.max(this.times.autoStartMs, (this.noStartUntil.get(code) ?? 0) - Date.now());
+    this.setRoomTimer(code, 'auto', wait, () => this.startTable(code));
+    if (!this.noStartUntil.has(code)) this.deps.ops.publish(room, [room.note('room', CUP_ROOM_TEXT.allHere)]);
+  }
+
+  private setRoomTimer(code: string, kind: 'auto' | 'next', ms: number, fn: () => void): void {
+    this.clearRoomTimer(code);
+    if (this.frozen) return;
+    const timer = setTimeout(() => {
+      this.roomTimers.delete(code);
+      fn();
+    }, Math.max(0, ms));
+    timer.unref?.();
+    this.roomTimers.set(code, { kind, timer });
+  }
+
+  private clearRoomTimer(code: string): void {
+    const t = this.roomTimers.get(code);
+    if (t) clearTimeout(t.timer);
+    this.roomTimers.delete(code);
+  }
+
+  /** the wait after a game is over: back to the lobby, and straight into the next game when everyone is still here */
+  private nextGameNow(code: string): void {
+    this.nextGame.delete(code);
+    const room = this.deps.rooms.peek(code);
+    if (this.frozen || !room?.cupMatch || room.phase !== 'over') return;
+    safe(room, 'cup next game', () => {
+      room.backToLobby(room.hostId);
+      const d = this.cups.get(room.cupMatch!.cupId);
+      const t = d?.matches.find((x) => x.id === room.cupMatch!.matchId)?.tables.find((x) => x.room === code && x.status === 'waiting');
+      if (t && t.players.every((id) => connectedAt(room, id))) this.startTable(code);
+      else this.deps.ops.publish(room, []);
+    });
+  }
+
+  /** a game's label at the start ("🏆 Semi-final 1 · Game 2", "🏆 Final · Board 1") */
+  private startLabel(m: CupMatchView, t: CupTable): string {
+    const parts = [`🏆 ${m.label}`];
+    if (t.board === 3) parts.push('Decider');
+    else if (t.board > 0) parts.push(`Board ${t.board}`);
+    if (m.bestOf > 1 || m.games.length > 0) parts.push(`Game ${m.games.length + 1}`);
+    return parts.join(' · ');
+  }
+
+  /** starts a full table's game in its room: settings, seats in table order, the game, then the cup records it (or the game stops) */
+  private startTable(code: string): void {
+    const room = this.deps.rooms.peek(code);
+    if (this.frozen || !room?.cupMatch || room.phase !== 'lobby') return;
+    const d = this.cups.get(room.cupMatch.cupId);
+    if (!d || d.status !== 'running') return;
+    if (this.busy(d._id)) return this.soonRoom(code);
+    const m = d.matches.find((x) => x.id === room.cupMatch!.matchId);
+    const t = m?.tables.find((x) => x.room === code && x.status === 'waiting');
+    if (!m || !t || m.hold || !m.game || (m.status !== 'ready' && m.status !== 'live')) return;
+    safe(room, 'cup start', () => {
+      if (!t.players.every((id) => connectedAt(room, id))) return this.deps.ops.publish(room, []);
+      const game = m.game!.game;
+      const refused = (notes: string[]) => {
+        this.noStartUntil.set(code, Date.now() + Math.max(REFUSED_WAIT_MS, this.times.autoStartMs));
+        this.deps.ops.publish(room, notes.map((text) => room.note('room', text)));
+      };
+      if (!this.deps.switches.enabled(game)) {
+        // switched off since the match was readied: another game from the list, or the match pauses
+        refused([SWITCH_TEXT.disabled(game)]);
+        this.repick(d._id, m.id);
+        return;
+      }
+      const old = missingApp(room, t.players, game);
+      if (old.length > 0) {
+        for (const x of old) if (x.userId) this.noApp.add(x.userId);
+        return refused(old.map((x) => CUP_ROOM_TEXT.updateApp(x.name, gameName(game))));
+      }
+      for (const id of t.players) this.noApp.delete(id);
+      const config = matchConfig(d, m, t, this.deps.switches);
+      if (JSON.stringify(room.config) !== JSON.stringify(config)) room.config = config;
+      if (game === 'wordhunt') warmDictionary();
+      arrangeSeats(room, t.players, isDuo(d, m, t));
+      if (!room.members.some((x) => x.id === room.hostId)) room.hostId = room.players()[0]?.id ?? '';
+      const key = tableKey(d._id, m.id, t.board);
+      const started = this.deps.ops.start(room, this.startLabel(m, t));
+      if (room.phase !== 'playing') {
+        // refused (a rule of the game): the reason shows in the room; the time to join keeps running
+        started.catch((err: Error) => refused([err instanceof GameError ? err.message : CUP_ROOM_TEXT.noCount]));
+        return;
+      }
+      this.noStartUntil.delete(code);
+      started.catch((err: Error) => console.error('[cups] start:', err.message));
+      const gameId = room.gameId;
+      this.starting.set(key, gameId);
+      this.mutate(d._id, (x) => {
+        if (!tableStarted(coreOf(x), m.id, t.board, gameId)) throw new GameError(CUP_TEXT.matchDone);
+      })
+        .catch(() => {
+          const r = this.deps.rooms.peek(code);
+          if (r && r.gameId === gameId && r.phase === 'playing') this.deps.ops.stop(r, CUP_ROOM_TEXT.noCount);
+        })
+        .finally(() => {
+          if (this.starting.get(key) === gameId) this.starting.delete(key);
+        });
+    });
+  }
+
+  /** a ready match picks its game again (one was switched off): the next that fits and is on, else it pauses */
+  private repick(id: string, matchId: string): void {
+    this.mutate(id, (d, tx) => {
+      const m = d.matches.find((x) => x.id === matchId);
+      if (!m || (m.status !== 'ready' && m.status !== 'live') || m.tables.some((t) => t.status === 'live')) {
+        tx.skip = true;
+        return;
+      }
+      this.armReady(d, m, tx, Date.now());
+    }).catch((err: Error) => console.error('[cups] new game pick:', err.message));
+  }
+
+  /** SocketHooks: a cup room's game ended (before it's saved); it counts only for the game its table is on, once */
+  onGame(room: Room, record: GameRecord, how: CupGameEnd): void {
+    const link = room.cupMatch;
+    const gameId = record.gameId;
+    if (!link || !gameId || this.frozen) return;
+    this.nextGame.delete(room.code);
+    const finished = finishedGame(room, record, how === 'abandoned');
+    const places = finished ? accountPlaces(room, record) : null;
+    const absent = finished ? [] : absentAccounts(room, record);
+    const at = record.endedAt.getTime();
+    this.mutate(link.cupId, (d, tx) => this.countGame(d, tx, link.matchId, gameId, places, absent, at)).catch((err: Error) => {
+      if (!(err instanceof GameError)) console.error('[cups] could not count a game:', err);
+    });
+  }
+
+  /** a table's game: a result by account (places) or an early end with who wasn't there (absent) */
+  private countGame(d: CupDoc, tx: CupTx, matchId: string, gameId: string, places: string[][] | null, absent: string[], at: number): void {
+    const m = d.matches.find((x) => x.id === matchId);
+    const t = m?.tables.find((x) => x.gameId === gameId);
+    if (d.status !== 'running' || d.applied.includes(gameId) || !m || !t || t.status !== 'live' || (m.status !== 'ready' && m.status !== 'live')) {
+      tx.skip = true;
+      return;
+    }
+    const core = coreOf(d);
+    const events = places ? reportTable(core, m.id, t.board, gameId, places, this.rand, at) : stopTable(core, m.id, t.board, absent, this.rand, at);
+    d.applied = [...d.applied, gameId].slice(-CUP_APPLIED_KEEP);
+    if (places) d.lastGameAt = at;
+    this.absorb(d, events, tx, Date.now());
+  }
+
+  /** the engine's events on the cup: feed lines, room notes, matches readied (game, time to join, alerts), the cup's end */
+  absorb(d: CupDoc, events: CupEvent[], tx: CupTx, now: number): void {
+    const readied: string[] = [];
+    const decided: string[] = [];
+    for (const e of events) {
+      const m = d.matches.find((x) => x.id === ('match' in e ? e.match : ''));
+      if (e.kind === 'ready' && !readied.includes(e.match)) readied.push(e.match);
+      else if (e.kind === 'decided' && !decided.includes(e.match)) decided.push(e.match);
+      else if (e.kind === 'replay' && m) {
+        this.feed(d, 'replay', CUP_FEED_TEXT.replay(m.label, e.why), m.id);
+        const text = e.why === 'draw' ? CUP_ROOM_TEXT.draw : e.why === 'tie' ? CUP_ROOM_TEXT.tie : e.why === 'stopped' ? CUP_ROOM_TEXT.stopped : CUP_ROOM_TEXT.hostReplay;
+        for (const t of m.tables) if (t.room && (e.board === undefined || t.board === e.board)) tx.notes.set(t.room, text);
+      } else if (e.kind === 'decider' && m) {
+        this.feed(d, 'replay', CUP_FEED_TEXT.decider(m.label), m.id);
+        for (const t of m.tables) if (t.room) tx.notes.set(t.room, CUP_ROOM_TEXT.decider);
+      } else if (e.kind === 'toss' && m) this.feed(d, 'toss', CUP_FEED_TEXT.toss(m.label, nameOf(d, e.side)), m.id);
+    }
+    for (const id of decided) {
+      const m = d.matches.find((x) => x.id === id);
+      if (!m?.result || m.result.how === 'bye') continue;
+      this.feed(d, m.result.how === 'walkover' ? 'walkover' : 'result', decidedText(d, m), m.id);
+    }
+    for (const id of readied) {
+      const m = d.matches.find((x) => x.id === id);
+      if (m && (m.status === 'ready' || m.status === 'live')) this.armReady(d, m, tx, now);
+    }
+    if (d.status === 'running' && cupOver(coreOf(d))) this.finish(d, tx, now);
+  }
+
+  /** a match turned ready (again): its game (switched-off games skipped, none: paused), the time to join, its rooms, alerts */
+  private armReady(d: CupDoc, m: CupMatchView, tx: CupTx, now: number): void {
+    const first = m.games.length === 0 && m.replays === 0 && !m.stops && m.readyAt === null;
+    const pick = pickGame(coreOf(d), m.id, this.rand, (k) => this.deps.switches.enabled(k));
+    if (!pick) {
+      const off = m.game ?? d.settings.games.list[0];
+      m.hold = CUP_TEXT.paused(gameName(off.game));
+      this.feed(d, 'ready', CUP_FEED_TEXT.paused(m.label, gameName(off.game)), m.id);
+    } else m.hold = null;
+    m.readyAt = now;
+    m.deadline = !m.hold && d.settings.turnUpMin > 0 ? now + d.settings.turnUpMin * this.times.minuteMs : null;
+    this.reuseRooms(d, m);
+    if (first && !m.hold) this.feed(d, 'ready', CUP_FEED_TEXT.ready(m.label), m.id);
+    if (!m.hold) tx.after.push(() => this.notifyReady(d, m.id, null));
+  }
+
+  /** a new table with no room takes a room of the same match its players are already in (a decider, a changed game) */
+  private reuseRooms(d: CupDoc, m: CupMatchView): void {
+    for (const t of m.tables) {
+      if (t.status !== 'waiting' || t.room) continue;
+      const taken = new Set(m.tables.filter((x) => x !== t && x.status !== 'done' && x.room).map((x) => x.room));
+      let best: { code: string; n: number } | null = null;
+      for (const room of this.deps.rooms.all()) {
+        const link = room.cupMatch;
+        if (!link || link.cupId !== d._id || link.matchId !== m.id || room.phase === 'playing' || taken.has(room.code)) continue;
+        const n = t.players.filter((id) => room.members.some((x) => x.userId === id)).length;
+        if (n > 0 && (!best || n > best.n)) best = { code: room.code, n };
+      }
+      if (best) t.room = best.code;
+    }
+  }
+
+  /** cup:ready to the players at the match's waiting tables (only: these accounts), and a push to those not in its room */
+  notifyReady(d: CupDoc, matchId: string, only: string[] | null): number {
+    const m = d.matches.find((x) => x.id === matchId);
+    if (!m || m.hold || (m.status !== 'ready' && m.status !== 'live')) return 0;
+    const ev: CupReadyEvent = { cupId: d._id, code: d.code, name: d.settings.name, match: { id: m.id, label: m.label, game: m.game?.game ?? null }, deadline: m.deadline };
+    const wait = d.settings.turnUpMin > 0 ? waitText(d.settings.turnUpMin) : null;
+    let n = 0;
+    for (const t of m.tables) {
+      if (t.status !== 'waiting') continue;
+      const room = this.roomOf(d, t);
+      for (const id of t.players) {
+        if (only && !only.includes(id)) continue;
+        n++;
+        for (const sid of this.deps.presence.socketsOf(id)) this.deps.io.to(sid).emit('cup:ready', ev);
+        if ((room && connectedAt(room, id)) || !this.deps.pushOn()) continue;
+        const notice = { title: CUP_PUSH_TEXT.readyTitle(m.label), body: CUP_PUSH_TEXT.readyBody(d.settings.name, wait), url: `/?cup=${d.code}`, tag: `cup-${d._id}` };
+        void this.track(this.deps.push(id, notice, d.settings.turnUpMin > 0 ? (d.settings.turnUpMin * this.times.minuteMs) / 1000 : 3_600)).catch((err: Error) =>
+          console.error('[cups] push:', err.message),
+        );
+      }
+    }
+    return n;
+  }
+
+  /** every stage is done: the cup is over; the champion's players get the trophy (once) and everyone still in counts a cup played */
+  private finish(d: CupDoc, tx: CupTx, now: number): void {
+    d.status = 'done';
+    d.endedAt = now;
+    d.purgeAt = new Date(now + CUP_KEEP_MS);
+    for (const m of d.matches) m.deadline = null;
+    if (!d.championId || d.crowned) {
+      this.feed(d, 'ended', CUP_FEED_TEXT.overNoChampion);
+      return;
+    }
+    d.crowned = true;
+    this.feed(d, 'champion', CUP_FEED_TEXT.champion(nameOf(d, d.championId)));
+    const champs = d.members[d.championId] ?? [d.championId];
+    const players = activeEntrants(d).map((e) => e.id);
+    const trophy = (userId: string): CupTrophy => {
+      const partner = d.settings.teams ? champs.find((x) => x !== userId) : undefined;
+      return {
+        cupId: d._id,
+        name: d.settings.name,
+        trophy: d.settings.trophy,
+        format: d.settings.format,
+        sides: d.sides.length,
+        teams: d.settings.teams,
+        partner: partner ? playerName(d, partner) : null,
+        at: now,
+      };
+    };
+    tx.after.push(() => void this.track(this.deps.store.crown(players, champs, trophy)).catch((err: Error) => console.error('[cups] could not give the trophy:', err.message)));
+  }
+
+  /** the cup ends before a champion (the host, a quiet cup, a lobby nobody started): its rooms close */
+  endCup(d: CupDoc, why: 'host' | 'idle' | 'lobby', tx: CupTx, now: number): void {
+    d.status = 'ended';
+    d.endedWhy = why;
+    d.endedAt = now;
+    d.purgeAt = new Date(now + CUP_KEEP_MS);
+    for (const m of d.matches) m.deadline = null;
+    this.feed(d, 'ended', CUP_FEED_TEXT.ended(why));
+    const codes = [...new Set(d.matches.flatMap((m) => m.tables.flatMap((t) => (t.room ? [t.room] : []))))];
+    tx.after.push(() => {
+      for (const code of codes) {
+        const room = this.deps.rooms.peek(code);
+        if (!room?.cupMatch || room.cupMatch.cupId !== d._id) continue;
+        safe(room, 'cup end', () => {
+          if (room.phase === 'playing') this.deps.ops.stop(room, why === 'host' ? CUP_ROOM_TEXT.ended : CUP_ROOM_TEXT.noCount);
+          if (this.deps.rooms.isOpen(room)) this.deps.ops.close(room, why === 'host' ? CUP_ROOM_TEXT.ended : CUP_ROOM_TEXT.closedEnded);
+        });
+      }
+    });
+  }
+
+  /** the timer's work: a lobby or a quiet cup ends; matches past their time to join are judged */
+  private due(d: CupDoc, tx: CupTx, now: number): void {
+    if (d.status === 'lobby' && now >= d.createdAt + this.times.lobbyMs) return this.endCup(d, 'lobby', tx, now);
+    if (d.status !== 'running') {
+      tx.skip = true;
+      return;
+    }
+    if (now >= (d.lastGameAt ?? d.startedAt ?? d.createdAt) + this.times.idleMs) return this.endCup(d, 'idle', tx, now);
+    let changed = false;
+    for (const m of d.matches) if (this.judged(m) && m.deadline! <= now && this.turnUp(d, m, tx, now)) changed = true;
+    if (!changed) tx.skip = true;
+  }
+
+  /** sides at a match's waiting tables: here (every player seated, and connected or seen in the last minute) or away; busy: an away player is playing another cup's match */
+  private judge(d: CupDoc, m: CupMatchView, now: number): { here: string[]; away: string[]; busy: boolean } {
+    const core = coreOf(d);
+    const waiting = m.tables.filter((t) => t.status === 'waiting');
+    const isHere = (t: CupTable, a: string) => {
+      const room = this.roomOf(d, t);
+      return !!room && presentAt(room, a, now) && !this.noApp.has(a);
+    };
+    const here: string[] = [];
+    const away: string[] = [];
+    let busy = false;
+    for (const side of nextSides(core, m)) {
+      const seats = waiting.flatMap((t) => t.players.filter((a) => accountSide(core, a) === side).map((a) => ({ t, a })));
+      const missing = seats.filter(({ t, a }) => !isHere(t, a));
+      (missing.length === 0 ? here : away).push(side);
+      if (missing.some(({ a }) => this.liveElsewhere(a, d._id, m.id))) busy = true;
+    }
+    return { here, away, busy };
+  }
+
+  /**
+   * a match's time to join ran out: two or more sides here, the others lose this match and those here play; one here, it wins;
+   * none: void (points tables) or the host decides (knockouts). A player still in another cup's match holds the clock
+   */
+  private turnUp(d: CupDoc, m: CupMatchView, tx: CupTx, now: number): boolean {
+    const { here, away, busy } = this.judge(d, m, now);
+    if (busy) {
+      m.deadline = now + Math.min(Math.max(1, d.settings.turnUpMin), 5) * this.times.minuteMs;
+      return true;
+    }
+    const soon = now + Math.max(CUP_SEEN_MS, this.times.autoStartMs * 3);
+    if (away.length === 0) {
+      // everyone is here but no game started yet: looked at again shortly
+      m.deadline = soon;
+      for (const t of m.tables) if (t.room && t.status === 'waiting') tx.after.push(() => this.soonRoom(t.room!));
+      return true;
+    }
+    if (here.length === 0 && m.advance > 0) {
+      m.deadline = null;
+      this.feed(d, 'walkover', CUP_FEED_TEXT.nobody(m.label), m.id);
+      return true;
+    }
+    this.absorb(d, noShow(coreOf(d), m.id, away, this.rand), tx, now);
+    // those here play now: their tables start as soon as everyone left in them is connected
+    if ((m.status === 'ready' || m.status === 'live') && m.deadline !== null && m.deadline <= now) m.deadline = soon;
+    for (const t of m.tables) if (t.room && t.status === 'waiting') tx.after.push(() => this.startSoon(t.room!));
+    return true;
+  }
+
+  /** an account is playing a live table of another cup match right now */
+  private liveElsewhere(accountId: string, cupId: string, matchId: string): boolean {
+    for (const d of this.cups.values()) {
+      if (d.status !== 'running') continue;
+      for (const m of d.matches) {
+        if (m.status !== 'live' || (d._id === cupId && m.id === matchId)) continue;
+        if (m.tables.some((t) => t.status === 'live' && t.players.includes(accountId))) return true;
+      }
+    }
+    return false;
+  }
+
+  // ---------- boot and the regular check ----------
+
+  /** loads every unfinished cup, moves deadlines due during the restart's grace, re-arms timers, starts the regular check */
+  async boot(): Promise<void> {
+    this.bootAt = Date.now();
+    if (!this.frozen && !this.checkTimer) {
+      this.checkTimer = setInterval(() => void this.check().catch((err: Error) => console.error('[cups] check:', err)), this.times.checkMs);
+      this.checkTimer.unref?.();
+    }
+    const docs = await this.deps.store.unfinished();
+    for (const d of docs) if (!this.doc(d._id)) this.keep(d);
+    const soon = this.bootAt + this.times.liveGraceMs;
+    for (const d of [...this.cups.values()]) {
+      for (const m of d.matches) for (const t of m.tables) if (t.status === 'live') this.lost.set(tableKey(d._id, m.id, t.board), this.bootAt);
+      const early = d.status === 'running' && d.matches.some((m) => this.judged(m) && m.deadline! < soon);
+      if (!early) {
+        this.armCup(d);
+        continue;
+      }
+      this.mutate(d._id, (x) => {
+        for (const m of x.matches) if (this.judged(m) && m.deadline! < soon) m.deadline = soon;
+      }).catch((err: Error) => console.error('[cups] boot:', err.message));
+    }
+  }
+
+  /** live tables whose room is gone (or no longer playing) for liveGraceMs go back to waiting, or count the result left in the room; paused matches whose game is back */
+  async check(now = Date.now()): Promise<void> {
+    if (this.frozen) return;
+    for (const d of [...this.cups.values()]) {
+      if (d.status !== 'running' || this.busy(d._id)) continue;
+      for (const m of d.matches) {
+        if (m.status !== 'ready' && m.status !== 'live') continue;
+        if (m.hold && this.canUnhold(d, m)) this.unhold(d._id, m.id);
+        // a game switched off since the match was readied: the next one that fits, else it pauses
+        else if (!m.hold && m.game && !this.deps.switches.enabled(m.game.game) && m.tables.every((t) => t.status !== 'live')) this.repick(d._id, m.id);
+        for (const t of m.tables) {
+          const key = tableKey(d._id, m.id, t.board);
+          const room = this.roomOf(d, t);
+          if (t.status !== 'live' || (room?.phase === 'playing' && (room.gameId === t.gameId || room.gameId === this.starting.get(key)))) {
+            this.lost.delete(key);
+            continue;
+          }
+          const since = this.lost.get(key) ?? now;
+          this.lost.set(key, since);
+          if (now - since < this.times.liveGraceMs) continue;
+          this.lost.delete(key);
+          if (room && room.phase === 'over' && room.table && room.gameId === t.gameId && !d.applied.includes(t.gameId ?? '')) {
+            // the result is still in the room: counted now
+            const record = room.snapshot(room.table.aborted ? 'ended_early' : 'finished');
+            if (record) this.onGame(room, record, 'finished');
+            continue;
+          }
+          this.mutate(d._id, (x, tx) => {
+            const xm = x.matches.find((y) => y.id === m.id);
+            const xt = xm?.tables.find((y) => y.board === t.board);
+            if (!xm || !xt || xt.status !== 'live' || xt.gameId !== t.gameId) {
+              tx.skip = true;
+              return;
+            }
+            this.absorb(x, replayTable(coreOf(x), m.id, t.board, 'stopped', this.rand), tx, Date.now());
+          }).catch((err: Error) => console.error('[cups] lost table:', err.message));
+        }
+      }
+    }
+  }
+
+  /** a paused match has a fitting game switched on again */
+  private canUnhold(d: CupDoc, m: CupMatchView): boolean {
+    const k = nextSides(coreOf(d), m).length;
+    return d.settings.games.list.some((p) => this.deps.switches.enabled(p.game) && gameFits(p, k, d.settings.teams));
+  }
+
+  private unhold(id: string, matchId: string): void {
+    this.mutate(id, (d, tx) => {
+      const m = d.matches.find((x) => x.id === matchId);
+      if (!m?.hold || (m.status !== 'ready' && m.status !== 'live')) {
+        tx.skip = true;
+        return;
+      }
+      this.armReady(d, m, tx, Date.now());
+      if (m.hold) tx.skip = true;
+    }).catch((err: Error) => console.error('[cups] unpause:', err.message));
+  }
+
+  // ---------- what players and hosts do (socket events) ----------
+
+  private readonly allowed = (k: GameKind): boolean => this.deps.switches.enabled(k);
+
+  private assertOpen(): void {
+    if (this.frozen) throw new GameError(SERVER_RESTART_TEXT.en);
+  }
+
+  private assertNoMaintenance(): void {
+    if (this.deps.switches.maintenanceOn) throw new GameError(SWITCH_TEXT.maintenance);
+  }
+
+  private hostLobby(d: CupDoc, userId: string): void {
+    if (d.hostId !== userId) throw new GameError(CUP_TEXT.hostOnly);
+    if (d.status !== 'lobby') throw new GameError(CUP_TEXT.started);
+  }
+
+  /** a cup by its code: in memory, else from the database (null: none) */
+  async byCode(code: string): Promise<CupDoc | null> {
+    for (const d of this.cups.values()) if (d.code === code) return d;
+    for (const d of this.finished.values()) if (d.code === code) return d;
+    const found = await this.deps.store.byCode(code);
+    if (!found) return null;
+    if (!this.doc(found._id)) {
+      this.keep(found);
+      this.armCup(found);
+    }
+    return this.doc(found._id);
+  }
+
+  private async needCode(code: string): Promise<CupDoc> {
+    const d = await this.byCode(code);
+    if (!d) throw new GameError(CUP_TEXT.notFound);
+    return d;
+  }
+
+  /** cup:create: a new lobby with the creator in it */
+  async create(user: CupUser, settings: CupSettings): Promise<CupView> {
+    this.assertOpen();
+    this.assertNoMaintenance();
+    this.limit(user.id);
+    const problems = cupSettingsProblems(settings, null, this.allowed);
+    if (problems.length > 0) throw new GameError(problems[0]);
+    const counts = await this.deps.store.counts(user.id);
+    if (counts.host >= CUPS.hostLimit) throw new GameError(CUP_TEXT.hostLimit);
+    if (counts.member >= CUPS.memberLimit) throw new GameError(CUP_TEXT.memberLimit);
+    const now = Date.now();
+    const id = newCupId();
+    const doc = await this.track(
+      this.deps.store.insert((code) => {
+        const d = newCupDoc(id, code, user, settings, now);
+        d.nextAt = this.dueAt(d);
+        return d;
+      }),
+    );
+    this.keep(doc);
+    this.armCup(doc);
+    this.sendMine(user.id);
+    return this.viewOf(doc);
+  }
+
+  /** cup:open: the cup as it is now */
+  async open(code: string): Promise<CupView> {
+    return this.viewOf(await this.needCode(code));
+  }
+
+  /** cup:join: into the lobby while there is room */
+  async join(user: CupUser, code: string): Promise<CupView> {
+    this.assertOpen();
+    this.assertNoMaintenance();
+    this.limit(user.id);
+    const found = await this.needCode(code);
+    if (found.entrants.some((e) => e.id === user.id && !e.left)) return this.viewOf(found);
+    if (found.status !== 'lobby') throw new GameError(found.status === 'running' ? CUP_TEXT.started : CUP_TEXT.over);
+    if (activeEntrants(found).length >= seatsOf(found.settings)) throw new GameError(CUP_TEXT.full);
+    if ((await this.deps.store.counts(user.id)).member >= CUPS.memberLimit) throw new GameError(CUP_TEXT.memberLimit);
+    const d = await this.mutate(found._id, (x, tx) => {
+      if (x.status !== 'lobby') throw new GameError(CUP_TEXT.started);
+      if (x.entrants.some((e) => e.id === user.id && !e.left)) {
+        tx.skip = true;
+        return x;
+      }
+      if (activeEntrants(x).length >= seatsOf(x.settings)) throw new GameError(CUP_TEXT.full);
+      addEntrant(x, user, Date.now());
+      return x;
+    });
+    return this.viewOf(this.doc(found._id) ?? d);
+  }
+
+  /** cup:leave: out of the lobby (the host role passes on; the host alone ends it), or out of a running cup (their team too); a game they're in is forfeited */
+  async leave(userId: string, id: string): Promise<void> {
+    await this.mutate(id, (d, tx) => {
+      const me = d.entrants.find((e) => e.id === userId && !e.left);
+      if (!me) throw new GameError(CUP_TEXT.notIn);
+      const now = Date.now();
+      if (d.status === 'lobby') {
+        const host = d.hostId === userId ? nextHost(d, userId) : d.hostId;
+        if (!host) return this.endCup(d, 'host', tx, now);
+        dropEntrant(d, userId);
+        if (host !== d.hostId) {
+          d.hostId = host;
+          this.feed(d, 'left', CUP_FEED_TEXT.hostNow(playerName(d, host)));
+        }
+        return;
+      }
+      if (d.status !== 'running') throw new GameError(CUP_TEXT.over);
+      me.left = true;
+      const side = accountSide(coreOf(d), userId);
+      const team = d.settings.teams && side ? d.teams.find((t) => t.id === side) : undefined;
+      this.feed(d, 'left', team ? CUP_FEED_TEXT.teamOut(me.name, team.name) : CUP_FEED_TEXT.left(me.name));
+      if (d.hostId === userId) {
+        const host = nextHost(d, userId);
+        if (host) {
+          d.hostId = host;
+          this.feed(d, 'left', CUP_FEED_TEXT.hostNow(playerName(d, host)));
+        }
+      }
+      tx.after.push(() => this.forfeitIn(d, userId));
+      this.absorb(d, side ? sideLeft(coreOf(d), side, this.rand) : [], tx, now);
+    });
+  }
+
+  /** a player who left the cup gives up a game they're playing at one of its tables */
+  private forfeitIn(d: CupDoc, userId: string): void {
+    for (const m of d.matches) {
+      for (const t of m.tables) {
+        const room = this.roomOf(d, t);
+        const member = room ? memberOf(room, userId) : undefined;
+        if (!room || !member || room.phase !== 'playing' || !room.table?.order.includes(member.id) || !room.inPlay(member.id)) continue;
+        safe(room, 'cup leave', () => this.deps.ops.forfeit(room, member.id));
+      }
+    }
+  }
+
+  async setSettings(userId: string, id: string, s: CupSettings): Promise<void> {
+    await this.mutate(id, (d) => {
+      this.hostLobby(d, userId);
+      setRules(d, s, this.allowed);
+    });
+  }
+
+  async setTeams(userId: string, id: string, pairs: [string, string][]): Promise<void> {
+    await this.mutate(id, (d) => {
+      this.hostLobby(d, userId);
+      setPairs(d, pairs);
+    });
+  }
+
+  async setSeeds(userId: string, id: string, order: string[]): Promise<void> {
+    await this.mutate(id, (d) => {
+      this.hostLobby(d, userId);
+      setSeeds(d, order);
+    });
+  }
+
+  async remove(userId: string, id: string, entrant: string): Promise<void> {
+    await this.mutate(id, (d) => {
+      this.hostLobby(d, userId);
+      if (entrant === userId) throw new GameError(CUP_TEXT.selfRemove);
+      if (!d.entrants.some((e) => e.id === entrant)) throw new GameError(CUP_TEXT.notEntrant);
+      dropEntrant(d, entrant);
+    });
+  }
+
+  /** cup:start (host): the draw, the plan, the first matches ready */
+  async start(userId: string, id: string): Promise<void> {
+    this.assertOpen();
+    await this.mutate(id, (d, tx) => {
+      this.hostLobby(d, userId);
+      const now = Date.now();
+      const events = startCup(d, this.rand, this.allowed, now);
+      this.feed(d, 'start', CUP_FEED_TEXT.start(d.sides.length, nounOf(d.settings)));
+      this.absorb(d, events, tx, now);
+    });
+  }
+
+  /** cup:host: start now with whoever is here, give the match to a side (or count sides absent), or play the current game again */
+  async host(userId: string, id: string, matchId: string, action: 'startNow' | 'walkover' | 'replay', side?: string, absent?: string[]): Promise<void> {
+    this.assertOpen();
+    await this.mutate(id, (d, tx) => {
+      if (d.hostId !== userId) throw new GameError(CUP_TEXT.hostOnly);
+      if (d.status !== 'running') throw new GameError(CUP_TEXT.notRunning);
+      const m = d.matches.find((x) => x.id === matchId);
+      if (!m) throw new GameError(CUP_TEXT.noMatch);
+      if (m.status !== 'ready' && m.status !== 'live') throw new GameError(m.status === 'done' ? CUP_TEXT.matchDone : CUP_TEXT.notReady);
+      const core = coreOf(d);
+      const now = Date.now();
+      const mine = accountSide(core, userId);
+      const own = !!mine && matchSides(m).includes(mine);
+      if (own && action !== 'replay' && m.deadline !== null && now < m.deadline) throw new GameError(CUP_TEXT.ownMatch);
+      const playing = m.tables.filter((t) => t.room && t.status === 'live').map((t) => t.room!);
+      if (action === 'replay') {
+        const events = replayMatch(core, m.id, 'host', this.rand);
+        if (events.length === 0) throw new GameError(CUP_TEXT.notReady);
+        tx.after.push(() => playing.forEach((code) => this.stopNotes.set(code, CUP_ROOM_TEXT.hostReplay)));
+        this.absorb(d, events, tx, now);
+        return;
+      }
+      if (action === 'walkover') {
+        const live = liveSides(core, m);
+        const out = absent && absent.length > 0 ? absent : null;
+        if (out ? out.some((s) => !live.includes(s)) : !side || !live.includes(side)) throw new GameError(CUP_TEXT.notInMatch);
+        const events = out ? noShow(core, m.id, out, this.rand) : giveWalkover(core, m.id, side!, this.rand);
+        const note = out ? CUP_ROOM_TEXT.noCount : CUP_ROOM_TEXT.hostGave(nameOf(d, side!));
+        tx.after.push(() => playing.forEach((code) => this.stopNotes.set(code, note)));
+        this.absorb(d, events, tx, now);
+        return;
+      }
+      // start now: whoever is here plays, the others lose this match
+      const { here, away } = this.judge(d, m, now);
+      if (here.length === 0) throw new GameError(CUP_TEXT.nobodyHere);
+      if (away.length > 0) this.absorb(d, noShow(core, m.id, away, this.rand), tx, now);
+      for (const t of m.tables) if (t.room && t.status === 'waiting') tx.after.push(() => this.startSoon(t.room!));
+    });
+  }
+
+  /** a waiting table's room starts as soon as everyone left in it is connected (no countdown when they already are) */
+  private startSoon(code: string): void {
+    const room = this.deps.rooms.peek(code);
+    if (room?.phase === 'over') this.nextGameNow(code);
+    else if (room?.phase === 'lobby') this.startTable(code);
+  }
+
+  /** cup:end (host): the cup ends now; games on don't count */
+  async end(userId: string, id: string): Promise<void> {
+    await this.mutate(id, (d, tx) => {
+      if (d.hostId !== userId) throw new GameError(CUP_TEXT.hostOnly);
+      if (d.status !== 'lobby' && d.status !== 'running') throw new GameError(CUP_TEXT.over);
+      this.endCup(d, 'host', tx, Date.now());
+    });
+  }
+
+  /** cup:again (host of a finished cup): a new lobby with the same rules; everyone still in gets cup:invited */
+  async again(user: CupUser, id: string): Promise<CupView> {
+    this.assertOpen();
+    const old = await this.load(id);
+    if (!old) throw new GameError(CUP_TEXT.notFound);
+    if (old.hostId !== user.id) throw new GameError(CUP_TEXT.hostOnly);
+    if (old.status !== 'done' && old.status !== 'ended') throw new GameError(CUP_TEXT.againState);
+    if (old.nextCode) {
+      const next = await this.byCode(old.nextCode);
+      if (next) return this.viewOf(next);
+    }
+    const view = await this.create(user, structuredClone(old.settings));
+    await this.mutate(id, (d) => {
+      d.nextCode = view.code;
+    });
+    const invite: CupInviteEvent = { cupId: view.id, code: view.code, name: view.settings.name, fromId: user.id, fromName: user.displayName };
+    for (const e of activeEntrants(old)) {
+      if (e.id === user.id) continue;
+      for (const sid of this.deps.presence.socketsOf(e.id)) this.deps.io.to(sid).emit('cup:invited', invite);
+    }
+    return view;
+  }
+
+  /** cup:invite: a friend gets cup:invited on every open app, or a push when the app is closed (once per 30 s per friend) */
+  async invite(user: CupUser, id: string, friendId: string): Promise<{ pushed?: boolean }> {
+    this.limit(user.id);
+    const d = await this.load(id);
+    if (!d) throw new GameError(CUP_TEXT.notFound);
+    if (d.status !== 'lobby') throw new GameError(CUP_TEXT.started);
+    if (!d.entrants.some((e) => e.id === user.id)) throw new GameError(CUP_TEXT.notIn);
+    if (d.entrants.some((e) => e.id === friendId)) throw new GameError(CUP_TEXT.alreadyIn);
+    if (friendId === user.id || !(await this.deps.areFriends(user.id, friendId))) throw new GameError(CUP_TEXT.friendsOnly);
+    const now = Date.now();
+    for (const [k, at] of this.invitedAt) if (now - at >= INVITE_GAP_MS) this.invitedAt.delete(k);
+    const pair = `${user.id}:${friendId}`;
+    if (this.invitedAt.has(pair)) throw new GameError(CUP_TEXT.invitedJust);
+    const ev: CupInviteEvent = { cupId: d._id, code: d.code, name: d.settings.name, fromId: user.id, fromName: user.displayName };
+    const sockets = this.deps.presence.socketsOf(friendId);
+    if (sockets.length > 0) {
+      for (const sid of sockets) this.deps.io.to(sid).emit('cup:invited', ev);
+      this.invitedAt.set(pair, now);
+      return {};
+    }
+    const on = this.deps.pushOn();
+    const notice = { title: CUP_PUSH_TEXT.inviteTitle(user.displayName), body: CUP_PUSH_TEXT.inviteBody(d.settings.name), url: `/?cup=${d.code}`, tag: `cup-invite-${d._id}` };
+    const sent = on ? await this.track(this.deps.push(friendId, notice, 3_600)) : 0;
+    if (sent === 0) throw new GameError(on ? CUP_TEXT.friendOffline : CUP_TEXT.friendOfflineNoPush);
+    this.invitedAt.set(pair, now);
+    return { pushed: true };
+  }
+
+  /** cup:nudge: the match's missing players get their ready alert (and a push) again; once a minute per match */
+  nudge(userId: string, id: string, matchId: string): { count: number } {
+    const d = this.cups.get(id);
+    if (!d || d.status !== 'running') throw new GameError(CUP_TEXT.notRunning);
+    const m = d.matches.find((x) => x.id === matchId);
+    if (!m || (m.status !== 'ready' && m.status !== 'live')) throw new GameError(CUP_TEXT.notReady);
+    if (!m.tables.some((t) => t.players.includes(userId)) && d.hostId !== userId) throw new GameError(CUP_TEXT.notYours);
+    const key = `${id}:${matchId}`;
+    const now = Date.now();
+    if (now - (this.nudgedAt.get(key) ?? -Infinity) < NUDGE_GAP_MS) throw new GameError(CUP_TEXT.nudgedJust);
+    const missing = m.tables
+      .filter((t) => t.status === 'waiting')
+      .flatMap((t) => {
+        const room = this.roomOf(d, t);
+        return t.players.filter((a) => a !== userId && !(room && connectedAt(room, a)));
+      });
+    if (missing.length === 0) throw new GameError(CUP_TEXT.nobodyMissing);
+    this.nudgedAt.set(key, now);
+    if (this.nudgedAt.size > 2_000) for (const [k, at] of this.nudgedAt) if (now - at >= NUDGE_GAP_MS) this.nudgedAt.delete(k);
+    return { count: this.notifyReady(d, m.id, missing) };
+  }
+
+  // ---------- seats in match rooms (cup:play, cup:watch) ----------
+
+  /** the table an account plays at in a match, checked for play now */
+  playTable(userId: string, id: string, matchId: string, app: CupApp): { d: CupDoc; m: CupMatchView; t: CupTable } {
+    this.assertOpen();
+    const d = this.cups.get(id);
+    if (!d) throw new GameError(this.finished.has(id) ? CUP_TEXT.over : CUP_TEXT.notFound);
+    if (d.status !== 'running') throw new GameError(CUP_TEXT.notRunning);
+    const m = d.matches.find((x) => x.id === matchId);
+    if (!m) throw new GameError(CUP_TEXT.noMatch);
+    if (m.status === 'done') throw new GameError(CUP_TEXT.matchDone);
+    if (m.status === 'waiting') throw new GameError(CUP_TEXT.notReady);
+    if (m.hold) throw new GameError(m.hold);
+    const t = m.tables.find((x) => x.status !== 'done' && x.players.includes(userId));
+    if (!t) {
+      const side = accountSide(coreOf(d), userId);
+      if (!side || !matchSides(m).includes(side)) throw new GameError(CUP_TEXT.notYours);
+      throw new GameError(m.tables.some((x) => x.board === 3 && x.status !== 'done') ? CUP_TEXT.captains : CUP_TEXT.boardDone);
+    }
+    const game = m.game?.game;
+    if (!game) throw new GameError(CUP_TEXT.notReady);
+    if (!this.deps.switches.enabled(game)) {
+      if (m.tables.every((x) => x.status !== 'live')) this.repick(d._id, m.id);
+      throw new GameError(SWITCH_TEXT.disabled(game));
+    }
+    if (!appHas(app, game)) throw new GameError(CUP_TEXT.updateApp(gameName(game)));
+    return { d, m, t };
+  }
+
+  /** a new match room's settings and link */
+  roomSetup(d: CupDoc, m: CupMatchView, t: CupTable): { config: GameConfig; link: CupMatchLink } {
+    return { config: matchConfig(d, m, t, this.deps.switches), link: linkFor(d, m, t, null) };
+  }
+
+  /** records the room a table plays in (opened by its first player, or a new one when the old room was gone) */
+  async setRoom(id: string, matchId: string, board: number, code: string, was: string | null): Promise<void> {
+    await this.mutate(id, (d) => {
+      const m = d.matches.find((x) => x.id === matchId);
+      const t = m?.tables.find((x) => x.board === board);
+      if (!m || !t || t.status === 'done' || (m.status !== 'ready' && m.status !== 'live') || t.room !== was) throw new GameError(CUP_TEXT.matchDone);
+      t.room = code;
+      t.here = [];
+    });
+  }
+
+  /** cup:play's seat-taking runs one at a time per table, so two taps at once open one room */
+  lockTable<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const before = this.tableLocks.get(key) ?? Promise.resolve();
+    const run = before.then(work, work);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.tableLocks.set(key, tail);
+    void tail.then(() => {
+      if (this.tableLocks.get(key) === tail) this.tableLocks.delete(key);
+    });
+    return run;
+  }
+
+  /** the room to watch a match in: a board, else the live table, else the latest with a room */
+  watchRoom(id: string, matchId: string, board?: number): string {
+    const d = this.doc(id);
+    if (!d) throw new GameError(CUP_TEXT.notFound);
+    const m = d.matches.find((x) => x.id === matchId);
+    if (!m) throw new GameError(CUP_TEXT.noMatch);
+    const t =
+      board !== undefined
+        ? m.tables.find((x) => x.board === board)
+        : (m.tables.find((x) => x.status === 'live' && x.room) ?? m.tables.find((x) => x.status !== 'done' && x.room) ?? [...m.tables].reverse().find((x) => x.room));
+    if (!t?.room) throw new GameError(CUP_TEXT.noRoom);
+    return t.room;
+  }
+
+  // ---------- lists (HTTP) ----------
+
+  /** GET /api/me/cups: unfinished cups and those that ended in the last 30 days, newest first, with my trophies */
+  async myCups(userId: string): Promise<MyCupsResponse> {
+    const docs = await this.deps.store.mine(userId, new Date(Date.now() - MY_CUPS_DAYS * 86_400_000), MY_CUPS_MAX);
+    const cups = docs.map((x) => cardOf(this.doc(x._id) ?? x, userId));
+    return { cups, trophies: await this.deps.store.trophiesOf(userId) };
+  }
+
+  /** GET /api/cups/:code: the cup's card (my place in it when logged in); null: no such cup */
+  async card(code: string, userId: string | null): Promise<CupCard | null> {
+    const d = await this.byCode(code);
+    return d ? cardOf(d, userId) : null;
+  }
+}

@@ -1585,105 +1585,397 @@ export interface RoomView {
   vote?: RemoveVoteView | null;
   /** watchers may type in room chat, send quick chat and emoji, and talk in live voice; the host turns it off or on any time with room:watchTalk (default on; missing from older servers: chat only, no voice) */
   watchTalk?: boolean;
-  /** the room's knockout cup, while one is on or just won; null when none (missing from older servers) */
-  cup?: CupView | null;
+  /** a cup match room: which cup and match, the series score and the result once decided; null for every other room (missing from older servers) */
+  cupMatch?: CupMatchLink | null;
 }
 
-/** Knockout cup: 3 to 8 people play one game kind, one game at a time in this room, until one is left */
-export const CUP = { min: 3, max: 8 } as const;
+// ---------- Cups: tournaments that live outside rooms (src/cups on the server, shared engine in src/cups/engine) ----------
 
-/** how a game of the cup was decided: played, a free pass (alone in the group), or everyone else left */
-export type CupHow = 'played' | 'bye' | 'walkover';
+/** knockout (lose and you're out), league (points table, then playoffs) or groups then a knockout */
+export type CupFormat = 'knockout' | 'league' | 'groups';
+/** after a league: none (the table's top wins), final (1st v 2nd), ladder3 (2nd v 3rd, then the winner v 1st), semis4 (1v4, 2v3, final),
+ *  ipl4 (Qualifier 1: 1v2, Eliminator: 3v4, Qualifier 2: loser Q1 v winner Eliminator, final), table3 / table4 (one final game of the top 3 or 4; solo only) */
+export type CupPlayoff = 'none' | 'final' | 'ladder3' | 'semis4' | 'ipl4' | 'table3' | 'table4';
+/** league points: classic (one v one: win 3, draw 1; bigger games: 1st 3, 2nd 2, 3rd 1) or winner (only 1st scores: 3, a shared 1st 1 each) */
+export type CupPointsRule = 'classic' | 'winner';
+/** which game each match plays: one for the whole cup, one per phase, take turns through the list, or a surprise from the list for every match */
+export type CupGameMode = 'one' | 'phase' | 'rotate' | 'surprise';
+/** the trophy drawn for the cup (looks only) */
+export type CupTrophyLook = 'gold' | 'silver' | 'diamond' | 'kalash';
+export type CupStatus = 'lobby' | 'running' | 'done' | 'ended';
 
-/** one game of the cup: 2 to 4 players, the winner goes on */
-export interface CupGroupView {
-  /** member ids in seat order; null while an earlier game that fills the spot is still to play */
-  ids: (string | null)[];
-  winner: string | null;
-  how: CupHow | null;
-}
-
-export interface CupView {
+/** a game a cup plays, with that game's own catalog options (ids as in GAME_CATALOG options; missing: the game's defaults) */
+export interface CupGamePick {
   game: GameKind;
-  /** players in each game: 2 is one against one; groups come out smaller when the numbers don't divide */
-  size: number;
-  /** the host placed everyone in round 1; false: names drawn at random */
-  picked: boolean;
-  /** every entrant's name by member id, kept after they leave */
-  names: Record<string, string>;
-  /** round 1 first; the last round is the final */
-  rounds: CupGroupView[][];
-  /** the game to play next; null once there is a champion */
-  current: { round: number; group: number } | null;
-  championId: string | null;
-  /** entrants who left the room: out of the cup */
+  opts?: Record<string, string>;
+}
+
+export interface CupGamesPlan {
+  mode: CupGameMode;
+  /** 'one': list[0]; 'rotate' and 'surprise': the whole list (only games that fit a match's size are picked) */
+  list: CupGamePick[];
+  /** 'phase': index into list by phase key (cupPhases in the engine); a missing phase plays list[0] */
+  byPhase?: Record<string, number>;
+}
+
+/** everything the host picks when making a cup */
+export interface CupSettings {
+  name: string;
+  trophy: CupTrophyLook;
+  format: CupFormat;
+  /** pairs: every side is a team of 2, and every match is team against team */
+  teams: boolean;
+  /** most sides that can join: players, or teams when teams is on */
+  maxSides: number;
+  games: CupGamesPlan;
+  /** knockout: sides in each game (solo 2 to 4; teams always 2) */
+  koSize: number;
+  /** knockout games of 3 or 4: how many go on from each game (1 or 2) */
+  koAdvance: number;
+  /** knockout games of 3 or 4: once 4 or fewer are left, semi-finals and the final are one against one */
+  koDuelFinals: boolean;
+  /** one-against-one knockout and playoff matches before the final: best of 1 or 3 */
+  bestOf: number;
+  /** the final (one against one): best of 1, 3 or 5 */
+  finalBestOf: number;
+  /** a match for 3rd place between the two semi-final losers (one-against-one semi-finals only) */
+  thirdPlace: boolean;
+  /** league and groups: sides in each game (solo 2 to 5, or 0: everyone in one game when they fit; teams always 2) */
+  leagueSize: number;
+  /** league and groups: rounds (matchdays); every side plays (at most) once a round; 0: Auto (everyone meets about once, at most CUPS.maxRounds) */
+  rounds: number;
+  points: CupPointsRule;
+  /** league: what comes after the table */
+  playoff: CupPlayoff;
+  /** groups: 2 or 4 groups */
+  groupCount: number;
+  /** groups: 1 or 2 go on from each group */
+  groupAdvance: number;
+  /** random: names drawn at the start; host: the host places everyone (cup:seeds) */
+  draw: 'random' | 'host';
+  /** minutes to turn up once a match is ready (CUPS.turnUpChoices); 0: no limit, the host decides */
+  turnUpMin: number;
+}
+
+export type CupStageKind = 'knockout' | 'league' | 'group' | 'playoff';
+
+/** a part of the cup: the knockout, the league table, one group (A to D) or the playoffs */
+export interface CupStageView {
+  /** 'ko', 'league', 'gA'..'gD', 'po' */
+  id: string;
+  kind: CupStageKind;
+  name: string;
+  /** league and groups: how many go on from the table (0: none, the table only ranks); knockout and playoffs: 0 */
+  cut: number;
+  done: boolean;
+  /** the table is ranked by points per game because sides played different numbers of games */
+  byAverage?: boolean;
+}
+
+/** where a still-empty spot in a match comes from: a place in another match (1 = winner, 2 = runner-up or loser), or a rank in a finished table */
+export type CupSrc = { match: string; place: number } | { stage: string; rank: number };
+
+export interface CupSlot {
+  /** side id: an account id (solo) or a team id ('t1'..); null until known */
+  side: string | null;
+  src: CupSrc | null;
+}
+
+export type CupMatchStatus = 'waiting' | 'ready' | 'live' | 'done';
+/** played; walkover (the others left or didn't turn up); bye (alone, a free pass); toss (a tie settled by the cup's coin); void (nobody turned up) */
+export type CupHow = 'played' | 'walkover' | 'bye' | 'toss' | 'void';
+
+/** one game of a match, by side: places best first, ties share a place */
+export interface CupGameResult {
+  places: string[][];
+  at: number;
+  /** the room game's id: each game counts once */
+  gameId: string;
+  /** team cups: points each side made in this game (summed places, or board wins) */
+  pts?: Record<string, number>;
+}
+
+/** one room of a match: most matches have one; team cups with a 2-player game play two boards at once, then maybe a decider (board 3) */
+export interface CupTable {
+  board: number;
+  /** account ids expected at this table, in seat order (2v2: team A at seats 0 and 2) */
+  players: string[];
+  /** the room's code once someone opened it */
+  room: string | null;
+  status: 'waiting' | 'live' | 'done';
+  /** this table's last result by side */
+  places: string[][] | null;
+  /** the room game this table is waiting on (results from any other game are ignored); set by the server when a game starts */
+  gameId?: string | null;
+  /** account ids seated and connected in the room right now (server) */
+  here?: string[];
+}
+
+export interface CupMatchView {
+  /** 'm1'.. */
+  id: string;
+  stage: string;
+  /** knockout round or matchday inside its stage, from 0 */
+  round: number;
+  /** "Match 7": its number across the whole cup */
+  no: number;
+  /** "Semi-final 1", "Group A · Day 2", "Qualifier 1", "Final" */
+  label: string;
+  /** the phase key that picks its game ('final', 'semi', 'league', 'groups', 'playoffs', 'r1'..) */
+  phase: string;
+  slots: CupSlot[];
+  /** how many go on (knockout and playoffs); 0 for league and group games */
+  advance: number;
+  /** best of 1, 3 or 5 (one against one only) */
+  bestOf: number;
+  /** null until picked (surprise games are picked when the match is ready) */
+  game: CupGamePick | null;
+  status: CupMatchStatus;
+  games: CupGameResult[];
+  /** series wins (best of 3 / 5) or board points by side */
+  score: Record<string, number>;
+  result: { places: string[][]; how: CupHow } | null;
+  tables: CupTable[];
+  /** turn-up deadline while ready (ms since 1970); null: no limit */
+  deadline: number | null;
+  readyAt: number | null;
+  /** games played again so far (draws at the cut, stopped games) */
+  replays: number;
+  /** sides that didn't play this match (didn't turn up, left the cup, or lost to the host's walkover): placed last, no points; missing: none */
+  absent?: string[];
+  /** why the match can't go on right now ("Paused: Ludo is switched off"); null when it can (server) */
+  hold?: string | null;
+  /** games of this match that ended early or were aborted; after CUPS.maxStops the coin decides */
+  stops?: number;
+  /** a tie at a knockout cut: sides already through, the tied sides playing again, and the spots left for them */
+  tiebreak?: { through: string[]; tied: string[]; spots: number } | null;
+}
+
+/** the cup's moving parts, worked by the shared engine */
+export interface CupCore {
+  settings: CupSettings;
+  /** every side in draw order */
+  sides: string[];
+  /** sides out for leaving: their matches ahead are walkovers */
   gone: string[];
+  stages: CupStageView[];
+  matches: CupMatchView[];
+  /** side id of the winner once there is one */
+  championId: string | null;
+  /** places 1 to 3 once the cup is done; ties share a place */
+  podium: string[][];
+  /** a fixed random order of every side: the coin for table ties no rule settles */
+  tossOrder: string[];
+  /** account ids by side, in seat order (solo: [id]; team: [captain, partner]) */
+  members?: Record<string, string[]>;
 }
 
-/** a cup's shape: for each round, how many players are in each game. Groups are filled as evenly as they can be (8 in 4s: 4+4, then a final of 2) */
-export function cupShape(players: number, size: number): number[][] {
-  const rounds: number[][] = [];
-  let n = players;
-  while (n > 1) {
-    const games = Math.ceil(n / size);
-    rounds.push(Array.from({ length: games }, (_, i) => Math.floor(n / games) + (i < n % games ? 1 : 0)));
-    n = games;
-  }
-  return rounds;
+export interface CupEntrant {
+  /** account id */
+  id: string;
+  name: string;
+  /** login name (display names can repeat) */
+  username?: string;
+  avatar: string | null;
+  level: number | null;
+  joinedAt: number;
+  /** team id in team cups; null until teams are made */
+  team: string | null;
+  /** left the cup (out from then on) */
+  left: boolean;
+  /** has the app open right now */
+  online: boolean;
 }
 
-/** where each game's winner sits next round, as [game, seat], by game index in this round.
- *  Free passes (games of 1) feed real games first, so nobody gets two in a row */
-export function cupFeeds(rounds: { ids: unknown[] }[][], round: number): [number, number][] {
-  const next = rounds[round + 1];
-  if (!next) return [];
-  const games = rounds[round];
-  const order = [...games.keys()].sort((a, b) => Number(games[b].ids.length === 1) - Number(games[a].ids.length === 1) || a - b);
-  const seats: [number, number][] = next.flatMap((g, gi) => g.ids.map((_, si) => [gi, si] as [number, number]));
-  const out: [number, number][] = [];
-  order.forEach((game, i) => (out[game] = seats[i]));
-  return out;
+export interface CupTeamView {
+  /** 't1'.. */
+  id: string;
+  name: string;
+  emoji: string;
+  color: string;
+  members: [string, string];
 }
 
-/** each game's number across the whole cup (Game 1, 2, …), by round and index; free passes get none */
-export function cupGameNumbers(rounds: { ids: unknown[] }[][]): (number | null)[][] {
-  let n = 0;
-  return rounds.map((r) => r.map((g) => (g.ids.length > 1 ? ++n : null)));
+/** one row of a league or group table */
+export interface CupRow {
+  side: string;
+  rank: number;
+  played: number;
+  won: number;
+  drawn: number;
+  lost: number;
+  /** 1st and 2nd places (games of 3 or more) */
+  firsts: number;
+  seconds: number;
+  points: number;
+  /** last 5 results, oldest first: 'W', 'D', 'L', or a place like '2' in bigger games */
+  form: string[];
+  /** placed by the cup's coin after every other tie-break */
+  toss: boolean;
+  /** inside the cut (goes on once the table is done) */
+  goesOn: boolean;
 }
 
-/** the game sizes the host may pick for this game: 2 up to 4, as the game allows */
-export function cupSizes(info: { minPlayers: number; maxPlayers: number }): number[] {
-  if (info.minPlayers > 2) return [];
-  return [2, 3, 4].filter((n) => n <= info.maxPlayers);
+export interface CupFeedItem {
+  at: number;
+  kind: 'start' | 'ready' | 'result' | 'walkover' | 'bye' | 'replay' | 'toss' | 'left' | 'champion' | 'ended';
+  text: string;
+  match?: string;
 }
 
-/** Final, Semi-final, Quarter-final, then Round 1 for anything earlier */
-export function cupRoundName(round: number, rounds: number): string {
-  const left = rounds - round;
-  return left === 1 ? 'Final' : left === 2 ? 'Semi-final' : left === 3 ? 'Quarter-final' : `Round ${round + 1}`;
+/** a cup as everyone following it sees it (cup:update) */
+export interface CupView extends CupCore {
+  id: string;
+  /** 5 letters to join with (CUPS.codeLength) */
+  code: string;
+  hostId: string;
+  status: CupStatus;
+  entrants: CupEntrant[];
+  teams: CupTeamView[];
+  /** league and group tables by stage id, worked out by the server */
+  tables: Record<string, CupRow[]>;
+  /** newest first, at most CUPS.feedKeep */
+  feed: CupFeedItem[];
+  createdAt: number;
+  startedAt: number | null;
+  endedAt: number | null;
+  /** the host's next cup with the same rules (cup:again) */
+  nextCode: string | null;
+  /** why it ended before a champion ('host', 'idle', 'lobby') */
+  endedWhy: string | null;
+  /** server time when this view was made, for countdowns */
+  now: number;
 }
 
-/** room notes and refusals for the knockout cup */
-export const CUP_TEXT = {
-  started: (n: number, game: string, picked: boolean) => `🏆 Knockout cup: ${n} players, ${game}. ${picked ? 'The host made the groups' : 'Names drawn at random'}`,
-  next: (round: string, names: string[]) => `⚔️ ${round}: ${names.join(' vs ')}`,
-  won: (round: string, winner: string, others: string[]) => `✅ ${winner} beat ${others.join(', ')} in the ${round}`,
-  walkover: (winner: string, loser: string) => `🚶 ${loser} left, ${winner} goes through`,
-  again: 'No winner in that game, it is played again',
-  champion: (name: string) => `🏆 ${name} won the cup!`,
-  ended: (host: string) => `${host} ended the cup`,
-  needCount: `A cup needs ${CUP.min} to ${CUP.max} players. Watchers don't take part`,
-  noBots: 'A cup is for people only. Remove the bots first',
-  free: 'A cup is played for free. Set the stake to 0 and turn Ranked off',
-  noTeams: 'A cup is everyone for themselves. Turn 2v2 off first',
-  oneVsOne: (game: string) => `${game} can't be played in a cup`,
-  badSize: (game: string, max: number) => `${game} games take up to ${max} players`,
-  badOrder: 'Place every player in a group once',
-  running: 'A cup is already on',
-  locked: 'The cup decides who plays. End the cup to change seats',
-  sameGame: 'The cup plays one game. End the cup to change it',
-  lobbyOnly: 'The cup can start or end in the lobby',
+/** a cup in a list (GET /api/me/cups) */
+export interface CupCard {
+  id: string;
+  code: string;
+  name: string;
+  trophy: CupTrophyLook;
+  format: CupFormat;
+  teams: boolean;
+  status: CupStatus;
+  sides: number;
+  maxSides: number;
+  games: GameKind[];
+  hostName: string;
+  championName: string | null;
+  /** where I stand in it: 'ready' (my match is ready), 'playing', 'waiting', 'out', 'champion', 'lobby'; null when I'm not in it */
+  mine: 'ready' | 'playing' | 'waiting' | 'out' | 'champion' | 'lobby' | null;
+  /** my next match: its label and join deadline (null: no limit); null when none */
+  next?: { label: string; deadline: number | null } | null;
+  updatedAt: number;
+}
+
+export interface MyCupsResponse {
+  cups: CupCard[];
+  trophies: CupTrophy[];
+}
+
+/** a cup won, kept on the account (newest first, at most CUPS.trophiesKeep) */
+export interface CupTrophy {
+  cupId: string;
+  name: string;
+  trophy: CupTrophyLook;
+  format: CupFormat;
+  sides: number;
+  teams: boolean;
+  /** the partner's name in a team cup */
+  partner: string | null;
+  at: number;
+}
+
+/** to every app of the players: their match is ready (cup:ready) */
+export interface CupReadyEvent {
+  cupId: string;
+  code: string;
+  name: string;
+  match: { id: string; label: string; game: GameKind | null };
+  deadline: number | null;
+}
+
+/** a friend asks you into their cup (cup:invited) */
+export interface CupInviteEvent {
+  cupId: string;
+  code: string;
+  name: string;
+  fromId: string;
+  fromName: string;
+}
+
+/** to every app of a player when their cups change: matches ready to play and cups waiting in the lobby (cup:mine) */
+export interface CupMineEvent {
+  ready: number;
+  lobby: number;
+}
+
+/** RoomView.cupMatch: this room plays a cup match */
+export interface CupMatchLink {
+  cupId: string;
+  code: string;
+  name: string;
+  trophy: CupTrophyLook;
+  matchId: string;
+  label: string;
+  /** 0 for a one-room match; 1 and 2 for the two boards of a team match, 3 for its decider */
+  board: number;
+  bestOf: number;
+  /** series wins so far by side name (best of 3 / 5), or board points */
+  score: { name: string; wins: number }[];
+  /** account ids expected in this room */
+  players: string[];
+  /** the expected players with their seat in this room (member id once seated) and whether they're here and connected */
+  expected?: { id: string; name: string; avatar: string | null; member: string | null; here: boolean }[];
+  /** turn-up deadline while waiting for players (ms since 1970); null: no limit */
+  deadline: number | null;
+  /** the match is settled: who goes on, in words ("Ravi wins the Semi-final"); null while it's on */
+  decided: string | null;
+  /** the next game of this match starts at this time (series, replays); null when none is coming */
+  nextGameAt: number | null;
+}
+
+/** cups' limits, shared by the app and the server */
+export const CUPS = {
+  minSolo: 3,
+  maxSolo: 16,
+  minTeams: 2,
+  maxTeams: 8,
+  maxRounds: 10,
+  nameMax: 32,
+  codeLength: 5,
+  /** minutes to join a ready match: 0 = no limit; 5 together now, 120 over the day, 1440 over a few days */
+  turnUpChoices: [0, 3, 5, 10, 120, 1440],
+  /** unfinished cups one account may host / be in */
+  hostLimit: 2,
+  memberLimit: 6,
+  /** draws or ties at the cut played again before the coin decides */
+  maxReplays: 2,
+  /** games of one match that may end early or abort before the coin decides */
+  maxStops: 2,
+  feedKeep: 30,
+  trophiesKeep: 30,
 } as const;
+
+/** team names and colours in team cups, in order */
+export const CUP_TEAM_LOOKS: readonly { name: string; emoji: string; color: string }[] = [
+  { name: 'Team Sher', emoji: '🦁', color: '#ff8a3d' },
+  { name: 'Team Baaz', emoji: '🦅', color: '#2fb8ff' },
+  { name: 'Team Haathi', emoji: '🐘', color: '#8b5cff' },
+  { name: 'Team Cheetah', emoji: '🐆', color: '#ffc93c' },
+  { name: 'Team Mor', emoji: '🦚', color: '#22c58b' },
+  { name: 'Team Naag', emoji: '🐍', color: '#ff4fa3' },
+  { name: 'Team Bhaalu', emoji: '🐻', color: '#c8875a' },
+  { name: 'Team Bagh', emoji: '🐯', color: '#ff5252' },
+];
+
+/** the trophies a host can pick */
+export const CUP_TROPHIES: readonly { id: CupTrophyLook; name: string }[] = [
+  { id: 'gold', name: 'Gold Cup' },
+  { id: 'silver', name: 'Silver Star' },
+  { id: 'diamond', name: 'Diamond Cup' },
+  { id: 'kalash', name: 'Kalash' },
+];
 
 /** room notes and refusals for the host's watcher talk switch */
 export const WATCH_TALK_TEXT = {
@@ -1716,6 +2008,9 @@ export interface LifetimeStats {
   perGame?: Partial<Record<GameKind, GameTally>>;
   /** XP from missions and secret mission cards (older accounts: 0) */
   bonusXp: number;
+  /** cups played to the end, and cups won (older accounts: missing) */
+  cupsPlayed?: number;
+  cupsWon?: number;
 }
 
 /** XP from each finished game: playing it, winning, catching a liar, and each bluff nobody caught; missions add bonusXp */
@@ -2124,6 +2419,8 @@ export interface PublicUser {
   loginStreak?: number;
   /** used today's free spin (missing from older servers) */
   spunToday?: boolean;
+  /** cups won, newest first (missing from older servers) */
+  trophies?: CupTrophy[];
 }
 
 export interface AuthResponse {
@@ -2522,6 +2819,8 @@ export interface RoomKickedEvent {
   /** vote mid-game on a casual table: counted as their forfeit (staked and ranked tables: a plain kick, nothing paid) */
   forfeit?: boolean;
   admin?: 'closed' | 'removed';
+  /** a cup closed this match room: what to tell the player ("The host ended the cup") */
+  cup?: string;
 }
 
 /** what a removed player is told (apps add the Hindi) */
@@ -2614,6 +2913,8 @@ export interface PublicProfile {
   seasons?: SeasonResult[];
   /** their shop aura while it runs; null when none (missing from older servers) */
   aura?: string | null;
+  /** cups they won, newest first (missing from older servers) */
+  trophies?: CupTrophy[];
 }
 
 export interface FriendsResponse {

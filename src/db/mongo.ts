@@ -1,6 +1,6 @@
 import { MongoClient, MongoServerError, type Db } from 'mongodb';
 import { CHESS_PERFS, DM_KEEP_DAYS } from '../types.js';
-import type { AdminAuditDoc, CoinDailyDoc, GameDailyDoc, AuditDoc, ChessGameDoc, ChessRatingDoc, Collections, DbNames, FriendDoc, GameDoc, MessageDoc, PushSubscriptionDoc, RivalTallyDoc, SeasonDoc, SessionDoc, SettingsDoc, UserDoc, PresetDoc } from './documents.js';
+import type { AdminAuditDoc, CoinDailyDoc, CupDoc, GameDailyDoc, AuditDoc, ChessGameDoc, ChessRatingDoc, Collections, DbNames, FriendDoc, GameDoc, MessageDoc, PushSubscriptionDoc, RivalTallyDoc, SeasonDoc, SessionDoc, SettingsDoc, UserDoc, PresetDoc } from './documents.js';
 
 export interface MongoConnection {
   client: MongoClient;
@@ -25,6 +25,7 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     chessRatings: db.collection<ChessRatingDoc>(names.chessRatings ?? 'chess_ratings'),
     chessGames: db.collection<ChessGameDoc>(names.chessGames ?? 'chess_games'),
     presets: db.collection<PresetDoc>(names.presets ?? 'room_presets'),
+    cups: db.collection<CupDoc>(names.cups ?? 'cups'),
     adminAudit: db.collection<AdminAuditDoc>('admin_audit'),
     gameDaily: db.collection<GameDailyDoc>('game_daily'),
     coinDaily: db.collection<CoinDailyDoc>('coin_daily'),
@@ -70,6 +71,12 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     cols.presets.createIndex({ userId: 1, game: 1, key: 1 }, { unique: true }),
     // each account's chess games, newest first
     cols.chessGames.createIndex({ userIds: 1, endedAt: -1 }),
+    // cups: each account's cups newest first, the runner's unfinished cups at boot, join by code (unique over every cup)
+    cols.cups.createIndex({ entrantIds: 1, updatedAt: -1 }),
+    cols.cups.createIndex({ status: 1 }),
+    cols.cups.createIndex({ code: 1 }, { unique: true }),
+    // MongoDB deletes a finished cup at its purgeAt (60 days after it ended)
+    ensureTtl(db, cols.cups.collectionName, 'purgeAt', 0),
     // the chess leaderboard: one index per perf, best first
     ...CHESS_PERFS.map((p) => cols.chessRatings.createIndex({ [`perfs.${p.id}.r`]: -1 }, { sparse: true })),
   ]);

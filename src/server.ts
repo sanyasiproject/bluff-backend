@@ -16,7 +16,9 @@ import { Switches } from './switches.js';
 import { giftLeftOf } from './services/users.js';
 import { MAX_CONNECTIONS_PER_IP, registerHandlers, type OnlineAlertTimes } from './socket.js';
 import type { SeatGrace } from './seatGuard.js';
-import { startLivePersist, type PersistTimes } from './persist/index.js';
+import { freshRoom, startLivePersist, type PersistTimes } from './persist/index.js';
+import { CupRunner } from './cups/runner.js';
+import type { CupTimes } from './cups/model.js';
 
 /** how often the server checks whether a booked ranked season is due */
 const SEASON_CHECK_MS = 60_000;
@@ -44,6 +46,8 @@ export interface ServerDeps {
   voteMs?: number;
   /** save live rooms to the database so they survive a restart (needs a store; tests may shorten the timings) */
   persistRooms?: boolean | Partial<PersistTimes>;
+  /** cups' timings (auto start, next game, grace after a lost room, checks, lobby and idle ends, a minute of the time to join); tests shorten them */
+  cupTimes?: Partial<CupTimes>;
 }
 
 /** the standard decoder, allowing a single binary attachment per message */
@@ -63,6 +67,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
   let settingsChanged = (_settings: AppSettings) => {};
   let lookChanged = (_userId: string, _look: PlayerLook) => {};
   let signOut = (_userId: string, _token?: string) => {};
+  // cups need accounts; built once the socket layer can open match rooms
+  let cups: CupRunner | null = null;
   const app = createApi(store, {
     adminApiKey: deps.adminApiKey ?? '',
     authAttempts: deps.authAttempts,
@@ -86,6 +92,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
     adminLive: () =>
       adminLiveOf({ io, rooms, presence, maxSocketsPerIp: () => handlers.maxSocketsPerIp(), roomsRestored: () => persist?.restoredCount ?? 0 }),
     adminRooms: () => handlers.adminRooms,
+    cups: () => cups,
     // private messages reach every open app of both people
     onDirectMessage: (msg) => {
       for (const id of [...presence.socketsOf(msg.to), ...presence.socketsOf(msg.from)]) io.to(id).emit('dm', msg);
@@ -190,6 +197,11 @@ export function createBluffServer(deps: ServerDeps = {}) {
           guestsAllowed: () => store.settings.guestsAllowed,
           pushInvitesOn: () => store.push.ready && store.settings.pushInvites,
           pushInvite: (toUserId, invite) => (store.push.ready && store.settings.pushInvites ? store.push.sendInvite(toUserId, invite) : Promise.resolve(0)),
+          cups: {
+            runner: () => cups,
+            onRoom: (room) => cups?.onRoom(room),
+            onGame: (room, record, how) => cups?.onGame(room, record, how),
+          },
           giftCoins: async (fromId, toId, amount) => {
             try {
               const { from, to } = await store.users.giftCoins(fromId, toId, amount);
@@ -209,6 +221,25 @@ export function createBluffServer(deps: ServerDeps = {}) {
   );
 
   lookChanged = handlers.lookChanged;
+  if (store) {
+    const runner = new CupRunner({
+      io,
+      rooms,
+      presence,
+      switches,
+      store: store.cups,
+      ops: handlers.cupRooms,
+      // gated like friend invites: push set up and switched on by an admin
+      pushOn: () => store.push.ready && store.settings.pushInvites,
+      push: (userId, notice, ttlSec) => (store.push.ready && store.settings.pushInvites ? store.push.sendNotice(userId, notice, ttlSec) : Promise.resolve(0)),
+      areFriends: (a, b) => store.friends.areFriends(a, b),
+      freshRoom,
+      times: deps.cupTimes,
+    });
+    cups = runner;
+    // unfinished cups come back into memory with their timers
+    void runner.boot().catch((err: Error) => console.error('[cups] could not load cups:', err.message));
+  }
   // stakes held for games that are long gone (a crash before the save) go back at boot
   void store?.escrow
     .refundOrphans((code) => rooms.liveGameOf(code))
@@ -228,9 +259,14 @@ export function createBluffServer(deps: ServerDeps = {}) {
     /** tells every open app a restart is coming */
     restarting: handlers.restarting,
     /** shutdown: rooms take no more moves and their timers stop, so the last save is the final state */
-    freeze: handlers.freeze,
-    /** game saves and chess settlements still running */
-    pending: handlers.pending,
+    freeze: () => {
+      handlers.freeze();
+      cups?.freeze();
+    },
+    /** game saves, chess settlements and cup writes still running */
+    pending: () => [...handlers.pending(), ...(cups?.pending() ?? [])],
+    /** the cups runner (null without accounts) */
+    cups: () => cups,
     close: () => {
       clearInterval(seasonTimer);
       clearInterval(replayTimer);
@@ -238,6 +274,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
       clearTimeout(gamesFirst);
       clearInterval(healthTimer);
       handlers.stop();
+      cups?.close();
       persist?.stop();
       void stopChessBots();
       io.close();

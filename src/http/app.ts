@@ -3,6 +3,7 @@ import { isAllowedOrigin } from '../config.js';
 import { GameError } from '../game.js';
 import type { AdminLive } from '../adminLive.js';
 import type { AdminRoomOps } from '../adminRooms.js';
+import type { CupRunner } from '../cups/runner.js';
 import type { Presence } from '../presence.js';
 import type { Store } from '../services/store.js';
 import type { PlayerLook } from '../models.js';
@@ -14,6 +15,7 @@ import { adminRoutes } from './routes/admin.js';
 import { adminRoomRoutes } from './routes/adminRooms.js';
 import { authRoutes } from './routes/auth.js';
 import { chessRoutes } from './routes/chess.js';
+import { cupRoutes } from './routes/cups.js';
 import { friendRoutes, type NotifyFriends, type RoomOfUser } from './routes/friends.js';
 import { meRoutes, type MeStakes } from './routes/me.js';
 import { messageRoutes, type DeliverDm, type DmCleared, type DmDeleted, type DmRead } from './routes/messages.js';
@@ -50,6 +52,8 @@ export interface ApiOptions {
   adminLive?: () => AdminLive;
   /** admin Rooms: the live server's rooms (null until the socket layer is up) */
   adminRooms?: () => AdminRoomOps | null;
+  /** cups: the runner (null until the socket layer is up) */
+  cups?: () => CupRunner | null;
   /** remote switches (the store's, or defaults on a guest-only server) */
   switches?: Switches;
   /** an admin saved the remote switches: every open app hears it */
@@ -85,6 +89,8 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     const limited = rateLimit(opts.authAttempts ?? 20, 15 * 60_000);
     const signOut = opts.onSignOut ?? (() => {});
     app.use('/api/auth', authRoutes(store, limited, signOut));
+    // cups: my cups (logged in) and a cup's card by code (logged out too, for invite links)
+    app.use('/api', cupRoutes(store, opts.cups ?? (() => null)));
     app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {}), opts.stakes));
     // search, profiles and friend requests: 20 a minute per user, shared
     const social = userRateLimit(20, 60_000);

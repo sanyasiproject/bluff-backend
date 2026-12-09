@@ -1,0 +1,106 @@
+// What a cup looks like to apps: the full view (cup:update), its card in lists, and where an account stands in it.
+import type { CupDoc } from '../db/documents.js';
+import type { CupCard, CupCore, CupMatchView, CupTable, CupView } from '../types.js';
+import { accountSide, allTables, nextMatchOf, resultText, sideName, sideStatus } from './engine/index.js';
+
+/** a cup's moving parts for the engine */
+export const coreOf = (doc: CupDoc): CupCore => doc as unknown as CupCore;
+
+/** the engine's view of names (entrants and teams) */
+export function named(doc: CupDoc): CupCore & Pick<CupView, 'entrants' | 'teams'> {
+  return { ...(doc as unknown as CupCore), entrants: doc.entrants.map((e) => ({ ...e, online: false })), teams: doc.teams };
+}
+
+/** a side's name: its team's, or the player's */
+export const nameOf = (doc: CupDoc, side: string): string => sideName({ entrants: named(doc).entrants, teams: doc.teams }, side);
+
+/** an account's display name in this cup */
+export const playerName = (doc: CupDoc, accountId: string): string => doc.entrants.find((e) => e.id === accountId)?.name ?? 'Someone';
+
+/** a decided match in one line ("Ravi beat Amit 2–1"); '' while it's on */
+export const decidedText = (doc: CupDoc, m: CupMatchView): string => (m.status === 'done' ? resultText(named(doc), m) : '');
+
+/** the side an account plays as (null: not in this cup or not placed yet) */
+export function sideOf(doc: CupDoc, accountId: string): string | null {
+  if (doc.status === 'lobby') return doc.settings.teams ? (doc.teams.find((t) => t.members.includes(accountId))?.id ?? null) : doc.entrants.some((e) => e.id === accountId) ? accountId : null;
+  return accountSide(coreOf(doc), accountId);
+}
+
+/** entrants still in the cup */
+export const activeEntrants = (doc: CupDoc) => doc.entrants.filter((e) => !e.left);
+
+/** the full view every follower gets; here: who is seated and connected at a table's room */
+export function viewOf(doc: CupDoc, online: (id: string) => boolean, here: (t: CupTable) => string[], now = Date.now()): CupView {
+  const { _id, rev: _rev, applied: _applied, updatedAt: _u, purgeAt: _p, entrantIds: _e, nextAt: _n, crowned: _c, lastGameAt: _l, ...rest } = doc;
+  const matches = doc.matches.map((m) => ({ ...m, tables: m.tables.map((t) => ({ ...t, here: t.room && t.status !== 'done' ? here(t) : [] })) }));
+  return {
+    ...rest,
+    id: _id,
+    matches,
+    entrants: doc.entrants.map((e) => ({ ...e, online: online(e.id) })),
+    tables: doc.stages.length > 0 ? allTables(coreOf(doc)) : {},
+    now,
+  };
+}
+
+/** where an account stands: ready, playing, waiting, out, champion, lobby; null when not in it */
+export function mineOf(doc: CupDoc, accountId: string): CupCard['mine'] {
+  const me = doc.entrants.find((e) => e.id === accountId);
+  if (!me) return null;
+  if (doc.status === 'lobby') return 'lobby';
+  const side = sideOf(doc, accountId);
+  if (!side) return 'out';
+  if (doc.championId === side) return 'champion';
+  if (doc.status !== 'running' || me.left) return 'out';
+  const st = sideStatus(coreOf(doc), side);
+  if (st.state === 'ready') return readyMatchOf(doc, accountId) ? 'ready' : 'waiting';
+  if (st.state === 'live') return readyMatchOf(doc, accountId) ? 'ready' : 'playing';
+  if (st.state === 'waiting') return 'waiting';
+  return st.state === 'champion' ? 'champion' : 'out';
+}
+
+/** a match of mine I can join now: ready (or live with my board waiting), not paused, with my table waiting */
+export function readyMatchOf(doc: CupDoc, accountId: string): CupMatchView | null {
+  if (doc.status !== 'running') return null;
+  return (
+    doc.matches.find(
+      (m) => (m.status === 'ready' || m.status === 'live') && !m.hold && m.tables.some((t) => t.status === 'waiting' && t.players.includes(accountId)),
+    ) ?? null
+  );
+}
+
+/** how many of my matches are ready now, and whether this is a lobby I'm in (cup:mine counts) */
+export function myCounts(doc: CupDoc, accountId: string): { ready: number; lobby: number } {
+  const me = doc.entrants.find((e) => e.id === accountId && !e.left);
+  if (!me) return { ready: 0, lobby: 0 };
+  if (doc.status === 'lobby') return { ready: 0, lobby: 1 };
+  const ready = doc.status === 'running' ? doc.matches.filter((m) => (m.status === 'ready' || m.status === 'live') && !m.hold && m.tables.some((t) => t.status === 'waiting' && t.players.includes(accountId))).length : 0;
+  return { ready, lobby: 0 };
+}
+
+/** the cup in a list: my place in it (accountId null: the public card) */
+export function cardOf(doc: CupDoc, accountId: string | null): CupCard {
+  const active = activeEntrants(doc);
+  const sides = doc.settings.teams ? (doc.status === 'lobby' ? Math.floor(active.length / 2) : doc.sides.length) : doc.status === 'lobby' ? active.length : doc.sides.length;
+  const side = accountId ? sideOf(doc, accountId) : null;
+  const next = side && doc.status === 'running' ? nextMatchOf(coreOf(doc), side) : null;
+  const ready = accountId ? readyMatchOf(doc, accountId) : null;
+  const shown = ready ?? next;
+  return {
+    id: doc._id,
+    code: doc.code,
+    name: doc.settings.name,
+    trophy: doc.settings.trophy,
+    format: doc.settings.format,
+    teams: doc.settings.teams,
+    status: doc.status,
+    sides,
+    maxSides: doc.settings.maxSides,
+    games: [...new Set(doc.settings.games.list.map((p) => p.game))],
+    hostName: playerName(doc, doc.hostId),
+    championName: doc.championId ? nameOf(doc, doc.championId) : null,
+    mine: accountId ? mineOf(doc, accountId) : null,
+    next: shown ? { label: shown.label, deadline: shown.status === 'done' ? null : shown.deadline } : null,
+    updatedAt: doc.updatedAt.getTime(),
+  };
+}

@@ -105,6 +105,8 @@ export function toPublicUser(u: WithId<UserDoc>): PublicUser {
     resetCodeOn: !!u.resetCode && u.resetCode.until.getTime() > Date.now() && u.resetCode.tries < RESET_CODE.tries,
     loginStreak: loginStreakOf(u),
     spunToday: u.lastSpinDay === istDay(),
+    // cups won, newest first
+    trophies: u.trophies ?? [],
   };
 }
 

@@ -35,6 +35,8 @@ import {
   type Role,
   type SazaBadge,
   type GameKind,
+  CUPS,
+  type CupSettings,
 } from './types.js';
 import { DM_MAX_LENGTH } from './types.js';
 
@@ -307,15 +309,6 @@ export function parseRole(value: unknown): Role {
   return value;
 }
 
-/** cup:start: players in each game (2 to 4, default 2), and round 1 seats as the host placed them (member ids) or null for a random draw */
-export function parseCupStart(p: { size?: unknown; order?: unknown }): { size: number; order: string[] | null } {
-  const size = p.size === undefined ? 2 : p.size;
-  if (typeof size !== 'number' || !Number.isInteger(size) || size < 2 || size > 4) throw new GameError('Players in each game must be 2, 3 or 4');
-  if (p.order === undefined || p.order === null) return { size, order: null };
-  if (!Array.isArray(p.order) || p.order.length > 12 || !p.order.every((id) => typeof id === 'string' && id.length <= 32)) throw new GameError('Place every player in a group once');
-  return { size, order: p.order as string[] };
-}
-
 export function parseFlag(value: unknown, what: string): boolean {
   if (typeof value !== 'boolean') throw new GameError(`${what} must be true or false`);
   return value;
@@ -386,5 +379,107 @@ export function parseBefore(value: unknown): Date | undefined {
 /** a private message's id (MongoDB ObjectId, 24 hex chars) */
 export function parseMessageId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-f0-9]{24}$/.test(value)) throw new GameError('Invalid message');
+  return value;
+}
+
+// ---------- cups ----------
+
+/** a short text field of cup settings: cleaned, at most `max` characters (longer is refused by the cup's own checks) */
+const cupText = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cn}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+/** numbers and true/false pass as they are; anything else becomes NaN or undefined, which the cup's checks refuse */
+const cupNum = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+const cupBool = (v: unknown): boolean => (typeof v === 'boolean' ? v : (undefined as unknown as boolean));
+
+/** cup:create / cup:settings: the settings' shape only; what's allowed is checked with cupSettingsProblems */
+export function parseCupSettings(value: unknown): CupSettings {
+  const p = asPayload(value);
+  const g = asPayload(p.games);
+  const list = Array.isArray(g.list) ? g.list.slice(0, GAME_CATALOG.length + 1) : [];
+  const byPhase = asPayload(g.byPhase);
+  return {
+    name: cupText(p.name, CUPS.nameMax + 8),
+    trophy: cupText(p.trophy, 12) as CupSettings['trophy'],
+    format: cupText(p.format, 12) as CupSettings['format'],
+    teams: cupBool(p.teams),
+    maxSides: cupNum(p.maxSides),
+    games: {
+      mode: cupText(g.mode, 12) as CupSettings['games']['mode'],
+      list: list.map((raw) => {
+        const pick = asPayload(raw);
+        const opts = Object.entries(asPayload(pick.opts))
+          .slice(0, 12)
+          .filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
+          .map(([k, v]) => [k.slice(0, 20), String(v).slice(0, 20)] as const);
+        return { game: cupText(pick.game, 12) as GameKind, ...(opts.length > 0 ? { opts: Object.fromEntries(opts) } : {}) };
+      }),
+      ...(Object.keys(byPhase).length > 0 ? { byPhase: Object.fromEntries(Object.entries(byPhase).slice(0, 24).map(([k, v]) => [k.slice(0, 12), cupNum(v)])) } : {}),
+    },
+    koSize: cupNum(p.koSize),
+    koAdvance: cupNum(p.koAdvance),
+    koDuelFinals: cupBool(p.koDuelFinals),
+    bestOf: cupNum(p.bestOf),
+    finalBestOf: cupNum(p.finalBestOf),
+    thirdPlace: cupBool(p.thirdPlace),
+    leagueSize: cupNum(p.leagueSize),
+    rounds: cupNum(p.rounds),
+    points: cupText(p.points, 12) as CupSettings['points'],
+    playoff: cupText(p.playoff, 12) as CupSettings['playoff'],
+    groupCount: cupNum(p.groupCount),
+    groupAdvance: cupNum(p.groupAdvance),
+    draw: cupText(p.draw, 12) as CupSettings['draw'],
+    turnUpMin: cupNum(p.turnUpMin),
+  };
+}
+
+/** a cup's code: 5 letters */
+export function parseCupCode(value: unknown): string {
+  const code = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  if (!new RegExp(`^[A-Z]{${CUPS.codeLength}}$`).test(code)) throw new GameError(`A cup code is ${CUPS.codeLength} letters`);
+  return code;
+}
+
+/** a cup's id (16 hex characters) */
+export function parseCupId(value: unknown): string {
+  if (typeof value !== 'string' || !/^[a-f0-9]{16}$/.test(value)) throw new GameError('Invalid cup');
+  return value;
+}
+
+/** a match in a cup ('m1'..) */
+export function parseMatchId(value: unknown): string {
+  if (typeof value !== 'string' || !/^m\d{1,4}$/.test(value)) throw new GameError('Invalid match');
+  return value;
+}
+
+/** a match's table: 0 one room, 1 and 2 the boards, 3 the decider; missing: any */
+export function parseBoard(value: unknown): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 3) throw new GameError('Invalid board');
+  return value as number;
+}
+
+/** a side in a cup: an account id, or a team id t1..t8 */
+export function parseSideId(value: unknown): string {
+  if (typeof value !== 'string' || !/^([a-f0-9]{24}|t[1-8])$/.test(value)) throw new GameError('Invalid player');
+  return value;
+}
+
+/** cup:teams: pairs of account ids, in team order */
+export function parsePairs(value: unknown): [string, string][] {
+  if (!Array.isArray(value) || value.length > CUPS.maxTeams) throw new GameError('Invalid teams');
+  return value.map((pair) => {
+    if (!Array.isArray(pair) || pair.length !== 2) throw new GameError('A team is 2 players');
+    return [parseUserId(pair[0]), parseUserId(pair[1])];
+  });
+}
+
+/** cup:seeds: every player's account id, in order */
+export function parseSeedOrder(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > CUPS.maxSolo) throw new GameError('Invalid order');
+  return value.map((id) => parseUserId(id));
+}
+
+/** cup:host: what the host does with a match */
+export function parseCupAction(value: unknown): 'startNow' | 'walkover' | 'replay' {
+  if (value !== 'startNow' && value !== 'walkover' && value !== 'replay') throw new GameError('Invalid action');
   return value;
 }

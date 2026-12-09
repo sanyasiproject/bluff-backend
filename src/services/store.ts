@@ -23,6 +23,7 @@ import { StakeEscrow } from './escrow.js';
 import { SpinService } from './spin.js';
 import { UserService, type UserServiceOptions } from './users.js';
 import type { LiveRoomsCollection } from '../persist/types.js';
+import { CupStore } from '../cups/store.js';
 
 /** everything backed by MongoDB; null when the server runs guest-only */
 export interface Store {
@@ -57,6 +58,8 @@ export interface Store {
   gifts: GiftService;
   /** coin farming alerts for the admin Economy tab, cached */
   alerts: CoinAlertService;
+  /** cups (tournaments outside rooms), and trophies on accounts */
+  cups: CupStore;
   close: () => Promise<void>;
 }
 
@@ -109,6 +112,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     economy: new EconomyService(cols),
     gifts,
     alerts,
+    cups: new CupStore(cols),
     close: async () => {
       await Promise.allSettled([gameStats.stop(), coinLedger.stop()]);
       await client.close();

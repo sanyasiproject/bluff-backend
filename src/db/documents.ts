@@ -1,6 +1,6 @@
 import type { Collection, ObjectId } from 'mongodb';
 import type { Habits, PlayerStats } from '../models.js';
-import type { AppBanner, AppMaintenance, AuditAction, CoinReason, ForfeitReason, GameSwitch, ChessColor, ChessEndReason, ChessGamePlayer, ChessPerf, ChessRating, ChessSpeed, ChessVariant, GameConfig, GameKind, GameReplay, LeagueStats, LifetimeStats, Role, SeasonResult, ShopLookKind } from '../types.js';
+import type { AppBanner, AppMaintenance, AuditAction, CoinReason, ForfeitReason, GameSwitch, ChessColor, ChessEndReason, ChessGamePlayer, ChessPerf, ChessRating, ChessSpeed, ChessVariant, CupEntrant, CupTrophy, CupView, GameConfig, GameKind, GameReplay, LeagueStats, LifetimeStats, Role, SeasonResult, ShopLookKind } from '../types.js';
 
 /** database and collection names, all overridable from env */
 export interface DbNames {
@@ -25,6 +25,8 @@ export interface DbNames {
   chessGames?: string;
   /** saved room settings, one document per preset; room_presets by default */
   presets?: string;
+  /** cups (tournaments outside rooms), one document per cup; cups by default */
+  cups?: string;
 }
 
 /** a stake held for one game (escrow) */
@@ -109,6 +111,8 @@ export interface UserDoc {
   resetCode?: { hash: string; until: Date; tries: number };
   /** an admin deleted the account: personal data erased, login blocked */
   deletedAt?: Date;
+  /** cups won, newest first, at most CUPS.trophiesKeep */
+  trophies?: CupTrophy[];
 }
 
 /** an account's season pass for one ranked season */
@@ -334,6 +338,7 @@ export interface Collections {
   chessRatings: Collection<ChessRatingDoc>;
   chessGames: Collection<ChessGameDoc>;
   presets: Collection<PresetDoc>;
+  cups: Collection<CupDoc>;
   /** admin changes to app settings: who, what, when */
   adminAudit: Collection<AdminAuditDoc>;
   /** game analytics counters, one per IST day and game */
@@ -471,4 +476,27 @@ export interface ChessGameDoc {
   roomCode: string;
   startedAt: Date;
   endedAt: Date;
+}
+
+/** a cup: its view without the live parts (now, tables, entrants' online), plus the server's own fields */
+export interface CupDoc extends Omit<CupView, 'id' | 'now' | 'tables' | 'entrants' | 'members'> {
+  _id: string;
+  entrants: Omit<CupEntrant, 'online'>[];
+  /** account ids by side, in seat order */
+  members: Record<string, string[]>;
+  /** bumped with every write; writes are guarded on it */
+  rev: number;
+  /** room game ids already counted (newest last, at most CUP_APPLIED_KEEP) */
+  applied: string[];
+  updatedAt: Date;
+  /** MongoDB deletes the cup at this time (60 days after it ended); null while it runs */
+  purgeAt: Date | null;
+  /** every entrant's account id ("my cups") */
+  entrantIds: string[];
+  /** when the runner has work due for this cup (deadlines, expiry); null: none */
+  nextAt: number | null;
+  /** the champion's stats and trophies were written */
+  crowned?: boolean;
+  /** when a game of this cup last finished (idle end) */
+  lastGameAt?: number | null;
 }

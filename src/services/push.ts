@@ -40,6 +40,15 @@ export interface InvitePush {
   tag: string;
 }
 
+/** a cup notice (match ready, cup invite); the service worker reads the same fields as an invite */
+export interface NoticePush {
+  kind: 'cup';
+  title: string;
+  body: string;
+  url: string;
+  tag: string;
+}
+
 /** friend-invite notifications: phones per account, and sending to them */
 export class PushService {
   /** null when push isn't set up on this server */
@@ -85,11 +94,6 @@ export class PushService {
 
   /** sends the invite to every phone of that account; returns how many took it. Phones the service says are gone are forgotten */
   async sendInvite(toUserId: string, invite: InviteEvent): Promise<number> {
-    if (!this.send || !/^[a-f0-9]{24}$/i.test(toUserId)) return 0;
-    const userId = new ObjectId(toUserId);
-    // blocked accounts get nothing
-    if ((await this.cols.users.countDocuments({ _id: userId, blocked: { $ne: true } }, { limit: 1 })) === 0) return 0;
-    const phones = await this.cols.push.find({ userId }).sort({ updatedAt: -1 }).limit(PUSH_MAX_PHONES).toArray();
     const payload: InvitePush = {
       kind: 'invite',
       title: invite.game ? `${invite.fromName} invited you to play ${gameInfo(invite.game).name}` : `${invite.fromName} invited you to play`,
@@ -97,10 +101,25 @@ export class PushService {
       url: `/?room=${invite.code}`,
       tag: `invite-${invite.fromId}`,
     };
-    const text = JSON.stringify(payload);
+    return this.deliver(toUserId, JSON.stringify(payload), INVITE_TTL_SEC);
+  }
+
+  /** any other notice (cups: a match is ready, a cup invite) to every phone of that account; returns how many took it */
+  async sendNotice(toUserId: string, notice: { title: string; body: string; url: string; tag: string }, ttlSec: number): Promise<number> {
+    const payload: NoticePush = { kind: 'cup', ...notice };
+    return this.deliver(toUserId, JSON.stringify(payload), Math.max(60, Math.round(ttlSec)));
+  }
+
+  /** one message to each of the account's newest phones, a few at a time; returns how many took it */
+  private async deliver(toUserId: string, text: string, ttl: number): Promise<number> {
+    if (!this.send || !/^[a-f0-9]{24}$/i.test(toUserId)) return 0;
+    const userId = new ObjectId(toUserId);
+    // blocked accounts get nothing
+    if ((await this.cols.users.countDocuments({ _id: userId, blocked: { $ne: true } }, { limit: 1 })) === 0) return 0;
+    const phones = await this.cols.push.find({ userId }).sort({ updatedAt: -1 }).limit(PUSH_MAX_PHONES).toArray();
     const sendOne = async (p: (typeof phones)[number]): Promise<number> => {
       try {
-        await this.send!({ endpoint: p.endpoint, keys: { p256dh: p.p256dh, auth: p.auth } }, text, { TTL: INVITE_TTL_SEC });
+        await this.send!({ endpoint: p.endpoint, keys: { p256dh: p.p256dh, auth: p.auth } }, text, { TTL: ttl });
         await this.cols.push.updateOne({ _id: p._id }, { $set: { lastSentAt: new Date() }, $unset: { fails: '' } });
         return 1;
       } catch (err) {

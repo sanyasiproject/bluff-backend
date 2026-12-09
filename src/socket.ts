@@ -22,6 +22,9 @@ import { Presence } from './presence.js';
 import { freshRoom, roomChanged } from './persist/index.js';
 import { PinGuard } from './pinGuard.js';
 import { adminRoomOps, type AdminRoomOps } from './adminRooms.js';
+import type { CupRoomOps } from './cups/model.js';
+import { registerCupHandlers } from './cups/socket.js';
+import { CUP_TEXT } from './cups/text.js';
 import { SWITCH_TEXT, Switches } from './switches.js';
 import { STAKED_GAME_TEXT } from './services/escrow.js';
 import { banKeys, parseJoinPin, parsePin } from './removeVote.js';
@@ -70,7 +73,6 @@ import {
   parseCode,
   parseConfig,
   parseFlag,
-  parseCupStart,
   parseGames,
   parsePluggedMove,
   parseGift,
@@ -167,6 +169,8 @@ export function registerHandlers(
   maxSocketsPerIp: () => number;
   /** admin Rooms: list, close a room, remove a player */
   adminRooms: AdminRoomOps;
+  /** cups: start, stop and close match rooms */
+  cupRooms: CupRoomOps;
 } {
   const alerts = { ...ONLINE_ALERTS, ...alertTimes };
   /** set on shutdown: no more events are taken */
@@ -179,8 +183,6 @@ export function registerHandlers(
   const lastPush = new WeakMap<Room, number>();
   const livePush = new Map<Room, ReturnType<typeof setTimeout>>();
   const broadcast = (room: Room) => {
-    // a cup game that just ended moves its winner on before anyone sees it
-    room.syncCup();
     // saved soon; a restored room resumes its clocks before anything reads them
     roomChanged(room);
     // the turn clock and held seats first, so every view carries their time left
@@ -191,6 +193,8 @@ export function registerHandlers(
     if (pending) clearTimeout(pending);
     livePush.delete(room);
     for (const m of room.members) if (m.socketId) io.to(m.socketId).emit('state', room.view(m.id));
+    // a cup match room: the cup checks it right after (seats, the next game, a full table starting)
+    if (room.cupMatch) hooks.cups?.onRoom(room);
     bots.wake(room);
     c7bots.wake(room);
     c7auto.wake(room);
@@ -202,8 +206,7 @@ export function registerHandlers(
 
   const publish = (room: Room, notes: Announcement[]) => {
     broadcast(room);
-    // cup results and next matches come with whatever moved the room
-    for (const note of [...notes, ...room.takeCupNotes()]) io.to(room.code).emit('announce', note);
+    for (const note of notes) io.to(room.code).emit('announce', note);
   };
 
   /** wrong room PINs per network */
@@ -307,10 +310,14 @@ export function registerHandlers(
     return { ...room.note('room', FORFEIT_TEXT[reason].en(name)), forfeit: { playerId, name, reason } };
   };
 
+  /** a cup room's game the cup itself stopped: its end isn't reported back to the cup */
+  let cupQuiet: Room | null = null;
   /** saves in the background, then shows everyone the coin changes */
   const saveGame = (room: Room, record: GameRecord | null, abandoned = false) => {
     settleChess(room);
     if (record) countEnd(room, record, abandoned ? 'abandoned' : record.status === 'finished' ? 'finished' : 'stopped');
+    // a cup match's result, read while the table is still there (before the save, which a guest-only server skips)
+    if (record && room.cupMatch && room !== cupQuiet) hooks.cups?.onGame(room, record, abandoned ? 'abandoned' : record.status === 'finished' ? 'finished' : 'stopped');
     if (!record || !hooks.onGameEnd) return;
     const game = room.table;
     // a quick rematch waits for this, so coin balances are settled before they're checked
@@ -1074,6 +1081,8 @@ export function registerHandlers(
 
     on('room:start', async () => {
       const { room, member } = current();
+      // the cup starts its matches by itself once everyone is here
+      if (room.cupMatch) throw new GameError(CUP_TEXT.roomLocked);
       room.assertCanStart(member.id);
       await startGame(room, member, 'Game started');
     });
@@ -1086,7 +1095,7 @@ export function registerHandlers(
         await startGame(room, member, 'Rematch');
       } catch (err) {
         // can't deal again (e.g. someone is short of coins): everyone lands in the lobby instead
-        publish(room, []);
+        broadcast(room);
         throw err;
       }
     });
@@ -1233,19 +1242,6 @@ export function registerHandlers(
     });
 
     // host lets watchers chat and talk, or mutes them; any time
-    // host starts a knockout cup from the lobby, or ends it
-    on('cup:start', (p) => {
-      const { room, member } = current();
-      room.startCup(member.id, parseCupStart(p));
-      publish(room, []);
-    });
-
-    on('cup:end', () => {
-      const { room, member } = current();
-      room.endCup(member.id);
-      publish(room, []);
-    });
-
     on('room:watchTalk', (p) => {
       const { room, member } = current();
       const talk = parseFlag(p.on, 'Watchers can talk');
@@ -1267,6 +1263,7 @@ export function registerHandlers(
     on('friend:invite', async (p) => {
       const { room, member } = current();
       if (!user) throw new GameError('Log in to invite friends');
+      if (room.cupMatch) throw new GameError(CUP_TEXT.roomLocked);
       const friendId = parseUserId(p.userId);
       if (!hooks.areFriends || !(await hooks.areFriends(user.id, friendId))) throw new GameError('You can only invite friends');
       // someone already in a room is never invited, whether it's this room or another one
@@ -1353,6 +1350,12 @@ export function registerHandlers(
       const kind = g.config.game as Parameters<typeof moduleOf>[0];
       const move = parsePluggedMove(p, kind);
       room.markActive(member.id);
+      // a cup match: giving up chess (an abort before both sides moved too) is that player's own forfeit, so the cup knows who
+      const type = (move as { type?: unknown }).type;
+      if (room.cupMatch && kind === 'chess' && (type === 'resign' || type === 'abort')) {
+        afterMove(room, room.forfeit(member.id), [forfeitNote(room, member.id, member.name, 'stopped')]);
+        return;
+      }
       afterMove(room, moduleOf(kind).move(g, member.id, move));
     });
 
@@ -1444,6 +1447,22 @@ export function registerHandlers(
       if (!target?.socketId || !room.isLive(to)) throw new GameError('They left live voice');
       const signal: RtcSignal = { from: member.id, sdp };
       io.to(target.socketId).emit('rtc:signal', signal);
+    });
+
+    // cups (src/cups/socket.ts): every cup:* event
+    registerCupHandlers({
+      socket,
+      user,
+      on,
+      runner: () => hooks.cups?.runner() ?? null,
+      rooms,
+      switches,
+      accountOf,
+      attach,
+      releaseOthers,
+      publish,
+      freshRoom,
+      created: (kind) => hooks.gameStats?.created(kind),
     });
 
     // coins for a friend, picked in the friends list (userId) or in this room (memberId)
@@ -1568,6 +1587,57 @@ export function registerHandlers(
     pending: () => [...inFlight],
     maxSocketsPerIp: () => Math.max(0, ...connections.values()),
     adminRooms: adminRoomOps({ io, rooms, forgetGame, saveGame, afterExit }),
+    cupRooms: {
+      start: async (room, label) => {
+        const by = room.members.find((m) => m.id === room.hostId) ?? room.players()[0];
+        if (!by) throw new GameError('Nobody is here');
+        await startGame(room, by, label);
+      },
+      publish: (room, notes) => publish(room, notes),
+      stop: (room, note) => {
+        if (room.phase !== 'playing') return;
+        room.recordStep([note], []);
+        const record = room.snapshot('ended_early');
+        forgetGame(room);
+        cupQuiet = room;
+        try {
+          saveGame(room, record);
+        } finally {
+          cupQuiet = null;
+        }
+        room.backToLobby(room.hostId);
+        publish(room, [room.note('room', note)]);
+      },
+      close: (room, reason) => {
+        if (!rooms.isOpen(room)) return;
+        const record = room.phase === 'playing' ? room.snapshot('ended_early') : null;
+        forgetGame(room);
+        const kicked: RoomKickedEvent = { code: room.code, cup: reason };
+        for (const m of room.members) {
+          if (!m.socketId) continue;
+          io.sockets.sockets.get(m.socketId)?.leave(room.code);
+          io.to(m.socketId).emit('room:kicked', kicked);
+        }
+        // a save is queued now; it finds the room closed and deletes its saved copy
+        roomChanged(room);
+        room.members = [];
+        room.hostId = '';
+        rooms.remove(room);
+        if (record) {
+          cupQuiet = room;
+          try {
+            saveGame(room, record);
+          } finally {
+            cupQuiet = null;
+          }
+        }
+      },
+      forfeit: (room, memberId) => {
+        const m = room.members.find((x) => x.id === memberId);
+        if (!m) return;
+        afterMove(room, room.forfeit(memberId), [forfeitNote(room, memberId, m.name, 'left')]);
+      },
+    },
     signOut: (userId: string, token?: string) => {
       for (const id of presence.socketsOf(userId)) {
         const s = io.sockets.sockets.get(id);
