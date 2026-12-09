@@ -42,6 +42,8 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
   addPresetRoutes(r, store);
   // look changes broadcast to the whole room: 20 a minute per user, shared
   const lookLimit = userRateLimit(20, 60_000);
+  // profile pins: 20 a minute per user, apart from looks
+  const pinLimit = userRateLimit(20, 60_000);
 
   // opening the app counts as the day's login, so the daily bonus is paid here too
   r.get(
@@ -197,6 +199,16 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
       if (table !== null && (typeof table !== 'string' || table.length > 20)) throw new ApiError(400, 'Pick one of the tables');
       const user = await store.users.setTableTheme(currentUser(res)._id, table);
       lookChanged(user);
+      res.json({ user });
+    }),
+  );
+
+  // named cups pinned to the profile, in order: keys like "knockout:solo", at most 3, each one won
+  r.post(
+    '/featured-cups',
+    pinLimit,
+    ah(async (req, res) => {
+      const user = await store.users.setFeaturedCups(currentUser(res)._id, asPayload(req.body).keys);
       res.json({ user });
     }),
   );

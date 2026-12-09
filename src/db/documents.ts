@@ -113,6 +113,8 @@ export interface UserDoc {
   deletedAt?: Date;
   /** cups won, newest first, at most CUPS.trophiesKeep */
   trophies?: CupTrophy[];
+  /** named cups pinned to the profile (cupShelfKey), in the order picked, at most CUPS.featuredMax */
+  featuredCups?: string[];
 }
 
 /** an account's season pass for one ranked season */

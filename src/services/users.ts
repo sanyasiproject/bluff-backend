@@ -10,6 +10,7 @@ import { habitsFrom } from '../habits.js';
 import { ApiError } from '../http/errors.js';
 import type { AccountInfo } from '../models.js';
 import { rankBadgeOf, rankViewOf, seasonsPlayed } from './ranked.js';
+import { featuredCupsOf, parseFeaturedKeys } from '../cups/featured.js';
 import {
   cardBackOf,
   DAILY_GIFT_LIMIT,
@@ -105,8 +106,9 @@ export function toPublicUser(u: WithId<UserDoc>): PublicUser {
     resetCodeOn: !!u.resetCode && u.resetCode.until.getTime() > Date.now() && u.resetCode.tries < RESET_CODE.tries,
     loginStreak: loginStreakOf(u),
     spunToday: u.lastSpinDay === istDay(),
-    // cups won, newest first
+    // cups won, newest first, and the named cups pinned to the profile
     trophies: u.trophies ?? [],
+    featuredCups: featuredCupsOf(u.featuredCups, u.trophies),
   };
 }
 
@@ -667,6 +669,17 @@ export class UserService {
   /** picks the table theme: their felt, and the seat box everyone sees (null for classic green); tables above the account's level are refused */
   setTableTheme(userId: ObjectId, table: string | null): Promise<PublicUser> {
     return this.setLookItem(userId, 'tableTheme', table === null ? null : (tableThemeOf(table) ?? undefined), 'table');
+  }
+
+  /** the named cups shown on the profile, in order (empty: none picked); each must be a cup this player won */
+  async setFeaturedCups(userId: ObjectId, raw: unknown): Promise<PublicUser> {
+    const user = await this.cols.users.findOne({ _id: userId }, { projection: { trophies: 1 } });
+    if (!user) throw new ApiError(404, 'User not found');
+    const keys = parseFeaturedKeys(raw, user.trophies);
+    const update = keys.length > 0 ? { $set: { featuredCups: keys } } : { $unset: { featuredCups: '' as const } };
+    const updated = await this.cols.users.findOneAndUpdate({ _id: userId }, update, { returnDocument: 'after' });
+    if (!updated) throw new ApiError(404, 'User not found');
+    return toPublicUser(updated);
   }
 
   /** saves one look choice after the level check; pick is null to clear it, undefined for an unknown id */

@@ -1898,6 +1898,16 @@ export interface CupTrophy {
   wins?: number;
 }
 
+/** a named cup shown on a player's profile, at the best tier they won it */
+export interface FeaturedCup {
+  kind: CupKind;
+  teams: boolean;
+  tier: CupTier;
+}
+
+/** a named cup's key on shelves and in featured picks: "knockout:solo", "league:team" */
+export const cupShelfKey = (kind: CupKind, teams: boolean): string => `${kind}:${teams ? 'team' : 'solo'}`;
+
 /** to every app of the players: their match is ready (cup:ready) */
 export interface CupReadyEvent {
   cupId: string;
@@ -1969,6 +1979,8 @@ export const CUPS = {
   maxStops: 2,
   feedKeep: 30,
   trophiesKeep: 30,
+  /** named cups a player can show on their profile */
+  featuredMax: 3,
 } as const;
 
 /** team names and colours in team cups, in order */
@@ -2446,6 +2458,8 @@ export interface PublicUser {
   spunToday?: boolean;
   /** cups won, newest first (missing from older servers) */
   trophies?: CupTrophy[];
+  /** named cups pinned to show on the profile, in the order picked (empty: none picked; missing from older servers) */
+  featuredCups?: FeaturedCup[];
 }
 
 export interface AuthResponse {
@@ -2940,6 +2954,8 @@ export interface PublicProfile {
   aura?: string | null;
   /** cups they won, newest first (missing from older servers) */
   trophies?: CupTrophy[];
+  /** named cups they pinned to show, in their order (empty: none picked, so apps show their best; missing from older servers) */
+  featuredCups?: FeaturedCup[];
 }
 
 export interface FriendsResponse {

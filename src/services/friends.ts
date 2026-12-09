@@ -5,6 +5,7 @@ import { ApiError } from '../http/errors.js';
 import { levelOf, type AdminFriend, type AdminFriendsResponse, type FriendView, type PlayerSearchResult, type PublicProfile } from '../types.js';
 import { rankBadgeOf, seasonsPlayed } from './ranked.js';
 import { avatarOf, escapeRegex, lastSeenOf, statsOf } from './users.js';
+import { featuredCupsOf } from '../cups/featured.js';
 
 /** one key for a pair of accounts, the same either way round */
 export const pairOf = (a: ObjectId, b: ObjectId) => [a.toHexString(), b.toHexString()].sort().join('_');
@@ -208,7 +209,7 @@ export class FriendService {
   async profileOf(me: ObjectId, username: string): Promise<PublicProfile> {
     const u = await this.cols.users.findOne(
       { username, blocked: { $ne: true } },
-      { projection: { username: 1, displayName: 1, stats: 1, createdAt: 1, avatar: 1, lastSeenAt: 1, lastLoginAt: 1, ranked: 1, rankHistory: 1, shop: 1, trophies: 1 } },
+      { projection: { username: 1, displayName: 1, stats: 1, createdAt: 1, avatar: 1, lastSeenAt: 1, lastLoginAt: 1, ranked: 1, rankHistory: 1, shop: 1, trophies: 1, featuredCups: 1 } },
     );
     if (!u) throw new ApiError(404, 'No player with that username');
     let status: PublicProfile['status'] = 'me';
@@ -232,8 +233,9 @@ export class FriendService {
       rank: rankBadgeOf(u.ranked),
       seasons: seasonsPlayed(u),
       aura: shopWearOf(u).aura?.id ?? null,
-      // cups won, newest first
+      // cups won, newest first, and the ones they pinned to show
       trophies: u.trophies ?? [],
+      featuredCups: featuredCupsOf(u.featuredCups, u.trophies),
     };
   }
 
