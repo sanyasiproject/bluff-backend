@@ -37,7 +37,7 @@ const playWhile = (cup: CupCore, pick: (stage: string) => boolean) => {
 describe('the engine stays pure and shareable', () => {
   it('imports only its own files and the shared types, with no Node, clock or Math.random', () => {
     const files = readdirSync(ENGINE).filter((f) => f.endsWith('.ts'));
-    expect(files.sort()).toEqual(['flow.ts', 'index.ts', 'labels.ts', 'match.ts', 'plan.ts', 'play.ts', 'settings.ts', 'status.ts', 'table.ts']);
+    expect(files.sort()).toEqual(['flow.ts', 'index.ts', 'labels.ts', 'match.ts', 'plan.ts', 'play.ts', 'settings.ts', 'status.ts', 'table.ts', 'trophy.ts']);
     for (const f of files) {
       const text = readFileSync(new URL(f, ENGINE), 'utf8');
       for (const [, spec] of text.matchAll(/(?:from|import) '([^']+)'/g)) expect(spec, f).toMatch(/^(\.\/[a-z]+\.js|\.\.\/\.\.\/types\.js)$/);

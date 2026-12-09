@@ -1,7 +1,7 @@
 // What a cup looks like to apps: the full view (cup:update), its card in lists, and where an account stands in it.
 import type { CupDoc } from '../db/documents.js';
 import type { CupCard, CupCore, CupMatchView, CupTable, CupView } from '../types.js';
-import { accountSide, allTables, nextMatchOf, resultText, sideName, sideStatus } from './engine/index.js';
+import { accountSide, allTables, cupKindOf, nextMatchOf, resultText, sideName, sideStatus } from './engine/index.js';
 
 /** a cup's moving parts for the engine */
 export const coreOf = (doc: CupDoc): CupCore => doc as unknown as CupCore;
@@ -91,6 +91,7 @@ export function cardOf(doc: CupDoc, accountId: string | null): CupCard {
     code: doc.code,
     name: doc.settings.name,
     trophy: doc.settings.trophy,
+    kind: cupKindOf(doc.settings),
     format: doc.settings.format,
     teams: doc.settings.teams,
     status: doc.status,

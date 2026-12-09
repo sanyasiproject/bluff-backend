@@ -26,7 +26,11 @@ import {
 } from '../types.js';
 import {
   accountSide,
+  championWins,
+  cupKindOf,
   cupOver,
+  cupPlayers,
+  cupTier,
   cupSettingsProblems,
   gameFits,
   giveWalkover,
@@ -782,6 +786,9 @@ export class CupRunner {
     this.feed(d, 'champion', CUP_FEED_TEXT.champion(nameOf(d, d.championId)));
     const champs = d.members[d.championId] ?? [d.championId];
     const players = activeEntrants(d).map((e) => e.id);
+    const kind = cupKindOf(d.settings);
+    const size = cupPlayers(d.sides.length, d.settings.teams);
+    const wins = championWins(d);
     const trophy = (userId: string): CupTrophy => {
       const partner = d.settings.teams ? champs.find((x) => x !== userId) : undefined;
       return {
@@ -793,6 +800,10 @@ export class CupRunner {
         teams: d.settings.teams,
         partner: partner ? playerName(d, partner) : null,
         at: now,
+        kind,
+        tier: cupTier(size, wins),
+        players: size,
+        wins,
       };
     };
     tx.after.push(() => void this.track(this.deps.store.crown(players, champs, trophy)).catch((err: Error) => console.error('[cups] could not give the trophy:', err.message)));

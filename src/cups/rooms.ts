@@ -6,7 +6,7 @@ import type { Room } from '../rooms.js';
 import type { Switches } from '../switches.js';
 import { GAME_CATALOG, gameInfo, isPlugged, type CupGamePick, type CupMatchLink, type CupMatchView, type CupTable, type GameConfig } from '../types.js';
 import { parseConfig } from '../validate.js';
-import { cupTeamPlay, matchSides } from './engine/index.js';
+import { cupKindOf, cupTeamPlay, matchSides } from './engine/index.js';
 import type { CupApp } from './model.js';
 import { decidedText, nameOf, playerName } from './view.js';
 
@@ -59,6 +59,7 @@ export function linkFor(doc: CupDoc, m: CupMatchView, t: CupTable, nextGameAt: n
     code: doc.code,
     name: doc.settings.name,
     trophy: doc.settings.trophy,
+    kind: cupKindOf(doc.settings),
     matchId: m.id,
     label: m.label,
     board: t.board,

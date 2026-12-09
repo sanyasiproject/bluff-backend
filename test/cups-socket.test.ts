@@ -108,13 +108,16 @@ describe.skipIf(!MONGO)('cups over sockets', () => {
     expect(me.stats.cupsWon).toBe(1);
     expect(me.stats.cupsPlayed).toBe(1);
     expect(me.trophies?.[0]).toMatchObject({ cupId: cup.id, name: 'Diwali Cup', trophy: 'gold', format: 'knockout', sides: 3, teams: false, partner: null });
+    // a knockout of 3 won with one match (the bye doesn't count): 3 + 2 × 1 = 5, Bronze
+    expect(me.trophies?.[0]).toMatchObject({ kind: 'knockout', tier: 'bronze', players: 3, wins: 1 });
+    expect(me.stats.cupKinds).toEqual({ knockout: 1 });
     const bUser = await meOf(b);
     expect(bUser.stats.cupsPlayed).toBe(1);
     expect(bUser.stats.cupsWon ?? 0).toBe(0);
     expect(bUser.trophies).toEqual([]);
     // my cups and the public card
     const mine = (await request(server.app).get('/api/me/cups').set('Authorization', `Bearer ${a.token}`)).body as MyCupsResponse;
-    expect(mine.cups[0]).toMatchObject({ code: cup.code, status: 'done', mine: 'champion', championName: 'Aarav', sides: 3 });
+    expect(mine.cups[0]).toMatchObject({ code: cup.code, status: 'done', mine: 'champion', championName: 'Aarav', sides: 3, kind: 'knockout' });
     expect(mine.trophies.length).toBe(1);
     const card = (await request(server.app).get(`/api/cups/${cup.code}`)).body as CupCard;
     expect(card).toMatchObject({ code: cup.code, name: 'Diwali Cup', hostName: 'Aarav', mine: null, status: 'done' });

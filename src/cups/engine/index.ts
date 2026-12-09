@@ -7,3 +7,4 @@ export * from './play.js';
 export * from './table.js';
 export * from './status.js';
 export * from './labels.js';
+export * from './trophy.js';

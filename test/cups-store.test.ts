@@ -9,7 +9,7 @@ import { Presence } from '../src/presence.js';
 import { RoomManager } from '../src/rooms.js';
 import { createStore, type Store } from '../src/services/store.js';
 import { Switches } from '../src/switches.js';
-import { CUPS, type CupTrophy } from '../src/types.js';
+import { CUPS, type CupKind, type CupTier, type CupTrophy } from '../src/types.js';
 import { cupRules, dropDb, MONGO, STORE_NAMES } from './cups-socket-helpers.js';
 
 const DB = `bluff_test_cups_store_${Date.now()}`;
@@ -116,5 +116,20 @@ describe.skipIf(!MONGO)('cups store', () => {
     expect(champ?.trophies[0].at).toBe(CUPS.trophiesKeep + 1);
     expect((await users.findOne({ _id: ids[1] }))?.stats).toEqual({ cupsPlayed: CUPS.trophiesKeep + 2 });
     expect(await store.cups.trophiesOf(ids[0].toHexString())).toHaveLength(CUPS.trophiesKeep);
+  }, 30_000);
+
+  it('named cups: the champion counts each kind; trophies keep their kind and tier', async () => {
+    const users = mongo.db(DB).collection('users');
+    const ids = [new ObjectId(), new ObjectId()];
+    await users.insertMany(ids.map((_id, i) => ({ _id, username: `named${i}`, stats: {} })));
+    const [champ, other] = ids.map((x) => x.toHexString());
+    const won = (kind: CupKind, tier: CupTier, at: number): CupTrophy => ({ cupId: `k${at}`, name: 'Cup', trophy: 'gold', format: 'knockout', sides: 8, teams: false, partner: null, at, kind, tier, players: 8, wins: 3 });
+    await store.cups.crown([champ, other], [champ], won('knockout', 'gold', 1));
+    await store.cups.crown([champ, other], [champ], won('knockout', 'silver', 2));
+    await store.cups.crown([champ, other], [champ], won('league', 'legend', 3));
+    const u = await users.findOne({ _id: ids[0] });
+    expect(u?.stats).toMatchObject({ cupsWon: 3, cupKinds: { knockout: 2, league: 1 } });
+    expect(u?.trophies[0]).toMatchObject({ kind: 'league', tier: 'legend', players: 8, wins: 3 });
+    expect((await users.findOne({ _id: ids[1] }))?.stats).toEqual({ cupsPlayed: 3 });
   }, 30_000);
 });

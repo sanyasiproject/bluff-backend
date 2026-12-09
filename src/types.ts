@@ -1602,6 +1602,10 @@ export type CupPointsRule = 'classic' | 'winner';
 export type CupGameMode = 'one' | 'phase' | 'rotate' | 'surprise';
 /** the trophy drawn for the cup (looks only) */
 export type CupTrophyLook = 'gold' | 'silver' | 'diamond' | 'kalash';
+/** the named cup a format gives: Knockout Cup, Tables Cup (knockout games of 3–4), League Shield (points table), Grand Cup (groups) */
+export type CupKind = 'knockout' | 'tables' | 'league' | 'groups';
+/** how hard a cup was to win, from players and the champion's wins (cupTier in the engine) */
+export type CupTier = 'bronze' | 'silver' | 'gold' | 'legend';
 export type CupStatus = 'lobby' | 'running' | 'done' | 'ended';
 
 /** a game a cup plays, with that game's own catalog options (ids as in GAME_CATALOG options; missing: the game's defaults) */
@@ -1853,6 +1857,8 @@ export interface CupCard {
   code: string;
   name: string;
   trophy: CupTrophyLook;
+  /** the named cup (missing from older servers) */
+  kind?: CupKind;
   format: CupFormat;
   teams: boolean;
   status: CupStatus;
@@ -1884,6 +1890,12 @@ export interface CupTrophy {
   /** the partner's name in a team cup */
   partner: string | null;
   at: number;
+  /** the named cup and how hard it was to win (older trophies: missing) */
+  kind?: CupKind;
+  tier?: CupTier;
+  /** players in the cup (teams count both) and matches the champion won */
+  players?: number;
+  wins?: number;
 }
 
 /** to every app of the players: their match is ready (cup:ready) */
@@ -1916,6 +1928,8 @@ export interface CupMatchLink {
   code: string;
   name: string;
   trophy: CupTrophyLook;
+  /** the named cup (missing from older servers) */
+  kind?: CupKind;
   matchId: string;
   label: string;
   /** 0 for a one-room match; 1 and 2 for the two boards of a team match, 3 for its decider */
@@ -1977,6 +1991,15 @@ export const CUP_TROPHIES: readonly { id: CupTrophyLook; name: string }[] = [
   { id: 'kalash', name: 'Kalash' },
 ];
 
+/** the named cups, in the order shelves show them */
+export const CUP_KINDS: readonly CupKind[] = ['knockout', 'tables', 'league', 'groups'];
+export const CUP_KIND_NAMES: Record<CupKind, string> = { knockout: 'Knockout Cup', tables: 'Tables Cup', league: 'League Shield', groups: 'Grand Cup' };
+/** trophy tiers, weakest first */
+export const CUP_TIERS: readonly CupTier[] = ['bronze', 'silver', 'gold', 'legend'];
+export const CUP_TIER_NAMES: Record<CupTier, string> = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold', legend: 'Legend' };
+/** lowest score for each tier; score = players + 2 × matches the champion won */
+export const CUP_TIER_MIN: Record<CupTier, number> = { bronze: 0, silver: 10, gold: 16, legend: 22 };
+
 /** room notes and refusals for the host's watcher talk switch */
 export const WATCH_TALK_TEXT = {
   on: (host: string) => `🗣️ ${host} let watchers talk`,
@@ -2011,6 +2034,8 @@ export interface LifetimeStats {
   /** cups played to the end, and cups won (older accounts: missing) */
   cupsPlayed?: number;
   cupsWon?: number;
+  /** cups won by named cup (older accounts: missing) */
+  cupKinds?: Partial<Record<CupKind, number>>;
 }
 
 /** XP from each finished game: playing it, winning, catching a liar, and each bluff nobody caught; missions add bonusXp */

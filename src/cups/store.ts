@@ -81,6 +81,8 @@ export class CupStore {
       const won = champions.includes(id);
       const inc: Record<string, number> = { 'stats.cupsPlayed': 1, ...(won ? { 'stats.cupsWon': 1 } : {}) };
       const mine = typeof trophy === 'function' ? trophy(id) : trophy;
+      // the champion's count for this named cup
+      if (won && mine.kind) inc[`stats.cupKinds.${mine.kind}`] = 1;
       ops.push({
         updateOne: {
           filter: { _id: new ObjectId(id) },
