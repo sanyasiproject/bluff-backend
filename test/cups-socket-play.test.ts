@@ -4,7 +4,7 @@ import type { createBluffServer } from '../src/server.js';
 import type { ChessTable } from '../src/games/chess/game.js';
 import type { Store } from '../src/services/store.js';
 import type { CupView } from '../src/types.js';
-import { cupRules, dropDb, fresh, lobby, matchOf, MONGO, player, send, startServer, until, wait, type Player } from './cups-socket-helpers.js';
+import { admin, cupRules, dropDb, fresh, lobby, matchOf, MONGO, player, send, startServer, until, wait, type Player } from './cups-socket-helpers.js';
 
 const DB = `bluff_test_cups_play_${Date.now()}`;
 
@@ -66,6 +66,26 @@ describe.skipIf(!MONGO)('cup match rooms', () => {
     await until(() => c.state?.cupMatch?.decided === 'Kavi beat Jai 2–1', 3000, 'decided');
     const now = await fresh(c, cup.code);
     expect(now.matches.find((m) => m.id === semi.id)?.games.length).toBe(3);
+  }, 30_000);
+
+  it('live voice in a cup match room; the admin\'s cup voice switch drops and refuses it there only', async () => {
+    const put = await admin(server.app, `cupvoice_boss${++n}`);
+    const { a, b, c, cup, semi } = await three(['Om', 'Pia', 'Raj']);
+    await both(cup, semi.id, b, c);
+    expect((await send(b, 'voice:live', { on: true, mic: true })).ok).toBe(true);
+    await until(() => !!c.state?.players.find((p) => p.id === b.state?.meId)?.live, 3000, 'b live');
+    expect((await put({ chat: { cupVoice: false } })).status).toBe(200);
+    // dropped at once, and refused while it's off
+    await until(() => !c.state?.players.some((p) => p.live), 3000, 'cup voice dropped');
+    expect(await send(b, 'voice:live', { on: true })).toMatchObject({ ok: false, error: 'Voice is turned off in cups for now' });
+    expect((await send(b, 'voice:live', { on: false })).ok).toBe(true);
+    // an ordinary room keeps voice
+    const d = await join('Sia');
+    const made = await send(a, 'room:create', {});
+    expect((await send(d, 'room:join', { code: made.code })).ok).toBe(true);
+    expect((await send(a, 'voice:live', { on: true })).ok).toBe(true);
+    expect((await put({ chat: { cupVoice: true } })).status).toBe(200);
+    expect((await send(b, 'voice:live', { on: true })).ok).toBe(true);
   }, 30_000);
 
   it('time to join: the one who came wins when the other never joins, and that lobby closes', async () => {

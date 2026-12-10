@@ -153,8 +153,8 @@ export function registerHandlers(
 ): {
   stop: () => void;
   lookChanged: (userId: string, look: PlayerLook) => void;
-  /** the voice switch went off: live voice ends in every room */
-  voiceOff: () => void;
+  /** the voice switch went off: live voice ends in every room (cupsOnly: only in cup match rooms) */
+  voiceOff: (cupsOnly?: boolean) => void;
   /** tells every open app the server is about to restart */
   restarting: () => void;
   /** shutdown: every room stops taking moves and its timers do nothing, before the final save */
@@ -1431,6 +1431,7 @@ export function registerHandlers(
       // whether their mic is on, so everyone's seat shows it (older apps don't say: off)
       const mic = p.mic === undefined ? false : parseFlag(p.mic, 'Mic');
       if (live && switches.chat().voice === false) throw new GameError(SWITCH_TEXT.voice);
+      if (live && room.cupMatch && switches.chat().cupVoice === false) throw new GameError(SWITCH_TEXT.cupVoice);
       room.setLive(member.id, live, mic);
       broadcast(room);
       const join: LiveVoiceJoin = { iceServers: live ? RTC_ICE_SERVERS : [] };
@@ -1442,6 +1443,7 @@ export function registerHandlers(
       const { room, member } = current();
       const { to, sdp } = parseRtcSignal(p);
       if (switches.chat().voice === false) throw new GameError(SWITCH_TEXT.voice);
+      if (room.cupMatch && switches.chat().cupVoice === false) throw new GameError(SWITCH_TEXT.cupVoice);
       if (!room.isLive(member.id)) throw new GameError('Turn live voice on first');
       const target = room.members.find((m) => m.id === to);
       if (!target?.socketId || !room.isLive(to)) throw new GameError('They left live voice');
@@ -1657,8 +1659,9 @@ export function registerHandlers(
       broadcast(room);
     },
     /** the admin turned live voice off for the whole app: every room drops it at once */
-    voiceOff: () => {
+    voiceOff: (cupsOnly = false) => {
       for (const room of rooms.all()) {
+        if (cupsOnly && !room.cupMatch) continue;
         const live = room.members.filter((m) => room.isLive(m.id));
         for (const m of room.members) room.dropLive(m.id);
         if (live.length > 0) broadcast(room);

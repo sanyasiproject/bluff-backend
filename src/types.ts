@@ -5059,6 +5059,8 @@ export interface AppChat {
   dm: boolean;
   /** live voice in rooms (voice:live, rtc:signal); missing: on. Off: the server refuses voice and apps hide the voice buttons */
   voice?: boolean;
+  /** live voice in cup match rooms (only while voice is on too); missing: on. Off: refused in cup rooms and the apps hide the buttons there */
+  cupVoice?: boolean;
 }
 
 /** blocked words: at most BLOCKED_WORDS_MAX, each 2 to BLOCKED_WORD_LEN characters; only admins ever see the list */

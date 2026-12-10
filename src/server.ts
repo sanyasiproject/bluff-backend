@@ -86,6 +86,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
       io.emit(SETTINGS_EVENT, switches.publicView());
       // voice switched off for the whole app: every room drops live voice now
       if (switches.chat().voice === false) handlers.voiceOff();
+      // voice in cups switched off: cup match rooms drop live voice now
+      else if (switches.chat().cupVoice === false) handlers.voiceOff(true);
     },
     onLookChanged: (userId, look) => lookChanged(userId, look),
     onSignOut: (userId, token) => signOut(userId, token),

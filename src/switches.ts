@@ -30,8 +30,8 @@ export interface SwitchesState {
 
 const KINDS = GAME_CATALOG.map((g) => g.kind);
 const ON: GameSwitch = { enabled: true, hidden: false, isNew: null };
-const CHAT_ON: AppChat = { room: true, quick: true, dm: true, voice: true };
-const CHAT_KEYS = ['room', 'quick', 'dm', 'voice'] as const;
+const CHAT_ON: AppChat = { room: true, quick: true, dm: true, voice: true, cupVoice: true };
+const CHAT_KEYS = ['room', 'quick', 'dm', 'voice', 'cupVoice'] as const;
 
 /** remote switches held in memory: every room create, start and game switch checks them for free */
 export class Switches {
@@ -251,4 +251,5 @@ export const SWITCH_TEXT = {
   quickChat: 'Quick chat is turned off for now',
   dm: 'Private messages are turned off for now',
   voice: 'Voice is turned off for now',
+  cupVoice: 'Voice is turned off in cups for now',
 } as const;

@@ -14,7 +14,7 @@ const MONGO = process.env.TEST_MONGODB_URI;
 const DB = `bluff_test_chat_switches_${Date.now()}`;
 const NAMES = { db: DB, users: 'users', sessions: 'sessions', games: 'games', audit: 'audit_log', friends: 'friends', settings: 'settings' };
 const ADMIN_KEY = 'test-admin-key-chat-switches';
-const ALL_ON = { room: true, quick: true, dm: true, voice: true };
+const ALL_ON = { room: true, quick: true, dm: true, voice: true, cupVoice: true };
 
 type Res = { ok: boolean; error?: string; code?: string };
 
@@ -31,7 +31,7 @@ describe('chat switches: parsing and defaults', () => {
     const { next, changes } = sw.preview({ chat: { quick: false, dm: true } });
     expect(changes).toEqual(['chat.quick: true → false']);
     sw.set(next);
-    expect(sw.chat()).toEqual({ room: true, quick: false, dm: true, voice: true });
+    expect(sw.chat()).toEqual({ room: true, quick: false, dm: true, voice: true, cupVoice: true });
     expect(sw.preview({ chat: { quick: false } }).changes).toEqual([]);
     // an older state without chat
     sw.set({ games: {} });
@@ -120,7 +120,7 @@ describe.skipIf(!MONGO)('chat switches over the API, sockets and private message
     const heard: PublicSettings[] = [];
     await client(heard);
     await until(() => heard.length === 1);
-    for (const f of ['room', 'quick', 'dm', 'voice'] as const) {
+    for (const f of ['room', 'quick', 'dm', 'voice', 'cupVoice'] as const) {
       const off = (await put({ [f]: false }).expect(200)).body as AdminSettingsResponse;
       expect(off.settings.chat).toEqual({ ...ALL_ON, [f]: false });
       expect(off.audit[0].changes).toEqual([`chat.${f}: true → false`]);
@@ -202,7 +202,7 @@ describe.skipIf(!MONGO)('chat switches over the API, sockets and private message
     expect(await send(b, 'rtc:signal', { to: seen!.players[0].id, sdp: { type: 'offer', sdp: 'x' } })).toMatchObject({ ok: false, error: 'Voice is turned off for now' });
     // leaving voice is always fine
     expect((await send(a, 'voice:live', { on: false })).ok).toBe(true);
-    await put({ voice: true }).expect(200);
+    await put({ voice: true, cupVoice: true }).expect(200);
     expect((await send(a, 'voice:live', { on: true })).ok).toBe(true);
   });
 
@@ -216,7 +216,7 @@ describe.skipIf(!MONGO)('chat switches over the API, sockets and private message
     await cols.settings.updateOne({ _id: 'app' }, { $set: { chat: { quick: false } } });
     const partial = new SettingsService(cols);
     await partial.load();
-    expect(partial.switches.chat()).toEqual({ room: true, quick: false, dm: true, voice: true });
-    expect(partial.switches.publicView().chat).toEqual({ room: true, quick: false, dm: true, voice: true });
+    expect(partial.switches.chat()).toEqual({ room: true, quick: false, dm: true, voice: true, cupVoice: true });
+    expect(partial.switches.publicView().chat).toEqual({ room: true, quick: false, dm: true, voice: true, cupVoice: true });
   });
 });
