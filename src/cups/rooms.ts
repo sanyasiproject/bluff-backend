@@ -38,6 +38,8 @@ export function matchConfig(doc: CupDoc, m: CupMatchView, t: CupTable, switches:
     ...(pick.game === 'chess' ? { rated: 'no' } : {}),
     ...(pick.game === 'carrom' && duo ? { mode: 'classic' } : {}),
   };
+  // Classic carrom with 4 is always partners; a solo table of 4 needs 4 places, so it plays Points (freestyle)
+  if (pick.game === 'carrom' && !duo && t.players.length > 2 && opts.mode !== 'freestyle') opts.mode = 'freestyle';
   return parseConfig({ decks: 1, bluffRule: 'one', game: pick.game, stake: 0, ranked: false, teams: duo, turnTimer: true, opts });
 }
 
