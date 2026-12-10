@@ -5146,14 +5146,15 @@ export interface PublicSettings {
 /** the days of plays that order Home's games */
 export const POPULAR_DAYS = 30;
 
-/** games ordered most played first (PublicSettings.popular); games not in it keep their order, after */
-export function byPopularity<T extends { kind: GameKind }>(games: T[], popular: GameKind[] | undefined): T[] {
-  if (!popular?.length) return games;
-  const rank = (k: GameKind) => {
-    const i = popular.indexOf(k);
-    return i < 0 ? popular.length : i;
+/** games ordered most played first (PublicSettings.popular), NEW games before all (so they are seen); the rest keep their order, after */
+export function byPopularity<T extends { kind: GameKind }>(games: T[], popular: GameKind[] | undefined, isNew: (g: T) => boolean = () => false): T[] {
+  const pop = popular ?? [];
+  const rank = (g: T) => {
+    if (isNew(g)) return -1;
+    const i = pop.indexOf(g.kind);
+    return i < 0 ? pop.length : i;
   };
-  return games.map((g, i) => ({ g, i })).sort((a, b) => rank(a.g.kind) - rank(b.g.kind) || a.i - b.i).map((x) => x.g);
+  return games.map((g, i) => ({ g, i })).sort((a, b) => rank(a.g) - rank(b.g) || a.i - b.i).map((x) => x.g);
 }
 
 /** the ranked season every app can see: the one on now and the next one once an admin booked it */

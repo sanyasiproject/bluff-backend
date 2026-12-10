@@ -16,8 +16,16 @@ describe('byPopularity', () => {
     const games = GAME_CATALOG.slice(0, 5);
     const pop: GameKind[] = [games[3].kind, games[1].kind];
     expect(byPopularity(games, pop).map((g) => g.kind)).toEqual([games[3], games[1], games[0], games[2], games[4]].map((g) => g.kind));
-    expect(byPopularity(games, undefined)).toBe(games);
-    expect(byPopularity(games, [])).toBe(games);
+    expect(byPopularity(games, undefined)).toEqual(games);
+    expect(byPopularity(games, [])).toEqual(games);
+  });
+
+  it('NEW games come first, even with no plays yet', () => {
+    const games = GAME_CATALOG.slice(0, 5);
+    const pop: GameKind[] = [games[3].kind, games[1].kind];
+    const fresh = (g: { kind: GameKind }) => g.kind === games[4].kind;
+    expect(byPopularity(games, pop, fresh).map((g) => g.kind)).toEqual([games[4], games[3], games[1], games[0], games[2]].map((g) => g.kind));
+    expect(byPopularity(games, undefined, fresh)[0].kind).toBe(games[4].kind);
   });
 
   it('the public settings carry the order only once there is one', () => {
