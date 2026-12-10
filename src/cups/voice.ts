@@ -1,7 +1,7 @@
 // Cup voice: one voice channel per cup for everyone who opened it (players and watchers), across its match rooms and its page.
 // The server keeps who is in and passes connection messages between two accounts of the same cup; it never carries audio.
 import { GameError } from '../game.js';
-import { CUP_VOICE_TEXT, type CupVoicePerson, type CupVoiceState } from '../types.js';
+import { CUP_VOICE_MAX_MICS, CUP_VOICE_TEXT, type CupVoicePerson, type CupVoiceState } from '../types.js';
 
 /** what voice needs to know about a cup */
 export interface CupVoiceInfo {
@@ -55,6 +55,9 @@ export class CupVoice {
     if (mic) {
       const why = this.canTalk(c, account);
       if (why) throw new GameError(why);
+      // at most CUP_VOICE_MAX_MICS on at once (someone already talking keeps theirs)
+      const others = [...c.people].filter(([id, p]) => id !== account && p.mic).length;
+      if (others >= CUP_VOICE_MAX_MICS && !c.people.get(account)?.mic) throw new GameError(CUP_VOICE_TEXT.full);
     }
     c.people.set(account, { ...who, mic });
     return [...changed, cupId];

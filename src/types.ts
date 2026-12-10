@@ -1197,8 +1197,12 @@ export interface CupRtcSignal {
   sdp: { type: 'offer' | 'answer'; sdp: string };
 }
 
+/** the most mics on at once in one cup's voice (phones send to each other directly); listening has no limit */
+export const CUP_VOICE_MAX_MICS = 10;
+
 /** what people see when cup voice refuses something */
 export const CUP_VOICE_TEXT = {
+  full: `${CUP_VOICE_MAX_MICS} mics are on already. Try again when someone turns theirs off`,
   muted: 'The host turned your mic off in this cup',
   watchers: 'The host lets only players talk in this cup',
   logIn: 'Log in to talk',
