@@ -10,6 +10,7 @@ import { gameName, SWITCH_TEXT } from '../switches.js';
 import {
   CUPS,
   SERVER_RESTART_TEXT,
+  type AdminCupRow,
   type CupCard,
   type CupInviteEvent,
   type CupMatchLink,
@@ -1391,6 +1392,19 @@ export class CupRunner {
   }
 
   /** GET /api/cups/:code: the cup's card (my place in it when logged in); null: no such cup */
+  /** admin 🏆 Cups: every cup in the lobby or running (all are in memory), running first, newest first */
+  adminList(): AdminCupRow[] {
+    const rows = [...this.cups.values()]
+      .filter((d) => d.status === 'lobby' || d.status === 'running')
+      .map((d): AdminCupRow => ({
+        ...cardOf(d, null),
+        liveMatches: d.matches.filter((m) => m.tables.some((t) => t.status === 'live')).length,
+        doneMatches: d.matches.filter((m) => m.result !== null).length,
+        totalMatches: d.matches.length,
+      }));
+    return rows.sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running') || b.updatedAt - a.updatedAt);
+  }
+
   async card(code: string, userId: string | null): Promise<CupCard | null> {
     const d = await this.byCode(code);
     return d ? cardOf(d, userId) : null;

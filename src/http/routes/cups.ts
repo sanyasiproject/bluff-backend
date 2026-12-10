@@ -2,9 +2,9 @@ import { Router } from 'express';
 import type { CupRunner } from '../../cups/runner.js';
 import { CUP_TEXT } from '../../cups/text.js';
 import type { Store } from '../../services/store.js';
-import { CUPS, type CupCard, type MyCupsResponse } from '../../types.js';
+import { CUPS, type AdminCupsResponse, type CupCard, type MyCupsResponse } from '../../types.js';
 import { ApiError } from '../errors.js';
-import { ah, bearerToken, currentUser, rateLimit, requireUser, userRateLimit } from '../middleware.js';
+import { ah, bearerToken, currentUser, rateLimit, requireAdmin, requireUser, userRateLimit } from '../middleware.js';
 
 /** cups over HTTP (mounted on /api): my cups, and a cup's card by its code */
 export function cupRoutes(store: Store, cups: () => CupRunner | null): Router {
@@ -16,6 +16,13 @@ export function cupRoutes(store: Store, cups: () => CupRunner | null): Router {
   };
   const mine = userRateLimit(60, 60_000);
   const cards = rateLimit(60, 60_000);
+
+  // admin 🏆 Cups: every cup in the lobby or running, to open and watch (each cup's page then works like any player's, no host needed)
+  r.get('/admin/cups', ...requireAdmin(store), (_req, res) => {
+    const body: AdminCupsResponse = { at: new Date().toISOString(), cups: runner().adminList() };
+    res.set('Cache-Control', 'no-store');
+    res.json(body);
+  });
 
   // my unfinished cups and those that ended in the last 30 days (newest first), with my trophies
   r.get(

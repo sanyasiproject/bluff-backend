@@ -2,7 +2,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { createBluffServer } from '../src/server.js';
 import type { Store } from '../src/services/store.js';
-import type { CupRtcSignal, CupVoiceJoin, CupVoiceState } from '../src/types.js';
+import request from 'supertest';
+import type { AdminCupsResponse, CupRtcSignal, CupVoiceJoin, CupVoiceState } from '../src/types.js';
 import { admin, cupRules, dropDb, fresh, lobby, MONGO, player, send, startServer, until, type Player } from './cups-socket-helpers.js';
 
 const DB = `bluff_test_cups_voice_${Date.now()}`;
@@ -129,5 +130,37 @@ describe.skipIf(!MONGO)('cup voice', () => {
     expect(await voice(h, cup.id)).toMatchObject({ ok: false, error: 'Voice is turned off in cups for now' });
     expect((await put({ chat: { cupVoice: true } })).status).toBe(200);
     expect((await voice(h, cup.id)).ok).toBe(true);
+  }, 30_000);
+});
+
+describe.skipIf(!MONGO)('admin cups list', () => {
+  let store: Store;
+  let server: ReturnType<typeof createBluffServer>;
+  let url = '';
+  const ps: Player[] = [];
+  beforeAll(async () => {
+    ({ store, server, url } = await startServer(`${DB}_admin`));
+  }, 60_000);
+  afterAll(async () => {
+    for (const p of ps) p.socket.disconnect();
+    server?.close();
+    await store?.close();
+    await dropDb(`${DB}_admin`);
+  }, 60_000);
+
+  it('admins see every open cup with its matches; players are refused', async () => {
+    const [a, b, c] = [await player(url, server.app, 'acup1', 'Ana'), await player(url, server.app, 'acup2', 'Ben'), await player(url, server.app, 'acup3', 'Cyd')];
+    ps.push(a, b, c);
+    const cup = await lobby(a, [b, c], cupRules());
+    expect((await send(a, 'cup:start', { id: cup.id })).ok).toBe(true);
+    await lobby(b, [], cupRules({ name: 'Second Cup' }));
+    await admin(server.app, 'acup_boss');
+    const token = (await request(server.app).post('/api/auth/login').send({ username: 'acup_boss', password: 'secret-pass-1' })).body.token as string;
+    const res = await request(server.app).get('/api/admin/cups').set('Authorization', `Bearer ${token}`).expect(200);
+    const body = res.body as AdminCupsResponse;
+    expect(body.cups.map((x) => x.status)).toEqual(['running', 'lobby']);
+    expect(body.cups[0]).toMatchObject({ code: cup.code, mine: null, totalMatches: expect.any(Number) });
+    expect(body.cups[0].totalMatches).toBeGreaterThan(0);
+    await request(server.app).get('/api/admin/cups').set('Authorization', `Bearer ${a.token}`).expect(403);
   }, 30_000);
 });

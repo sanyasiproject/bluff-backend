@@ -1925,6 +1925,20 @@ export interface CupCard {
   updatedAt: number;
 }
 
+/** admin 🏆 Cups: one cup in the lobby or running, with how far its matches are */
+export interface AdminCupRow extends CupCard {
+  /** matches being played right now */
+  liveMatches: number;
+  doneMatches: number;
+  totalMatches: number;
+}
+
+/** GET /api/admin/cups */
+export interface AdminCupsResponse {
+  at: string;
+  cups: AdminCupRow[];
+}
+
 export interface MyCupsResponse {
   cups: CupCard[];
   trophies: CupTrophy[];
