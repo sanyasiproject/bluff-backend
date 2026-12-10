@@ -5137,8 +5137,23 @@ export interface PublicSettings {
   chat?: AppChat;
   /** the ranked season, for the season strip on Home and in lobbies (missing from older servers) */
   season?: PublicSeason;
+  /** games by how many were played by everyone in the last POPULAR_DAYS days, most first (games never played are left out); missing: catalog order */
+  popular?: GameKind[];
   /** ISO; null when never changed */
   updatedAt: string | null;
+}
+
+/** the days of plays that order Home's games */
+export const POPULAR_DAYS = 30;
+
+/** games ordered most played first (PublicSettings.popular); games not in it keep their order, after */
+export function byPopularity<T extends { kind: GameKind }>(games: T[], popular: GameKind[] | undefined): T[] {
+  if (!popular?.length) return games;
+  const rank = (k: GameKind) => {
+    const i = popular.indexOf(k);
+    return i < 0 ? popular.length : i;
+  };
+  return games.map((g, i) => ({ g, i })).sort((a, b) => rank(a.g.kind) - rank(b.g.kind) || a.i - b.i).map((x) => x.g);
 }
 
 /** the ranked season every app can see: the one on now and the next one once an admin booked it */

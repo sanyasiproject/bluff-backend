@@ -2,7 +2,7 @@ import type { AnyBulkWriteOperation, Collection } from 'mongodb';
 import { istDay } from '../days.js';
 import type { GameDailyDoc } from '../db/documents.js';
 import { hllAdd, hllCount, hllMerge, type HllRegisters } from '../hll.js';
-import { GAME_CATALOG, LOW_PLAY, type AnalyticsDays, type ForfeitReason, type GameAnalytics, type GameAnalyticsRow, type GameKind } from '../types.js';
+import { GAME_CATALOG, LOW_PLAY, POPULAR_DAYS, type AnalyticsDays, type ForfeitReason, type GameAnalytics, type GameAnalyticsRow, type GameKind } from '../types.js';
 
 /** how often counters go to the database */
 export const GAME_STATS_FLUSH_MS = 30_000;
@@ -93,6 +93,16 @@ export class GameStatsService {
 
   forfeit(kind: GameKind, reason: ForfeitReason, at = new Date()): void {
     this.add(kind, at, { [`forfeits.${reason}`]: 1 });
+  }
+
+  /** games by how many started in the last `days` IST days (today too), most first; games never started are left out */
+  async popular(days = POPULAR_DAYS, now = new Date()): Promise<GameKind[]> {
+    const since = istDay(new Date(now.getTime() - (days - 1) * DAY_MS));
+    const rows = await this.col.find({ day: { $gte: since } }, { projection: { kind: 1, started: 1 } }).toArray();
+    const plays = new Map<GameKind, number>();
+    for (const r of rows) plays.set(r.kind, (plays.get(r.kind) ?? 0) + (r.started ?? 0));
+    const order = GAME_CATALOG.map((g) => g.kind);
+    return order.filter((k) => (plays.get(k) ?? 0) > 0).sort((a, b) => (plays.get(b) ?? 0) - (plays.get(a) ?? 0) || order.indexOf(a) - order.indexOf(b));
   }
 
   /** writes the counters so far in one bulk write; on failure they are kept for the next try */

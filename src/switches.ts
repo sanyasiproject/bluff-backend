@@ -40,6 +40,8 @@ export class Switches {
   seasonInfo: (() => PublicSeason) | null = null;
   /** the blocked words, ready to check names and mask chat */
   readonly words = new BlockedWords();
+  /** games by plays in the last POPULAR_DAYS days, most first (set by the server's timer) */
+  popular: GameKind[] = [];
 
   /** replaces everything (loaded from the database) */
   set(state: Partial<SwitchesState>): void {
@@ -97,7 +99,8 @@ export class Switches {
       }),
     ) as PublicSettings['games'];
     const season = this.seasonInfo?.();
-    return { games, banner, maintenance: { ...this.state.maintenance }, chat: this.chat(), ...(season ? { season } : {}), updatedAt: this.state.updatedAt?.toISOString() ?? null };
+    const popular = this.popular.length > 0 ? { popular: [...this.popular] } : {};
+    return { games, banner, maintenance: { ...this.state.maintenance }, chat: this.chat(), ...(season ? { season } : {}), ...popular, updatedAt: this.state.updatedAt?.toISOString() ?? null };
   }
 
   /** the state after a patch, and a line per change ("games.ludo.hidden: false → true"); nothing is applied */

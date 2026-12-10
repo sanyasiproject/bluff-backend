@@ -22,6 +22,8 @@ import type { CupTimes } from './cups/model.js';
 
 /** how often the server checks whether a booked ranked season is due */
 const SEASON_CHECK_MS = 60_000;
+/** how often Home's most-played order is worked out again */
+const POPULAR_REFRESH_MS = 15 * 60_000;
 /** how often old replays are cleared */
 const REPLAY_SWEEP_MS = 6 * 60 * 60_000;
 /** how often the server checks whether this month's old-games clean-up is due */
@@ -147,6 +149,15 @@ export function createBluffServer(deps: ServerDeps = {}) {
   void startDueSeason();
   const seasonTimer = setInterval(() => void startDueSeason(), SEASON_CHECK_MS);
   seasonTimer.unref();
+  // Home orders games by everyone's plays: worked out at start and every 15 minutes (apps read it with the settings)
+  const refreshPopular = () =>
+    void store?.gameStats
+      .popular()
+      .then((order) => (switches.popular = order))
+      .catch((err: Error) => console.error('[popular] could not count plays:', err.message));
+  refreshPopular();
+  const popularTimer = setInterval(refreshPopular, POPULAR_REFRESH_MS);
+  popularTimer.unref();
   // replays older than REPLAY_KEEP_DAYS are dropped at start and every 6 hours, so saved games don't grow the database forever
   const clearReplays = () => void store?.games.clearOldReplays().catch((err: Error) => console.error('[games] could not clear old replays:', err.message));
   clearReplays();
@@ -271,6 +282,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
     cups: () => cups,
     close: () => {
       clearInterval(seasonTimer);
+      clearInterval(popularTimer);
       clearInterval(replayTimer);
       clearInterval(gamesTimer);
       clearTimeout(gamesFirst);
