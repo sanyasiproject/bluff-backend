@@ -54,6 +54,7 @@ import { absentAccounts, accountPlaces, appHas, arrangeSeats, connectedAt, CUP_S
 import { CUP_APPLIED_KEEP, CUP_KEEP_MS } from './store.js';
 import { CUP_FEED_TEXT, CUP_PUSH_TEXT, CUP_ROOM_TEXT, CUP_TEXT } from './text.js';
 import { activeEntrants, cardOf, coreOf, decidedText, myCounts, nameOf, playerName, viewOf } from './view.js';
+import type { CupVoiceInfo } from './voice.js';
 
 export const DEFAULT_CUP_TIMES: CupTimes = {
   autoStartMs: 3_000,
@@ -148,6 +149,12 @@ export class CupRunner {
   /** a running cup in memory (null: lobby, finished or unknown) */
   cup(id: string): CupDoc | null {
     return this.cups.get(id) ?? null;
+  }
+
+  /** what cup voice needs: the host and the players' accounts (null: not opened on this server) */
+  voiceInfo(id: string): CupVoiceInfo | null {
+    const d = this.doc(id);
+    return d ? { hostId: d.hostId, players: [...d.entrantIds] } : null;
   }
 
   /** saves and broadcasts still running, for a clean shutdown */

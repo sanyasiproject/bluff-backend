@@ -1162,6 +1162,51 @@ export interface RtcSignal {
   sdp: { type: 'offer' | 'answer'; sdp: string };
 }
 
+/** cup voice: one voice for everyone who opened a cup (players and watchers), across its match rooms and its page; never mixed with another cup */
+export interface CupVoicePerson {
+  /** account id */
+  id: string;
+  name: string;
+  avatar: string | null;
+  /** plays in the cup (else watching) */
+  player: boolean;
+  host: boolean;
+  mic: boolean;
+  /** the host turned this person's mic off for the cup */
+  muted: boolean;
+}
+
+/** who is in a cup's voice (event cup:voiceState, and cup:voice's answer) */
+export interface CupVoiceState {
+  cupId: string;
+  people: CupVoicePerson[];
+  /** watchers may turn their mic on (the host's switch; on by default) */
+  watchTalk: boolean;
+  hostId: string;
+}
+
+/** cup:voice's answer: how to reach the others, and who is in */
+export interface CupVoiceJoin extends LiveVoiceJoin {
+  state: CupVoiceState | null;
+}
+
+/** a cup voice connection message from one account to another (event cup:rtc); the server never keeps it */
+export interface CupRtcSignal {
+  cupId: string;
+  from: string;
+  sdp: { type: 'offer' | 'answer'; sdp: string };
+}
+
+/** what people see when cup voice refuses something */
+export const CUP_VOICE_TEXT = {
+  muted: 'The host turned your mic off in this cup',
+  watchers: 'The host lets only players talk in this cup',
+  logIn: 'Log in to talk',
+  notIn: 'Turn cup voice on first',
+  gone: 'They left the cup voice',
+  hostOnly: 'Only the host can do that',
+} as const;
+
 /** emoji a player throws at someone in the room; everyone sees it fly across. New ones go at the end: the index is what's sent */
 export const THROWS = [
   '🌹', '💋', '👏', '🎉', '😂', '🍅', '🥚', '💣', '😡', '🪓',

@@ -2,13 +2,15 @@
 import { GameError } from '../game.js';
 import { warmDictionary } from '../games/wordhunt/dictionary.js';
 import type { SocketUser } from '../models.js';
+import { RTC_ICE_SERVERS } from '../config.js';
 import { SWITCH_TEXT } from '../switches.js';
-import type { CupView } from '../types.js';
-import { parseBoard, parseCupAction, parseCupCode, parseCupId, parseCupSettings, parseMatchId, parsePairs, parseSeedOrder, parseSideId, parseUserId } from '../validate.js';
+import { CUP_VOICE_TEXT, type CupRtcSignal, type CupView, type CupVoiceJoin } from '../types.js';
+import { parseBoard, parseCupAction, parseCupCode, parseCupId, parseCupRtc, parseCupSettings, parseFlag, parseMatchId, parsePairs, parseSeedOrder, parseSideId, parseUserId } from '../validate.js';
 import type { CupApp, CupSocketCtx, CupUser } from './model.js';
 import { memberOf } from './rooms.js';
 import { tableKey, type CupRunner } from './runner.js';
 import { CUP_TEXT } from './text.js';
+import { cupVoiceRoom } from './voice.js';
 
 /** registers every cup:* event on one connection */
 export function registerCupHandlers(ctx: CupSocketCtx): void {
@@ -37,6 +39,65 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
   const app = (): CupApp => ({
     games: Array.isArray(socket.data.games) ? [...(socket.data.games as string[])] : [],
     hasRang: socket.data.hasRang === true,
+  });
+
+  // ---------- cup voice: one channel per cup, across its match rooms and its page ----------
+
+  /** voice is on for the app and for cups (admin switches) */
+  const voiceAllowed = () => {
+    if (ctx.switches.chat().voice === false) throw new GameError(SWITCH_TEXT.voice);
+    if (ctx.switches.chat().cupVoice === false) throw new GameError(SWITCH_TEXT.cupVoice);
+  };
+  /** the cup's host and players; it must be open on this server (cup:open first) */
+  const voiceInfo = (id: string) => {
+    const info = run().voiceInfo(id);
+    if (!info) throw new GameError(CUP_TEXT.notFound);
+    return info;
+  };
+
+  // into a cup's voice (or out of it, or the mic on or off): one cup's voice at a time per account
+  on('cup:voice', async (p): Promise<CupVoiceJoin> => {
+    const id = parseCupId(p.id);
+    const on = parseFlag(p.on, 'Cup voice');
+    const mic = p.mic === undefined ? false : parseFlag(p.mic, 'Mic');
+    if (!ctx.user) throw new GameError(CUP_VOICE_TEXT.logIn);
+    const u = ctx.user;
+    if (!on) {
+      if (ctx.voice.leave(id, u.id, socket.id)) ctx.voiceSync([id]);
+      void socket.leave(cupVoiceRoom(id));
+      return { iceServers: [], state: null };
+    }
+    voiceAllowed();
+    const info = voiceInfo(id);
+    const a = await ctx.accountOf(u);
+    const changed = ctx.voice.join(id, info, u.id, { socketId: socket.id, name: u.displayName, avatar: a?.avatar ?? null }, mic);
+    for (const other of changed) if (other !== id) void socket.leave(cupVoiceRoom(other));
+    await socket.join(cupVoiceRoom(id));
+    ctx.voiceSync(changed);
+    return { iceServers: RTC_ICE_SERVERS, state: ctx.voice.state(id) };
+  });
+
+  // a connection message straight to one other account in the same cup's voice
+  on('cup:rtc', (p) => {
+    const { id, to, sdp } = parseCupRtc(p);
+    if (!ctx.user) throw new GameError(CUP_VOICE_TEXT.logIn);
+    voiceAllowed();
+    if (ctx.voice.socketOf(id, ctx.user.id) !== socket.id) throw new GameError(CUP_VOICE_TEXT.notIn);
+    const target = ctx.voice.socketOf(id, to);
+    if (!target) throw new GameError(CUP_VOICE_TEXT.gone);
+    const signal: CupRtcSignal = { cupId: id, from: ctx.user.id, sdp };
+    ctx.toSocket(target, 'cup:rtc', signal);
+  });
+
+  // the host: watchers may talk or not, and one person's mic off (or back on) for the cup
+  on('cup:voiceHost', (p) => {
+    const u = me();
+    const id = parseCupId(p.id);
+    const info = voiceInfo(id);
+    if (p.watchTalk !== undefined) ctx.voice.setWatchTalk(id, info, u.id, parseFlag(p.watchTalk, 'Watchers can talk'));
+    if (p.mute !== undefined) ctx.voice.setMuted(id, info, u.id, parseUserId(p.mute), true);
+    if (p.unmute !== undefined) ctx.voice.setMuted(id, info, u.id, parseUserId(p.unmute), false);
+    ctx.voiceSync([id]);
   });
 
   on('cup:create', async (p) => {

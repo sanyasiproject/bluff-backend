@@ -8,6 +8,7 @@ import type { Announcement, GameKind } from '../types.js';
 import type { Payload } from '../validate.js';
 import type { CupRunner } from './runner.js';
 import type { CupStore } from './store.js';
+import type { CupVoice } from './voice.js';
 
 /** cup timings (ServerDeps.cupTimes; tests shorten them) */
 export interface CupTimes {
@@ -104,4 +105,10 @@ export interface CupSocketCtx {
   freshRoom: (code: string) => Promise<void>;
   /** game analytics: a room was opened for this game */
   created: (kind: GameKind) => void;
+  /** cup voice channels (one per cup, shared by every connection) */
+  voice: CupVoice;
+  /** sends these cups' voice state to everyone in their voice */
+  voiceSync: (cupIds: string[]) => void;
+  /** one event to one connection */
+  toSocket: (socketId: string, event: string, payload: object) => void;
 }

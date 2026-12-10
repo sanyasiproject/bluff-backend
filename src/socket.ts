@@ -24,6 +24,7 @@ import { PinGuard } from './pinGuard.js';
 import { adminRoomOps, type AdminRoomOps } from './adminRooms.js';
 import type { CupRoomOps } from './cups/model.js';
 import { registerCupHandlers } from './cups/socket.js';
+import { CupVoice, cupVoiceRoom } from './cups/voice.js';
 import { CUP_TEXT } from './cups/text.js';
 import { SWITCH_TEXT, Switches } from './switches.js';
 import { STAKED_GAME_TEXT } from './services/escrow.js';
@@ -178,6 +179,11 @@ export function registerHandlers(
   const startedAt = Date.now();
   /** when each account's last connection closed while this server ran */
   const wentOffline = new Map<string, number>();
+  /** cup voice: one channel per cup across its match rooms and its page */
+  const cupVoice = new CupVoice();
+  const cupVoiceSync = (ids: string[]) => {
+    for (const id of new Set(ids)) io.to(cupVoiceRoom(id)).emit('cup:voiceState', cupVoice.state(id));
+  };
   // every player gets their own view so hands stay private; bots then plan their next move
   /** real-time movement games: when views last went out, and a planned push that carries the moves since */
   const lastPush = new WeakMap<Room, number>();
@@ -1465,6 +1471,9 @@ export function registerHandlers(
       publish,
       freshRoom,
       created: (kind) => hooks.gameStats?.created(kind),
+      voice: cupVoice,
+      voiceSync: cupVoiceSync,
+      toSocket: (socketId, event, payload) => io.to(socketId).emit(event, payload),
     });
 
     // coins for a friend, picked in the friends list (userId) or in this room (memberId)
@@ -1509,6 +1518,7 @@ export function registerHandlers(
       }
     });
     const dropped = () => {
+      cupVoiceSync(cupVoice.dropSocket(socket.id));
       if (user) {
         presence.remove(user.id, socket.id);
         if (!presence.isOnline(user.id)) {
@@ -1660,6 +1670,7 @@ export function registerHandlers(
     },
     /** the admin turned live voice off for the whole app: every room drops it at once */
     voiceOff: (cupsOnly = false) => {
+      cupVoiceSync(cupVoice.clear());
       for (const room of rooms.all()) {
         if (cupsOnly && !room.cupMatch) continue;
         const live = room.members.filter((m) => room.isLive(m.id));

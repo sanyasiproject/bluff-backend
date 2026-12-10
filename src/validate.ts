@@ -286,6 +286,14 @@ export function parseRtcSignal(p: Payload): { to: string; sdp: { type: 'offer' |
   return { to, sdp: { type: sdp.type, sdp: sdp.sdp } };
 }
 
+/** a cup voice connection message for one account of the same cup */
+export function parseCupRtc(p: Payload): { id: string; to: string; sdp: { type: 'offer' | 'answer'; sdp: string } } {
+  const sdp = p.sdp as { type?: unknown; sdp?: unknown } | null | undefined;
+  if (!sdp || typeof sdp !== 'object' || (sdp.type !== 'offer' && sdp.type !== 'answer')) throw new GameError('Invalid voice connection');
+  if (typeof sdp.sdp !== 'string' || sdp.sdp.length === 0 || sdp.sdp.length > RTC_MAX_SDP) throw new GameError('Invalid voice connection');
+  return { id: parseCupId(p.id), to: parseUserId(p.to), sdp: { type: sdp.type, sdp: sdp.sdp } };
+}
+
 export function parseGift(value: unknown): number {
   if (typeof value !== 'number' || !(GIFT_STEPS as readonly number[]).includes(value)) throw new GameError('Pick one of the gift amounts');
   return value;
