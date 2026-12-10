@@ -8,11 +8,14 @@ export interface CupVoiceInfo {
   hostId: string;
   /** account ids of its players */
   players: string[];
+  /** the host's switches saved with the cup (read when its voice first opens on this server) */
+  saved?: { watchTalk: boolean; muted: string[] };
 }
 
 interface Person {
   socketId: string;
   name: string;
+  username: string;
   avatar: string | null;
   mic: boolean;
 }
@@ -34,7 +37,7 @@ export class CupVoice {
   private channel(cupId: string, info: CupVoiceInfo): Channel {
     let c = this.channels.get(cupId);
     if (!c) {
-      c = { people: new Map(), watchTalk: true, muted: new Set(), info };
+      c = { people: new Map(), watchTalk: info.saved?.watchTalk ?? true, muted: new Set(info.saved?.muted ?? []), info };
       this.channels.set(cupId, c);
     }
     c.info = info;
@@ -49,7 +52,7 @@ export class CupVoice {
   }
 
   /** joins (or changes the mic of) one account; one cup voice per account, the newest connection wins. Returns the cups whose state changed */
-  join(cupId: string, info: CupVoiceInfo, account: string, who: { socketId: string; name: string; avatar: string | null }, mic: boolean): string[] {
+  join(cupId: string, info: CupVoiceInfo, account: string, who: { socketId: string; name: string; username: string; avatar: string | null }, mic: boolean): string[] {
     const changed = this.leaveAll(account, cupId);
     const c = this.channel(cupId, info);
     if (mic) {
@@ -116,6 +119,12 @@ export class CupVoice {
     } else c.muted.delete(account);
   }
 
+  /** the host's switches as they are now, to save with the cup */
+  settingsOf(cupId: string): { watchTalk: boolean; muted: string[] } | null {
+    const c = this.channels.get(cupId);
+    return c ? { watchTalk: c.watchTalk, muted: [...c.muted] } : null;
+  }
+
   /** everyone in the cup's voice, players first */
   state(cupId: string): CupVoiceState | null {
     const c = this.channels.get(cupId);
@@ -123,6 +132,7 @@ export class CupVoice {
     const people: CupVoicePerson[] = [...c.people].map(([id, p]) => ({
       id,
       name: p.name,
+      username: p.username,
       avatar: p.avatar,
       player: c.info.players.includes(id),
       host: id === c.info.hostId,

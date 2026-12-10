@@ -117,6 +117,8 @@ describe.skipIf(!MONGO)('cup voice', () => {
     expect((await send(h, 'cup:voiceHost', { id: cup.id, mute: p.id })).ok).toBe(true);
     await until(() => !!hh.state?.people.find((x) => x.id === p.id)?.muted && micOf(hh, p.id) === false, 3000, 'player muted');
     expect(await voice(p, cup.id)).toMatchObject({ ok: false, error: 'The host turned your mic off in this cup' });
+    // kept with the cup (a restart reads it back)
+    expect(server.cups()?.voiceInfo(cup.id)?.saved).toEqual({ watchTalk: false, muted: [p.id] });
     expect((await send(h, 'cup:voiceHost', { id: cup.id, unmute: p.id })).ok).toBe(true);
     expect((await voice(p, cup.id)).ok).toBe(true);
 

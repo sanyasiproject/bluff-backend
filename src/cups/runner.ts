@@ -154,7 +154,14 @@ export class CupRunner {
   /** what cup voice needs: the host and the players' accounts (null: not opened on this server) */
   voiceInfo(id: string): CupVoiceInfo | null {
     const d = this.doc(id);
-    return d ? { hostId: d.hostId, players: [...d.entrantIds] } : null;
+    return d ? { hostId: d.hostId, players: [...d.entrantIds], saved: d.voice ? { watchTalk: d.voice.watchTalk, muted: [...d.voice.muted] } : undefined } : null;
+  }
+
+  /** keeps the host's cup voice switches with the cup, so a restart keeps them */
+  async saveVoice(id: string, voice: { watchTalk: boolean; muted: string[] }): Promise<void> {
+    await this.mutate(id, (d) => {
+      d.voice = { watchTalk: voice.watchTalk, muted: [...voice.muted] };
+    });
   }
 
   /** saves and broadcasts still running, for a clean shutdown */

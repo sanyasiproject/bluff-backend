@@ -501,4 +501,6 @@ export interface CupDoc extends Omit<CupView, 'id' | 'now' | 'tables' | 'entrant
   crowned?: boolean;
   /** when a game of this cup last finished (idle end) */
   lastGameAt?: number | null;
+  /** cup voice: the host's switches (missing: watchers can talk, nobody muted) */
+  voice?: { watchTalk: boolean; muted: string[] };
 }

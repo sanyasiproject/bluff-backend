@@ -31,7 +31,7 @@ export const activeEntrants = (doc: CupDoc) => doc.entrants.filter((e) => !e.lef
 
 /** the full view every follower gets; here: who is seated and connected at a table's room */
 export function viewOf(doc: CupDoc, online: (id: string) => boolean, here: (t: CupTable) => string[], now = Date.now()): CupView {
-  const { _id, rev: _rev, applied: _applied, updatedAt: _u, purgeAt: _p, entrantIds: _e, nextAt: _n, crowned: _c, lastGameAt: _l, ...rest } = doc;
+  const { _id, rev: _rev, applied: _applied, updatedAt: _u, purgeAt: _p, entrantIds: _e, nextAt: _n, crowned: _c, lastGameAt: _l, voice: _v, ...rest } = doc;
   const matches = doc.matches.map((m) => ({ ...m, tables: m.tables.map((t) => ({ ...t, here: t.room && t.status !== 'done' ? here(t) : [] })) }));
   return {
     ...rest,

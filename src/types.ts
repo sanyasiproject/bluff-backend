@@ -1167,6 +1167,8 @@ export interface CupVoicePerson {
   /** account id */
   id: string;
   name: string;
+  /** matches PublicPlayer.username, so seats show who talks and personal mutes apply */
+  username: string;
   avatar: string | null;
   /** plays in the cup (else watching) */
   player: boolean;

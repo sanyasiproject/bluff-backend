@@ -70,7 +70,7 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
     voiceAllowed();
     const info = voiceInfo(id);
     const a = await ctx.accountOf(u);
-    const changed = ctx.voice.join(id, info, u.id, { socketId: socket.id, name: u.displayName, avatar: a?.avatar ?? null }, mic);
+    const changed = ctx.voice.join(id, info, u.id, { socketId: socket.id, name: u.displayName, username: u.username, avatar: a?.avatar ?? null }, mic);
     for (const other of changed) if (other !== id) void socket.leave(cupVoiceRoom(other));
     await socket.join(cupVoiceRoom(id));
     ctx.voiceSync(changed);
@@ -90,7 +90,7 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
   });
 
   // the host: watchers may talk or not, and one person's mic off (or back on) for the cup
-  on('cup:voiceHost', (p) => {
+  on('cup:voiceHost', async (p) => {
     const u = me();
     const id = parseCupId(p.id);
     const info = voiceInfo(id);
@@ -98,6 +98,9 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
     if (p.mute !== undefined) ctx.voice.setMuted(id, info, u.id, parseUserId(p.mute), true);
     if (p.unmute !== undefined) ctx.voice.setMuted(id, info, u.id, parseUserId(p.unmute), false);
     ctx.voiceSync([id]);
+    // kept with the cup, so a server restart keeps the host's choices
+    const now = ctx.voice.settingsOf(id);
+    if (now) await run().saveVoice(id, now);
   });
 
   on('cup:create', async (p) => {
