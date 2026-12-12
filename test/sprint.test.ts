@@ -6,7 +6,7 @@ import { roomDoc, roomFromDoc } from '../src/persist/index.js';
 import { resumeRoom } from '../src/persist/resume.js';
 import type { Room } from '../src/rooms.js';
 import type { GameEvent, SprintEvent } from '../src/tableTypes.js';
-import { isSprintPower, SPRINT_ACCEL, SPRINT_BACKDATE, SPRINT_BOOST, SPRINT_COUNTDOWN_MS, SPRINT_CRUISE, SPRINT_DECEL, SPRINT_FUEL_CAN, SPRINT_FUEL_START, SPRINT_FUEL_USE, SPRINT_GAS, SPRINT_GRACE_MS, SPRINT_HIT, SPRINT_JUMP_STEPS, SPRINT_LENGTHS, SPRINT_POWERS, SPRINT_SHIELD_STEPS, SPRINT_TURBO_STEPS, sprintCar, sprintStartCar, sprintStartLane, sprintRun, sprintStep, sprintTrack, type BotLevel, type SprintCar, type SprintInput, type SprintItem, type SprintMode, type SprintPower } from '../src/types.js';
+import { isSprintPower, SPRINT_ACCEL, SPRINT_BACKDATE, SPRINT_BOOST, SPRINT_COUNTDOWN_MS, SPRINT_CRUISE, SPRINT_DECEL, SPRINT_FUEL_CAN, SPRINT_FUEL_START, SPRINT_FUEL_USE, SPRINT_GAS, SPRINT_GAS_ACCEL, SPRINT_GRACE_MS, SPRINT_HIT, SPRINT_HZ, SPRINT_JUMP_STEPS, SPRINT_LENGTHS, SPRINT_POWERS, SPRINT_SHIELD_STEPS, SPRINT_TURBO_STEPS, sprintCar, sprintStartCar, sprintStartLane, sprintRun, sprintStep, sprintTrack, type BotLevel, type SprintCar, type SprintInput, type SprintItem, type SprintMode, type SprintPower } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
 import { playing, run } from './persist/movers.js';
 
@@ -259,10 +259,27 @@ describe('Sadak Sprint race types and powers', () => {
   it('speeds: cruising by itself, SPRINT_GAS with Gas, SPRINT_BOOST with Nitro (Gas or not); nothing works while spinning on oil', () => {
     const top = (boost: boolean, gas: boolean, fuel = 100) => {
       const c = { ...sprintCar(1, fuel), speed: SPRINT_CRUISE };
-      for (let k = 0; k < 30; k++) sprintStep([], len, c, 1, boost, gas);
+      for (let k = 0; k < 45; k++) sprintStep([], len, c, 1, boost, gas); // Gas tops out in 40 steps, a full tank of Nitro lasts 50
       return c.speed;
     };
     expect([top(false, false), top(false, true), top(true, false), top(true, true), top(true, true, 0)]).toEqual([SPRINT_CRUISE, SPRINT_GAS, SPRINT_BOOST, SPRINT_BOOST, SPRINT_GAS]);
+    // Gas keeps adding speed while held (slowly, about 2 s to the top); letting go eases back to cruising
+    const c = { ...sprintCar(1, 0), speed: SPRINT_CRUISE };
+    const climb: number[] = [];
+    while (c.speed < SPRINT_GAS) {
+      const was = c.speed;
+      sprintStep([], len, c, 1, false, true);
+      expect(c.speed - was).toBe(SPRINT_GAS_ACCEL);
+      climb.push(c.speed);
+    }
+    expect(climb.length).toBe((SPRINT_GAS - SPRINT_CRUISE) / SPRINT_GAS_ACCEL);
+    expect(climb.length / SPRINT_HZ).toBeGreaterThanOrEqual(1.5);
+    sprintStep([], len, c, 1, false, true);
+    expect(c.speed).toBe(SPRINT_GAS);
+    sprintStep([], len, c, 1, false, false);
+    expect(c.speed).toBe(SPRINT_GAS - SPRINT_DECEL);
+    for (let k = 0; k < SPRINT_HZ * 2; k++) sprintStep([], len, c, 1, false, false);
+    expect(c.speed).toBe(SPRINT_CRUISE);
     // on oil at top speed with Gas, Nitro and Turbo all on: none of them works until the spin is over
     const road: SprintItem[] = [{ at: 1_000, lane: 1, kind: 'oil' }];
     for (const turbo of [0, 30]) {

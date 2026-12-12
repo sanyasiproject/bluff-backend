@@ -368,8 +368,9 @@ handshake; a game won't start while a seated person's app lacks it ("must update
   every item, cans too; Turbo (`car.turbo`, `SPRINT_TURBO_STEPS` 40 = 2 s) is top speed without fuel (held Nitro burns none
   meanwhile). Each counts the steps left after the step it was used on (which it also covers). Power with nothing kept does
   nothing.
-- Speeds in cm a step (× 0.72 = km/h): cruising by itself `SPRINT_CRUISE` 160 (115), with Gas held `SPRINT_GAS` 200 (144), with
-  Nitro (burns 2 fuel a step) or Turbo `SPRINT_BOOST` 240 (173), changing 4 a step. A hit keeps 30 % (cone), 20 % (pit) or 40 %
+- Speeds in cm a step (× 0.72 = km/h): cruising by itself `SPRINT_CRUISE` 160 (115); Gas held keeps adding `SPRINT_GAS_ACCEL` 2 a
+  step above cruising, up to `SPRINT_GAS` 240 (173, about 2 s); Nitro (burns 2 fuel a step) or Turbo `SPRINT_BOOST` 280 (202);
+  otherwise changing 4 a step (letting go of Gas eases back to cruising in about 1 s). A hit keeps 30 % (cone), 20 % (pit) or 40 %
   (oil) of the speed and takes the steering for 4, 8 or 20 steps; while spinning nothing works (no Gas, Nitro or Turbo).
 - One simulation for everyone, in `types.ts` (`sprintStep`, `sprintRun`, integers only): each phone drives its own car on it and
   the server replays every car from its inputs, so the server's numbers are the truth. 20 steps a second (`SPRINT_HZ`) from

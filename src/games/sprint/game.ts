@@ -334,7 +334,8 @@ export class SprintGame implements TableGame<Card> {
       seed: this.seed,
       length: this.length,
       traffic: this.traffic,
-      mode: this.mode,
+      // a room saved before race types came back without one: it races as Normal
+      mode: this.mode ?? 'normal',
       startsAt: this.startsAt,
       tick: this.tick,
       cars,

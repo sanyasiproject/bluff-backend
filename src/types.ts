@@ -4449,11 +4449,14 @@ export const SPRINT_HZ = 20;
 export const SPRINT_LANES = 3;
 /** distances in centimetres; a car is this long and its front is at d */
 export const SPRINT_CAR = 420;
-/** speeds in cm per step (× 0.72 = km/h): cruising by itself (115), with Gas held (144), with Nitro or Turbo (173), and how fast they change */
+/** speeds in cm per step (× 0.72 = km/h): cruising by itself (115); Gas keeps adding speed while held, up to 173 (about 2 s);
+ * Nitro or Turbo 202; letting go eases back to cruising; and how fast they change */
 export const SPRINT_CRUISE = 160;
-export const SPRINT_GAS = 200;
-export const SPRINT_BOOST = 240;
+export const SPRINT_GAS = 240;
+export const SPRINT_BOOST = 280;
 export const SPRINT_ACCEL = 4;
+/** Gas adds this much speed a step above cruising (about 29 km/h a second) */
+export const SPRINT_GAS_ACCEL = 2;
 export const SPRINT_DECEL = 4;
 /** lanes are 100 apart sideways; a lane change moves this much a step */
 export const SPRINT_SIDE = 25;
@@ -4588,7 +4591,9 @@ export function sprintStep(items: readonly SprintItem[], length: number, c: Spri
   const boosting = !turbo && boost && c.fuel > 0 && free;
   if (boosting) c.fuel = Math.max(0, c.fuel - SPRINT_FUEL_USE);
   const target = turbo || boosting ? SPRINT_BOOST : gas && free ? SPRINT_GAS : SPRINT_CRUISE;
-  c.speed = c.speed < target ? Math.min(target, c.speed + SPRINT_ACCEL) : Math.max(target, c.speed - SPRINT_DECEL);
+  // up to cruising quickly; above it Gas builds speed slowly while held (Nitro and Turbo kick in fast); letting go eases back
+  const up = target === SPRINT_GAS && c.speed >= SPRINT_CRUISE ? SPRINT_GAS_ACCEL : SPRINT_ACCEL;
+  c.speed = c.speed < target ? Math.min(target, c.speed + up) : Math.max(target, c.speed - SPRINT_DECEL);
   c.d += c.speed;
   // the lane the car sits in now meets every item its front reached this step
   const on = Math.floor((c.x + 50) / 100);
