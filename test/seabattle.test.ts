@@ -101,6 +101,21 @@ describe('Sea Battle hidden fleets', () => {
     }
   });
 
+  it('sunk, walked away, then only bots left: no winner, but the sunk player keeps a losing place (so a stake is still paid)', () => {
+    const s = setup(['a', 'b', 'c'], { powers: 'off' }, ['b', 'c']);
+    for (const id of ['a', 'b', 'c']) {
+      s.g.place(id, FLEET);
+      s.g.markReady(id);
+    }
+    s.g.turnId = 'b';
+    for (const sh of FLEET) for (const [x, y] of seaShipCells(sh)) s.g.fire('b', 'a', x, y);
+    expect(s.g.over).toBe(false);
+    s.g.leave('a');
+    s.g.close();
+    expect(s.g.winners()).toEqual([]);
+    expect(s.g.placeOf('a')).toBe(3);
+  });
+
   it("a radar's count reaches only the scanner", () => {
     const { g } = battle(['a', 'b', 'c'], { powers: 'on' });
     g.held.get('a')!.push('radar');

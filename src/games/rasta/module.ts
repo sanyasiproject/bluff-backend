@@ -35,7 +35,7 @@ function describe(g: RastaGame, e: GameEvent, n: (id: string | null) => string):
   const s = g.seatOf(p);
   if (e.ev.type === 'wall') return g.wallsLeft[s] === 0 ? ['room', `${n(p)} has no walls left`] : null;
   // one step from the goal after this step (the walls are as they were)
-  return rastaDist(g.walls, e.ev.to, g.sides[s]) === 1 ? ['play', `${n(p)} is one step away! 🏁`] : null;
+  return !g.over && rastaDist(g.walls, e.ev.to, g.sides[s]) === 1 ? ['play', `${n(p)} is one step away! 🏁`] : null;
 }
 
 export const rastaModule: GameModule<RastaGame> = {

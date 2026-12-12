@@ -262,15 +262,18 @@ export class GameRecorder {
     });
   }
 
-  /** every logged-in, non-kicked player pays the stake (held at the start, or taken now); the winner gets the whole pot */
+  /** every logged-in, non-kicked player pays the stake (held at the start, or taken now); the winner gets the whole pot.
+   * With no winner (only bots were left), whoever walked out or was knocked out still pays; their stake just goes */
   private async settleStake(players: (GamePlayerDoc & { memberId: string })[], stake: number, record: Pick<GameRecord, 'held' | 'gameId'> = {}): Promise<number> {
     if (stake <= 0) return 0;
-    // a draw has no winner: nothing is paid in, so held stakes go back (releaseHeld) and nobody pays
-    if (!players.some((p) => p.won)) return 0;
+    const anyWinner = players.some((p) => p.won);
+    const pays = (p: GamePlayerDoc) => anyWinner || p.loser || (p.place !== null && p.place > 1);
+    // a draw has no winner and no loser: nothing is paid in, so held stakes go back (releaseHeld)
+    if (!players.some((p) => p.userId && !p.kicked && pays(p))) return 0;
     // bots have no coins, but their seats still count: a person who wins takes the stake for every seat
     let pot = stake * players.filter((p) => p.bot && !p.kicked).length;
     for (const p of players) {
-      if (!p.userId || p.kicked) continue;
+      if (!p.userId || p.kicked || !pays(p)) continue;
       // held at the start: already out of their coins, so it's only paid in (nothing if it was given back)
       if (record.gameId && record.held && Object.hasOwn(record.held, p.userId.toHexString())) {
         const paid = await this.escrow.take(p.userId, record.gameId);

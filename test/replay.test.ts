@@ -51,7 +51,7 @@ describe('replay steps', () => {
     expect(played.lines).toEqual(['Asha played one King']);
     expect(played).toMatchObject({ turnId: ravi.id, counts: [2, 2], pile: 1, claim: { playerId: asha.id, count: 1, rank: 'K', cards: [fake] } });
     // the call shows the play it turned over and who picked up
-    expect(called.lines[0]).toMatch(/^Ravi called bluff. Caught! Asha picks up 1 cards/);
+    expect(called.lines[0]).toMatch(/^Ravi called bluff. Caught! Asha picks up 1 card\b/);
     expect(called).toMatchObject({ counts: [3, 2], pile: 0, call: { callerId: ravi.id, playerId: asha.id, caught: true } });
     expect(called.claim?.cards).toEqual([fake]);
   });

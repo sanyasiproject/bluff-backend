@@ -141,6 +141,19 @@ describe.skipIf(!MONGO)('stake escrow', () => {
     }
   });
 
+  it('no winner because only bots were left: whoever walked out or was knocked out still pays; their stake just goes', async () => {
+    const [a, b, c] = [await account(), await account(), await account()];
+    const gameId = newId();
+    await hold('ESL1', gameId, [a.id, b.id, c.id]);
+    const bot = (id: string) => seat(id, '', { userId: null, bot: true });
+    // a walked out (a loser), b was knocked out earlier and left (3rd), c is a person still in a draw spot (no place): only a and b pay
+    const rec = record('ESL1', gameId, [seat('pa', a.id, { loser: true }), seat('pb', b.id, { place: 3 }), seat('pc', c.id), bot('b1'), bot('b2')], { [a.id]: 100, [b.id]: 100, [c.id]: 100 });
+    const results = await store.games.save(rec);
+    expect(results.filter((r) => r.playerId !== 'b1' && r.playerId !== 'b2').map((r) => r.change)).toEqual([-100, -100, 0]);
+    expect([await coinsOf(a.id), await coinsOf(b.id), await coinsOf(c.id)]).toEqual([900, 900, 1000]);
+    expect([await heldOf(a.id), await heldOf(b.id), await heldOf(c.id)]).toEqual([undefined, undefined, undefined]);
+  });
+
   it("anyone who can't pay: the holds already taken go back", async () => {
     const [a, b] = [await account(), await account()];
     await users().updateOne({ _id: new ObjectId(b.id) }, { $set: { coins: 50 } });

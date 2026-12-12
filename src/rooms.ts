@@ -1388,8 +1388,8 @@ export class Room {
         return [
           'bluff',
           (e.bluff
-            ? `${n(e.callerId)} called bluff. Caught! ${n(e.playerId)} picks up ${e.pileCount} cards`
-            : `${n(e.callerId)} called bluff. It was true! ${n(e.callerId)} picks up ${e.pileCount} cards`) +
+            ? `${n(e.callerId)} called bluff. Caught! ${n(e.playerId)} picks up ${e.pileCount} card${e.pileCount === 1 ? '' : 's'}`
+            : `${n(e.callerId)} called bluff. It was true! ${n(e.callerId)} picks up ${e.pileCount} card${e.pileCount === 1 ? '' : 's'}`) +
             (e.bet > 0 ? `. ${n(e.loserId)} pays ${e.bet} coins` : ''),
         ];
       case 'newRound':
@@ -1473,6 +1473,8 @@ export class Room {
         // doubles: "played two red sevens"; Force play: the card just picked
         const many = e.cards && e.cards.length > 1 ? `${e.cards.length === 2 ? 'two' : e.cards.length === 3 ? 'three' : e.cards.length} × ${rangCardName(e.card)}` : rangCardName(e.card);
         const parts = [`${n(e.playerId)} played ${many}${e.forced ? ' (picked and played)' : ''}${e.targetId ? ` and swaps hands with ${n(e.targetId)}` : ''}`];
+        // the winning card ends the game: nothing comes next
+        if (r.over) return ['play', parts.join('. ')];
         if (e.color && (e.card.value === 'wild' || e.card.value === 'wild4')) parts.push(`${rangColorName(e.color)} next`);
         if (e.rotated) parts.push('Every hand moves on');
         if (e.reversed && !e.skipped) parts.push('Play turns the other way');
@@ -1520,6 +1522,8 @@ export class Room {
     switch (e.kind) {
       case 'c7play': {
         const parts = [`${n(e.playerId)} played ${cardName(e.card)}`];
+        // the winning card ends the game: nothing comes next
+        if (c.over) return ['play', parts[0]];
         // power cards: the suit a J names, a reverse, a skip
         if (e.wish) parts.push(`Next card must be ${SUIT_WORDS[e.wish]}`);
         if (e.reversed && !e.skipped) parts.push('Play turns the other way');
