@@ -46,6 +46,11 @@ import {
   ROOM_CHAT_MAX,
   type RoomMessage,
   DEFAULT_LUDO_LOOK,
+  GAME_LOOKS,
+  botGameLook,
+  gameLookChoice,
+  type GameLookChoice,
+  type GameLooks,
   NUDGE_COOLDOWN_MS,
   REMOVE_VOTE,
   VOTE_ERROR_TEXT,
@@ -263,6 +268,7 @@ export class Room {
       games: [],
       saza: null,
       ludoLook: DEFAULT_LUDO_LOOK,
+      gameLooks: {},
       shop: account?.shop ?? NO_WEAR,
       // logged-in people start a season at Bronze 0
       rank: account ? (account.rank ?? { division: 'bronze', points: 0 }) : null,
@@ -1054,6 +1060,27 @@ export class Room {
     this.mics.delete(id);
   }
 
+  /** the game a view shows: the one on, else the lobby's pick */
+  private get viewGame(): GameKind {
+    return (this.table?.config ?? this.config).game;
+  }
+
+  /** stores a member's game:looks picks (sanitised; each game sent replaces theirs); true when their look in this room's game changed */
+  setGameLooks(id: string, looks: GameLooks): boolean {
+    const m = this.member(id);
+    const look = this.lookFor(this.viewGame);
+    const was = look ? JSON.stringify(look(m)) : '';
+    m.gameLooks = { ...m.gameLooks, ...looks };
+    return look !== null && JSON.stringify(look(m)) !== was;
+  }
+
+  /** each player's looks in a game that has them (null otherwise): bots a fixed pick, people their picks as their level allows now */
+  private lookFor(kind: GameKind): ((m: Member) => GameLookChoice) | null {
+    if (!GAME_LOOKS[kind]) return null;
+    // rooms saved before game looks have no gameLooks: the free designs
+    return (m) => (m.bot ? botGameLook(kind, m.id) : gameLookChoice(kind, m.gameLooks?.[kind], m.level ?? 1));
+  }
+
   view(meId: string): RoomView {
     // g is whichever game is on; b only while it's Bluff
     const g = this.table;
@@ -1069,6 +1096,7 @@ export class Room {
     const seatedIds = new Set(seated.map((m) => m.id));
     // staked and ranked tables: watchers see no hidden cards until the game is over (a second phone can't help a player)
     const hidden = this.strict && this.phase === 'playing';
+    const look = this.lookFor(this.viewGame);
     return {
       code: this.code,
       meId,
@@ -1099,6 +1127,7 @@ export class Room {
         away: this.isAway(m.id),
         streak: m.bot ? 0 : m.streak,
         ludoLook: m.ludoLook,
+        ...(look ? { look: look(m) } : {}),
         seatMsLeft: this.seatHeld.has(m.id) ? Math.max(0, this.seatHeld.get(m.id)! - Date.now()) : null,
       })),
       watchers: this.members

@@ -13,6 +13,8 @@ export function prepareRestored(room: Room, now = Date.now()): void {
   for (const m of room.members) {
     m.socketId = null;
     m.lastSeen = now;
+    // rooms saved before game looks: none picked yet
+    m.gameLooks ??= {};
   }
   const r = room as unknown as Record<string, unknown>;
   room.starting = false;

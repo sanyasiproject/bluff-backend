@@ -1512,6 +1512,8 @@ export interface PublicPlayer {
   streak?: number;
   /** their Ludo looks: their gotis and dice show like this for everyone; the host's board is the table's (missing from older servers) */
   ludoLook?: LudoLookChoice;
+  /** their looks in the room's current game (GAME_LOOKS; every slot filled, locked picks back to the free design); missing from older servers: use defaultGameLook */
+  look?: GameLookChoice;
   /** offline mid-game: ms left before their held seat forfeits (as of this view); null when connected or not held (missing from older servers) */
   seatMsLeft?: number | null;
 }
@@ -4087,6 +4089,99 @@ export const DEFAULT_LUDO_LOOK: LudoLookChoice = { board: 'classic', goti: 'glos
 export function ludoLookOk(kind: LudoLookKind, id: unknown, level: number): string {
   const list = LUDO_LOOKS[kind];
   return (list.find((l) => l.id === id && l.level <= level) ?? list[0]).id;
+}
+
+// ─── Game looks ("My looks"): designs for every other game, unlocked by level; each player picks what to show ───
+// Ludo and Saanp Seedhi use the Ludo looks above; Bluff, Crazy 7 and Rang use card backs and table themes.
+// keepsColour: the colour that tells players or sides apart (seat colours, black/white, X/O, teams) never changes;
+// those designs change only shape, pattern, finish, outline or emblem. Without it, colours may change too, but never
+// into a colour that means something in that game (coins, the queen, hit/miss marks, found words).
+
+/** one design, unlocked at `level` (level 1: everyone, guests and bots too) */
+export interface GameLookDef {
+  id: string;
+  name: string;
+  emoji: string;
+  level: number;
+}
+/** something a player can dress in a game; the first design is the default */
+export interface GameLookSlot {
+  slot: string;
+  name: string;
+  /** who sees it: 'mine' everyone, on my own pieces; 'turn' everyone, while it's my turn (my shot, my bomb); 'self' only me (my own card, grid or tiles) */
+  shows: 'mine' | 'turn' | 'self';
+  /** designs keep the colour that tells players apart (see above) */
+  keepsColour: boolean;
+  looks: readonly GameLookDef[];
+}
+const look = (id: string, name: string, emoji: string, level: number): GameLookDef => ({ id, name, emoji, level });
+export const GAME_LOOKS: Partial<Record<GameKind, readonly GameLookSlot[]>> = {
+  chess: [{ slot: 'pieces', name: 'Pieces', shows: 'mine', keepsColour: true, looks: [look('classic', 'Classic', '♟️', 1), look('carved', 'Carved', '🪵', 4), look('marble', 'Marble', '🏛️', 9), look('royal', 'Shahi', '👑', 16)] }],
+  goti: [{ slot: 'pieces', name: 'Gotis', shows: 'mine', keepsColour: true, looks: [look('classic', 'Classic', '⚫', 1), look('ringed', 'Ringed', '⭕', 3), look('gem', 'Gem', '💎', 8), look('crown', 'Raja', '👑', 15)] }],
+  nava: [{ slot: 'gotis', name: 'Gotis', shows: 'mine', keepsColour: true, looks: [look('classic', 'Classic', '⚪', 1), look('pebble', 'Pebble', '🪨', 3), look('shell', 'Seep', '🐚', 8), look('gem', 'Gem', '💎', 15)] }],
+  sikka: [{ slot: 'coin', name: 'Coins', shows: 'mine', keepsColour: true, looks: [look('plain', 'Plain', '🪙', 1), look('anna', 'Anna', '🏵️', 4), look('star', 'Star', '⭐', 9), look('mohur', 'Mohur', '👑', 16)] }],
+  gomoku: [{ slot: 'stones', name: 'Stones', shows: 'mine', keepsColour: true, looks: [look('smooth', 'Smooth', '⚫', 1), look('glass', 'Glass', '🔮', 4), look('pebble', 'River pebble', '🪨', 9), look('pearl', 'Pearl', '🦪', 16)] }],
+  uttt: [{ slot: 'marks', name: 'Marks', shows: 'mine', keepsColour: true, looks: [look('clean', 'Clean', '✏️', 1), look('brush', 'Brush', '🖌️', 3), look('crayon', 'Crayon', '🖍️', 8), look('neon', 'Neon', '💡', 14)] }],
+  kanche: [{ slot: 'marbles', name: 'Marbles', shows: 'mine', keepsColour: true, looks: [look('glass', 'Glass', '🔮', 1), look('swirl', 'Swirl', '🌀', 4), look('cat', "Cat's eye", '👁️', 9), look('galaxy', 'Galaxy', '🌌', 16)] }],
+  rasta: [{ slot: 'pawn', name: 'Pawn', shows: 'mine', keepsColour: true, looks: [look('classic', 'Classic', '♟️', 1), look('scooter', 'Scooter', '🛵', 4), look('truck', 'Truck', '🚚', 9), look('jeep', 'Jeep', '🚙', 15)] }],
+  tapu: [{ slot: 'pawn', name: 'Pawn', shows: 'mine', keepsColour: true, looks: [look('classic', 'Classic', '♟️', 1), look('boat', 'Naav', '⛵', 4), look('turtle', 'Kachhua', '🐢', 9), look('crown', 'Raja', '👑', 15)] }],
+  colorwar: [{ slot: 'dots', name: 'Dots', shows: 'mine', keepsColour: true, looks: [look('classic', 'Classic', '🔴', 1), look('bubble', 'Bubble', '🫧', 3), look('star', 'Star', '⭐', 8), look('heart', 'Dil', '❤️', 14)] }],
+  dots: [{ slot: 'boxes', name: 'Boxes', shows: 'mine', keepsColour: true, looks: [look('solid', 'Solid', '⬛', 1), look('stripes', 'Stripes', '🦓', 3), look('polka', 'Polka', '🔵', 8), look('checks', 'Checks', '🏁', 14)] }],
+  spikes: [{ slot: 'player', name: 'Player', shows: 'mine', keepsColour: true, looks: [look('classic', 'Classic', '🙂', 1), look('cat', 'Billi', '🐱', 4), look('robot', 'Robot', '🤖', 9), look('king', 'Raja', '👑', 16)] }],
+  sprint: [
+    { slot: 'car', name: 'Car', shows: 'mine', keepsColour: true, looks: [look('hatch', 'Hatchback', '🚗', 1), look('sedan', 'Sedan', '🚘', 4), look('jeep', 'Jeep', '🚙', 9), look('sports', 'Sports', '🏎️', 15)] },
+    { slot: 'decal', name: 'Stickers', shows: 'mine', keepsColour: true, looks: [look('plain', 'Plain', '⬜', 1), look('stripes', 'Racing stripes', '🏁', 3), look('flames', 'Flames', '🔥', 8), look('stars', 'Stars', '⭐', 13)] },
+  ],
+  fruit: [{ slot: 'sword', name: 'Sword', shows: 'mine', keepsColour: true, looks: [look('katana', 'Classic', '🗡️', 1), look('talwar', 'Talwar', '⚔️', 4), look('bijli', 'Bijli', '⚡', 9), look('gold', 'Sona', '✨', 16)] }],
+  darts: [{ slot: 'flights', name: 'Dart flights', shows: 'mine', keepsColour: true, looks: [look('standard', 'Standard', '🎯', 1), look('kite', 'Kite', '🪁', 3), look('heart', 'Dil', '💘', 8), look('feather', 'Feather', '🪶', 14)] }],
+  carrom: [{ slot: 'striker', name: 'Striker', shows: 'turn', keepsColour: false, looks: [look('classic', 'Classic', '⚪', 1), look('wood', 'Sheesham', '🪵', 3), look('steel', 'Steel', '⚙️', 8), look('galaxy', 'Galaxy', '🌌', 15)] }],
+  bomb: [{ slot: 'bomb', name: 'Bomb', shows: 'turn', keepsColour: false, looks: [look('classic', 'Classic', '💣', 1), look('patakha', 'Patakha', '🧨', 4), look('nariyal', 'Nariyal', '🥥', 9), look('robo', 'Robo bomb', '🤖', 15)] }],
+  seabattle: [{ slot: 'ships', name: 'Ships', shows: 'mine', keepsColour: false, looks: [look('navy', 'Navy grey', '⚓', 1), look('wood', 'Wooden', '🪵', 4), look('pirate', 'Pirate', '🏴‍☠️', 9), look('royal', 'Shahi', '👑', 16)] }],
+  rmcs: [{ slot: 'chit', name: 'Chit', shows: 'mine', keepsColour: false, looks: [look('paper', 'Plain paper', '📄', 1), look('notebook', 'Notebook', '📓', 3), look('parchment', 'Parchment', '📜', 8), look('lifafa', 'Lifafa', '✉️', 14)] }],
+  bingo: [{ slot: 'marker', name: 'Marker', shows: 'self', keepsColour: false, looks: [look('ink', 'Ink', '🖊️', 1), look('star', 'Star', '⭐', 3), look('heart', 'Dil', '💖', 8), look('fire', 'Aag', '🔥', 14)] }],
+  ank: [{ slot: 'tiles', name: 'Number tiles', shows: 'self', keepsColour: false, looks: [look('classic', 'Classic', '🔢', 1), look('wood', 'Wooden', '🪵', 3), look('slate', 'Slate', '🪨', 8), look('gold', 'Sona', '✨', 14)] }],
+  wordhunt: [{ slot: 'tiles', name: 'Letter tiles', shows: 'self', keepsColour: false, looks: [look('classic', 'Classic', '🔤', 1), look('wood', 'Wooden', '🪵', 3), look('kagaz', 'Kagaz', '📄', 8), look('neon', 'Neon', '💡', 14)] }],
+};
+
+/** a player's picks for one game: slot → design id */
+export type GameLookChoice = Record<string, string>;
+/** a player's picks for any number of games (sent as `game:looks`) */
+export type GameLooks = Partial<Record<GameKind, GameLookChoice>>;
+
+/** a design id kept only when it exists and the level unlocks it, else the slot's first (free) one; '' for an unknown slot */
+export function gameLookOk(kind: GameKind, slot: string, id: unknown, level: number): string {
+  const s = GAME_LOOKS[kind]?.find((x) => x.slot === slot);
+  if (!s) return '';
+  return (s.looks.find((l) => l.id === id && l.level <= level) ?? s.looks[0]).id;
+}
+/** every slot of a game filled from a player's picks (unknown slots dropped, locked designs back to the free one); {} for a game without looks */
+export function gameLookChoice(kind: GameKind, picks: unknown, level: number): GameLookChoice {
+  const raw = picks && typeof picks === 'object' ? (picks as Record<string, unknown>) : {};
+  const out: GameLookChoice = {};
+  for (const s of GAME_LOOKS[kind] ?? []) out[s.slot] = gameLookOk(kind, s.slot, raw[s.slot], level);
+  return out;
+}
+/** the default look of a game (every slot's free design) */
+export const defaultGameLook = (kind: GameKind): GameLookChoice => gameLookChoice(kind, null, 1);
+/** bots dress up too: a fixed pick per bot and slot among designs up to `BOT_LOOK_LEVEL`, so tables show what can be unlocked */
+export const BOT_LOOK_LEVEL = 9;
+export function botGameLook(kind: GameKind, botId: string): GameLookChoice {
+  const out: GameLookChoice = {};
+  for (const s of GAME_LOOKS[kind] ?? []) {
+    const open = s.looks.filter((l) => l.level <= BOT_LOOK_LEVEL);
+    let h = 0;
+    for (const ch of `${botId}:${s.slot}`) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    out[s.slot] = open[h % open.length].id;
+  }
+  return out;
+}
+/** the designs a level-up from `from` to `to` unlocks, game by game (for the "New look unlocked" pop-up) */
+export function gameLooksUnlocked(from: number, to: number): { kind: GameKind; slot: string; look: GameLookDef }[] {
+  const out: { kind: GameKind; slot: string; look: GameLookDef }[] = [];
+  for (const [kind, slots] of Object.entries(GAME_LOOKS) as [GameKind, readonly GameLookSlot[]][]) {
+    for (const s of slots) for (const l of s.looks) if (l.level > from && l.level <= to) out.push({ kind, slot: s.slot, look: l });
+  }
+  return out;
 }
 
 // ─── Saanp Seedhi (snakes and ladders) ───────────────────────────────────────────────────

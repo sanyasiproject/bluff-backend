@@ -38,7 +38,7 @@ import {
   CUPS,
   type CupSettings,
 } from './types.js';
-import { DM_MAX_LENGTH } from './types.js';
+import { DM_MAX_LENGTH, GAME_LOOKS, type GameLookChoice, type GameLooks } from './types.js';
 
 export type Payload = Record<string, unknown>;
 
@@ -159,6 +159,28 @@ export function parsePushSubscription(p: Payload): { endpoint: string; p256dh: s
   const auth = key(keys.auth);
   if (!p256dh || !auth) throw new GameError('Invalid notification settings');
   return { endpoint: parsePushEndpoint(p.endpoint), p256dh, auth };
+}
+
+/** the longest design id kept from game:looks */
+export const GAME_LOOK_ID_MAX = 24;
+
+/** game:looks picks: games with looks only, known slots only, short strings only (designs and levels are checked when shown) */
+export function parseGameLooks(value: unknown): GameLooks {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new GameError('Invalid looks');
+  const raw = value as Payload;
+  const out: GameLooks = {};
+  // only the games and slots we know are read, so a huge payload costs nothing
+  for (const [kind, slots] of Object.entries(GAME_LOOKS) as [GameKind, NonNullable<(typeof GAME_LOOKS)[GameKind]>][]) {
+    const picks = raw[kind];
+    if (!picks || typeof picks !== 'object' || Array.isArray(picks)) continue;
+    const choice: GameLookChoice = {};
+    for (const { slot } of slots) {
+      const id = (picks as Payload)[slot];
+      if (typeof id === 'string' && id.length > 0 && id.length <= GAME_LOOK_ID_MAX) choice[slot] = id;
+    }
+    out[kind] = choice;
+  }
+  return out;
 }
 
 /** one of the saza badges */

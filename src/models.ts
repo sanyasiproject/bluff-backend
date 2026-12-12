@@ -1,7 +1,7 @@
 import type { Switches } from './switches.js';
 import type { GameStatsService } from './services/gameStats.js';
 import type { ChessFinish, ChessSettlement } from './services/chess.js';
-import type { Award, Card, ChessPerf, ChessRatingBadge, CoinResult, GameConfig, GameReplay, InviteEvent, LifetimeStats, LudoLookChoice, PlayReveal, Rank, RankDivisionId, SazaBadge, ShopLookKind } from './types.js';
+import type { Award, Card, ChessPerf, ChessRatingBadge, CoinResult, GameConfig, GameLooks, GameReplay, InviteEvent, LifetimeStats, LudoLookChoice, PlayReveal, Rank, RankDivisionId, SazaBadge, ShopLookKind } from './types.js';
 import type { BetResult, Habits, PlayerStats } from './tableTypes.js';
 // game-facing shapes live in tableTypes.ts (pure, shared with the apps' offline rules)
 export type { Habits, BetResult, PlayerStats, TableGame, GameEvent, GomokuEvent, UtttEvent, WordHuntEvent, CarromGameEvent, BombEvent, SeaEvent, ChessEvent, FruitEvent, SpikesEvent, SnakesEvent, DartsEvent, DotsEvent, ColorWarEvent, RmcsEvent, LudoEvent, MissionCounts } from './tableTypes.js';
@@ -59,6 +59,8 @@ export interface Member {
   games: string[];
   /** Ludo looks they picked on their phone (ludo:look); their gotis and dice show like this for everyone */
   ludoLook: LudoLookChoice;
+  /** their picks for every other game with looks (game:looks, sanitised); resolved against their level when a view is made */
+  gameLooks: GameLooks;
   /** Bluff's saza badge in this room: the last player wears it until they win a game here */
   saza: SazaBadge | null;
   /** shop looks they rent, each with the time it runs out (read at join and when they buy or switch) */

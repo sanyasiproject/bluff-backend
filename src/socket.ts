@@ -88,6 +88,7 @@ import {
   parseTargetId,
   parseShield,
   parseRtcSignal,
+  parseGameLooks,
   parseSaza,
   parseSlot,
   parseThrow,
@@ -1207,6 +1208,12 @@ export function registerHandlers(
       if (was.board === next.board && was.goti === next.goti && was.dice === next.dice) return;
       member.ludoLook = next;
       broadcast(room);
+    });
+
+    // looks picked on the phone for every game with looks (watchers too); shown in the room's game as their level allows, so only a change there is sent
+    on('game:looks', (p) => {
+      const { room, member } = current();
+      if (room.setGameLooks(member.id, parseGameLooks(p))) broadcast(room);
     });
 
     // host locks the room with a 4-digit PIN, changes it, or unlocks it (pin null)
