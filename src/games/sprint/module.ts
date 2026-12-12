@@ -5,13 +5,14 @@ import { SPRINT_HZ, SPRINT_LANES, type AnnounceKind, type SprintMoveInput } from
 import type { GameModule } from '../module.js';
 import { SprintGame, type SprintTally } from './game.js';
 
-/** a game:move payload's Sadak Sprint part: { type: 'input', tick, lane, boost }; tick a whole number ≥ 0, lane 0..2 */
+/** a game:move payload's Sadak Sprint part: { type: 'input', tick, lane, boost, gas, use }; tick a whole number ≥ 0, lane 0..2, the rest booleans */
 export function parseSprintMove(raw: unknown): SprintMoveInput {
   const p = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const { tick, lane, boost } = p;
+  const { tick, lane, boost, gas, use } = p;
   const tickOk = typeof tick === 'number' && Number.isSafeInteger(tick) && tick >= 0;
   const laneOk = typeof lane === 'number' && Number.isInteger(lane) && lane >= 0 && lane < SPRINT_LANES;
-  if (p.type === 'input' && tickOk && laneOk && typeof boost === 'boolean') return { type: 'input', tick, lane, boost };
+  const flagsOk = typeof boost === 'boolean' && typeof gas === 'boolean' && typeof use === 'boolean';
+  if (p.type === 'input' && tickOk && laneOk && flagsOk) return { type: 'input', tick, lane, boost, gas, use };
   throw new GameError('Invalid move');
 }
 
@@ -44,7 +45,7 @@ export const sprintModule: GameModule<SprintGame> = {
   view: (g) => ({ kind: 'sprint', sprint: g.view() }),
   move(g, playerId, raw) {
     const m = parseSprintMove(raw);
-    return g.input(playerId, m.tick, m.lane, m.boost);
+    return g.input(playerId, m.tick, m.lane, m.boost, m.gas, m.use);
   },
   describe,
   // the green light, then a step every 200 ms (bots, finishes, the end); never quiet, so the ghosts move on every phone
@@ -54,10 +55,10 @@ export const sprintModule: GameModule<SprintGame> = {
   },
   clock: () => null,
   // nobody has a turn, so this is only a fallback: bots drive through auto()
-  botMove: (g, id) => ({ type: 'input', tick: g.tick, lane: g.car(id).lane, boost: false }),
+  botMove: (g, id) => ({ type: 'input', tick: g.tick, lane: g.car(id).lane, boost: false, gas: false, use: false }),
   turnKey: (g) => `${g.stepSeq}`,
   inPlay: (g, id) => g.inPlay(id),
-  // inputs come only when the lane or nitro changes, with room to spare
+  // inputs come only when the lane, Nitro or Gas changes or Power is pressed, with room to spare
   moveRate: 120,
   // inputs go out with the next view, at most every 100 ms
   live: { ms: SPRINT_PUSH_MS, is: (e) => e.kind === 'sprint' && e.ev.type === 'input' },

@@ -353,20 +353,36 @@ handshake; a game won't start while a seated person's app lacks it ("must update
 
 ### Sadak Sprint (`config.game: 'sprint'`, `src/games/sprint/`)
 
-- A ghost race: 2–4 players drive the same 3-lane road at once and never touch (the others show as ghosts). `opts.length` short /
-  normal / long (`SPRINT_LENGTHS` 1.4 / 2 / 2.8 km), `opts.traffic` normal / heavy. The road is `sprintTrack(seed, length,
-  traffic === 'heavy')` from the view's `seed` (the game's random, built once): rows of 1–2 obstacles (cone, pit, oil; never all 3
-  lanes, two only with 24 m of room before), nitro cans in free lanes, a clear start and finish.
+- A ghost race: 2–4 players drive the same straight 3-lane road at once and never touch (the others show as ghosts). `opts.mode`
+  (Race) normal / powers, `opts.length` short / normal / long (`SPRINT_LENGTHS` 1.4 / 2 / 2.8 km), `opts.traffic` normal / heavy.
+  The road is `sprintTrack(seed, length, traffic === 'heavy', mode === 'powers')` from the view's `seed` (the game's random, built
+  once): rows of 1–2 obstacles (cone, pit, oil; never all 3 lanes, two only with 24 m of room before), power cans in free lanes
+  (Super powers only), a clear start and finish. Cars start on a grid across the lanes by seat (`sprintStartLane`: 2 cars in
+  lanes 0 and 2, 3 one a lane, 4 with two in the middle; `view.start`), each from `sprintStartCar(lane, mode)`.
+- Two race types (`opts.mode`, `view.mode`; default `'normal'`). Normal: just dodging, no cans on the road and every tank starts
+  empty (fuel 0), so holding Nitro does nothing. Super powers: tanks start at `SPRINT_FUEL_START` 30, and a can sits in a free
+  lane of 20 % of one-obstacle rows and 45 % of two-obstacle rows (3 in 9 Nitro, 2 in 9 each of the rest; `cans` counts those
+  driven over). Nitro adds 40 fuel at once (100 at most). Shield, Jump and Turbo are kept in `car.power` (one at a time: the
+  newest replaces the one held) and used with the Power button: Shield (`car.shield`, `SPRINT_SHIELD_STEPS` 80 = 4 s) takes the
+  next obstacle in that time with no slowdown or spin and is gone; Jump (`car.jump`, `SPRINT_JUMP_STEPS` 20 = 1 s) flies over
+  every item, cans too; Turbo (`car.turbo`, `SPRINT_TURBO_STEPS` 40 = 2 s) is top speed without fuel (held Nitro burns none
+  meanwhile). Each counts the steps left after the step it was used on (which it also covers). Power with nothing kept does
+  nothing.
+- Speeds in cm a step (× 0.72 = km/h): cruising by itself `SPRINT_CRUISE` 160 (115), with Gas held `SPRINT_GAS` 200 (144), with
+  Nitro (burns 2 fuel a step) or Turbo `SPRINT_BOOST` 240 (173), changing 4 a step. A hit keeps 30 % (cone), 20 % (pit) or 40 %
+  (oil) of the speed and takes the steering for 4, 8 or 20 steps; while spinning nothing works (no Gas, Nitro or Turbo).
 - One simulation for everyone, in `types.ts` (`sprintStep`, `sprintRun`, integers only): each phone drives its own car on it and
   the server replays every car from its inputs, so the server's numbers are the truth. 20 steps a second (`SPRINT_HZ`) from
   `startsAt`; the server's step is `sprintTickAt(startsAt, now)` and never goes back. `phase: 'countdown'` for 3 s
   (`SPRINT_COUNTDOWN_MS`), then `'race'`, then `'over'`.
-- Move `{ type: 'input', tick, lane, boost }` (tick a whole number ≥ 0, lane 0–2, boost true/false, else "Invalid move"), sent when
-  the lane wanted or nitro changes. The tick is clamped into [max(the car's last input tick, server step − `SPRINT_BACKDATE` 20),
-  server step]: never in the future, never before an earlier input, never more than 1 s back; one on the same step as the last
-  replaces it. In the countdown inputs count from step 0. Errors: "You're not in this race" (not seated, left or removed),
-  "You've already finished" (finish settled), "The race is over". Each car is cached at the last worked-out step and at a step no
-  input can reach back to (≤ server step − 20), so a late input replays only a few dozen steps.
+- Move `{ type: 'input', tick, lane, boost, gas, use }` (tick a whole number ≥ 0, lane 0–2, boost, gas and use true/false, else
+  "Invalid move"), sent when the lane wanted, Nitro or Gas changes, and with `use: true` when Power is pressed (a press counts on
+  its own step only, so a replay from a later cached car never presses again). The tick is clamped into [max(the car's last input
+  tick, server step − `SPRINT_BACKDATE` 20), server step]: never in the future, never before an earlier input, never more than 1 s
+  back; one on the same step as the last replaces it, keeping a press (`use` = old or new). In the countdown inputs count from
+  step 0. Errors: "You're not in this race" (not seated, left or removed), "You've already finished" (finish settled), "The race
+  is over". Each car is cached at the last worked-out step and at a step no input can reach back to (≤ server step − 20), so a
+  late input replays only a few dozen steps.
 - Timed steps through `auto()` (never quiet): the green light at `startsAt`, then every 200 ms (`SPRINT_STEP_MS`) the cars are
   worked out to the server step, bots choose, finishes settle and the end is checked, and views go out, so the ghosts move about 5
   times a second (inputs also push, coalesced). A finish settles once the server step is more than 20 past it (no later input can
@@ -375,22 +391,29 @@ handshake; a game won't start while a seated person's app lacks it ("must update
   hard cap (`SPRINT_CAP` 2.5 × the steps a cruising car needs): finishers by finish step (a finish not yet settled counts as it
   is), then the rest by distance `d` (equal shares). Place 1 wins (shared).
 - View (`SprintView`): `cars` (every seat's car at `tick`, `SprintCar` without `next`; a leaver's car stays where it stopped),
-  `places`, `endsAt`, `now`, `seed`, `length`, `traffic`, `startsAt`, `tick`, `phase`. Nothing is hidden (no watch view).
+  `start` (each car's grid lane: replays start from `sprintStartCar(start[id], mode)`), `places`, `endsAt`, `now`, `mode`, `seed`,
+  `length`, `traffic`, `startsAt`, `tick`, `phase`. Nothing is hidden (no watch view).
 - Leaving mid-race (also with a finish not yet settled) is a forfeit: the car stops, it's left out of `places`, the player ranks
   after everyone still in (a later leaver higher) and pays; a settled finish stands when its driver leaves. One player left after a
   walk-out wins at once; a kick that leaves one stops the race (no coins). No person left racing (all home or gone): everyone still
   on the road is placed by distance at once.
 - Bots (`brain.ts`, by `config.botLevel`) choose every 200 ms from the server's own car, with inputs dated at the server step
-  (never back): every 3-part lane plan (27) is driven ahead with `sprintStep`, scored by distance, −20 m a hit and a can's worth.
-  Normal looks 14 steps ahead, notices 25 % of rows too late (2.5 m away) and has nitro on at random; Hard 22 steps, 10 %, nitro
-  unless it costs a hit; Expert 32 steps, 3 %, nitro only on clear road. Alone on 200 normal roads: Expert 55.7 s, Hard 57.1 s,
-  Normal 61.6 s; a careful person model (250 ms to react, 300 ms between choices, 8 % of rows missed) 56.8 s.
-- Counters `stats.perGame.sprint.hits` (obstacles hit) and `cans` (nitro cans picked up). Announcer: "Go! 🏎️", "Asha finishes 1st!
-  🏁 (41.20 s)" (the time from the finish step, to the hundredth, since steps are 0.05 s), "Time's up! The rest are placed by distance", "Game over. Asha wins 🎉" / "… share
-  the win 🎉" / "Game stopped, not enough players left. No coins moved".
-- A server restart in the countdown or mid-race starts the race again: every car back on the line of the same road, inputs and
-  places cleared, a full countdown from the resume (the phones' own cars ran on through the downtime, so carrying on would mean
-  rewinding them).
+  (never back; a Power press always goes in, otherwise only a change): every 3-part lane plan (27) is driven ahead with
+  `sprintStep`, scored by distance, −20 m a hit, a can's worth, and +10 m for a Shield still on (not spent on a row it could
+  dodge). Gas first, then Power, then Nitro on top, each by habit: sloppy at random, even unless it costs a hit, clear only on
+  clear road; Shield and Jump (unless sloppy) only when a hit ahead can't be dodged any other way, Turbo not while spinning or on.
+  Normal looks 14 steps ahead, notices 25 % of rows too late (2.5 m away), Gas 80 % of the time, Nitro 60 %, presses a kept power
+  30 % of looks; Hard 22 steps, 10 %, everything unless it costs a hit; Expert 32 steps, 3 %, Gas unless it costs a hit, Nitro and
+  Turbo only on clear road. Alone on 200 normal roads, Normal race: Expert 51.8 s, Hard 53.1 s, Normal 57.0 s, a careful person
+  model (250 ms to react, 300 ms between choices, 8 % of rows missed, Gas and Power unless they cost a hit, Nitro on clear road)
+  52.8 s; Super powers: Expert 49.0 s, Hard 50.1 s, Normal 53.9 s, the person 50.0 s.
+- Counters `stats.perGame.sprint.hits` (obstacles hit; a Shield's knock isn't one) and `cans` (power cans picked up, any kind).
+  Announcer: "Go! 🏎️", "Asha finishes 1st! 🏁 (41.20 s)" (the time from the finish step, to the hundredth, since steps are 0.05 s),
+  "Time's up! The rest are placed by distance", "Game over. Asha wins 🎉" / "… share the win 🎉" / "Game stopped, not enough players
+  left. No coins moved".
+- A server restart in the countdown or mid-race starts the race again: every car back on the line of the same road and race type,
+  inputs and places cleared, a full countdown from the resume (the phones' own cars ran on through the downtime, so carrying on
+  would mean rewinding them).
 
 ### Sikka Line (`config.game: 'sikka'`, `src/games/sikka/`)
 
@@ -745,7 +768,7 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 | `game:move` (Tapu) | `{ kind: 'tapu', move: { type: 'move', to } }` (a cell in `TapuView.steps`), `{ type: 'sink', at }` (a tile with no piece; ends the turn), `{ type: 'turn', to, sink }` (both at once, checked in that order; nothing changes if either is wrong). Errors: "You can't step there", "Sink a tile first" (a step during the sink step), "Step first" (a sink before the step), "Sink an empty tile" |
 | `game:move` (Navakankari) | `{ kind: 'nava', move: { type: 'place', to } }` (placing), `{ type: 'move', from, to }` (sliding or flying), `{ type: 'remove', at }` (after a line of three), `{ type: 'resign' }` (any time). Errors: "Place on an empty point", "Place all your gotis first", "Placing is over", "Move one of your gotis to an empty point next to it" (flying: "Move one of your gotis to an empty point"), "Take one of their gotis first", "That goti is in a line of three. Take another", "Pick one of their gotis" |
 | game:move (Rasta Rok) | `{ kind: 'rasta', move: { type: 'step', to } }` (a cell from `RastaView.steps`; "You can't step there") or `{ type: 'wall', r, c, o }` (`o` `'h'` / `'v'`; "No walls left", "That wall doesn't fit there", "That wall would shut someone in") |
-| `game:move` (Sadak Sprint) | `{ kind: 'sprint', move: { type: 'input', tick, lane, boost } }` (my controls from race step `tick` on; clamped to the server step, at most `SPRINT_BACKDATE` back and never before my last input; "Invalid move", "You're not in this race", "You've already finished", "The race is over"). Counts against `moveRate` 120 per 10 s |
+| `game:move` (Sadak Sprint) | `{ kind: 'sprint', move: { type: 'input', tick, lane, boost, gas, use } }` (my controls from race step `tick` on, `use: true` presses Power on that step; clamped to the server step, at most `SPRINT_BACKDATE` back and never before my last input; "Invalid move", "You're not in this race", "You've already finished", "The race is over"). Counts against `moveRate` 120 per 10 s |
 | `chat:send` | `{ kind: 'reaction' \| 'message', index, on? }` (`on: 'pile'`, reactions only, while a game is on: the emoji lands on the last play instead of floating up; a Quick Chat line also goes into the room's chat list) |
 | `room:say` | `{ text }` (1–`ROOM_CHAT_LENGTH` 200 characters, one line): a typed line for everyone in the room, sent to all as `room:msg` (blocked words as `***`, kept that way) |
 | `room:messages` | → `{ messages }`: the room's chat list, oldest first (last `ROOM_CHAT_MAX` 500 lines, kept in memory only and gone when the room closes) |

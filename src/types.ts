@@ -675,7 +675,7 @@ export const FRUIT_CHAT: ChatSet = spokenSet(
 export const SPRINT_CHAT: ChatSet = spokenSet(
   ['🏎️', '💨', '🛢️', '🚧', '😱', '😂', '🏁', '👏'],
   [
-    ['Nitro on! 💨', 'नाइट्रो चालू!', 'excited'],
+    ['Full speed! 💨', 'पूरी रफ़्तार!', 'excited'],
     ['Raasta chhodo! 🏎️', 'रास्ता छोड़ो!', 'cheeky'],
     ['Tel pe phisal gaya 🛢️', 'तेल पे फिसल गया!', 'sad'],
     ['Gaddha dikha nahi 😭', 'गड्ढा दिखा नहीं!', 'sad'],
@@ -683,7 +683,7 @@ export const SPRINT_CHAT: ChatSet = spokenSet(
     ['Pakad ke dikhao! 😎', 'पकड़ के दिखाओ!', 'cheeky'],
     ['Bas thoda aur! 🏁', 'बस थोड़ा और!', 'excited'],
     ['Kya race thi! 🔥', 'क्या रेस थी!', 'happy'],
-    ['Nitro bacha ke rakho ⛽', 'नाइट्रो बचा के रखो!', 'calm'],
+    ['Power bacha ke rakho ⚡', 'पावर बचा के रखो!', 'calm'],
     ['Lane badlo! ↕️', 'लेन बदलो!', 'excited'],
     ['Main aage hoon! 😎', 'मैं आगे हूँ!', 'cheeky'],
     ['Peeche se aa raha hoon 👀', 'पीछे से आ रहा हूँ!', 'cheeky'],
@@ -3769,9 +3769,10 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'size', label: 'Arena', default: 8, choices: [{ value: 5, label: '5 × 5' }, { value: 6, label: '6 × 6' }, { value: 8, label: '8 × 8' }, { value: 10, label: '10 × 10' }] },
       { id: 'speed', label: 'Speed', default: 'normal', choices: [{ value: 'normal', label: 'Normal', hint: '3 second warnings to start' }, { value: 'fast', label: 'Fast', hint: '2 second warnings to start' }] },
     ] },
-  { kind: 'sprint', name: 'Sadak Sprint', emoji: '🏎️', tagline: 'Dodge, boost and race to the line', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ffb300', '#e53935'],
+  { kind: 'sprint', name: 'Sadak Sprint', emoji: '🏎️', tagline: 'Three lanes, one finish line. Dodge and race', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ffb300', '#e53935'],
     options: [
-      { id: 'length', label: 'Race', default: 'normal', choices: [{ value: 'short', label: 'Short', hint: 'About 45 seconds' }, { value: 'normal', label: 'Normal', hint: 'About a minute' }, { value: 'long', label: 'Long', hint: 'About 90 seconds' }] },
+      { id: 'mode', label: 'Race', default: 'normal', choices: [{ value: 'normal', label: 'Normal', hint: 'Just dodge: no cans, no Nitro' }, { value: 'powers', label: 'Super powers', hint: 'Cans give Shield, Jump, Turbo or Nitro' }] },
+      { id: 'length', label: 'Length', default: 'normal', choices: [{ value: 'short', label: 'Short', hint: 'About 45 seconds' }, { value: 'normal', label: 'Normal', hint: 'About a minute' }, { value: 'long', label: 'Long', hint: 'About 90 seconds' }] },
       { id: 'traffic', label: 'Road', default: 'normal', choices: [{ value: 'normal', label: 'Normal' }, { value: 'heavy', label: 'Busy', hint: 'More cones, oil and potholes' }] },
     ] },
   { kind: 'fruit', name: 'Fruit Slice Duel', emoji: '🍉', tagline: 'Fastest sword takes the fruit. Never cut the magnet!', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ff5252', '#00c853'],
@@ -4448,9 +4449,10 @@ export const SPRINT_HZ = 20;
 export const SPRINT_LANES = 3;
 /** distances in centimetres; a car is this long and its front is at d */
 export const SPRINT_CAR = 420;
-/** speeds in cm per step: cruising, with nitro, and how fast they change */
+/** speeds in cm per step (× 0.72 = km/h): cruising by itself (115), with Gas held (144), with Nitro or Turbo (173), and how fast they change */
 export const SPRINT_CRUISE = 160;
-export const SPRINT_BOOST = 230;
+export const SPRINT_GAS = 200;
+export const SPRINT_BOOST = 240;
 export const SPRINT_ACCEL = 4;
 export const SPRINT_DECEL = 4;
 /** lanes are 100 apart sideways; a lane change moves this much a step */
@@ -4469,7 +4471,21 @@ export const SPRINT_GRACE_MS = 15_000;
 /** the countdown before the lights go green (ms) */
 export const SPRINT_COUNTDOWN_MS = 3_000;
 
-export type SprintItemKind = 'cone' | 'oil' | 'pit' | 'nitro';
+/** Normal: obstacles only, no cans and no Nitro; Super powers: cans give a power the moment you drive over one */
+export type SprintMode = 'normal' | 'powers';
+export type SprintObstacle = 'cone' | 'oil' | 'pit';
+/** a can: Nitro fills the tank at once; Shield, Jump and Turbo are kept (one at a time, the newest) and used with the Power button:
+ * Shield stops the next obstacle within a few seconds, Jump flies over everything for a moment, Turbo is free top speed */
+export type SprintPower = 'nitro' | 'shield' | 'jump' | 'turbo';
+export type SprintItemKind = SprintObstacle | SprintPower;
+export const SPRINT_POWERS: readonly SprintPower[] = ['nitro', 'shield', 'jump', 'turbo'];
+export const isSprintPower = (k: SprintItemKind): k is SprintPower => (SPRINT_POWERS as readonly string[]).includes(k);
+/** once used: Jump lasts this many steps (1 s), Turbo this many (2 s), a Shield waits this long (4 s) for an obstacle */
+export const SPRINT_JUMP_STEPS = 20;
+export const SPRINT_TURBO_STEPS = 40;
+export const SPRINT_SHIELD_STEPS = 80;
+/** the powers kept for the Power button (Nitro fills the tank at once) */
+export type SprintHeld = Exclude<SprintPower, 'nitro'>;
 /** something on the road: its lane and where it starts (cm); every item is SPRINT_ITEM long */
 export interface SprintItem {
   at: number;
@@ -4478,7 +4494,7 @@ export interface SprintItem {
 }
 export const SPRINT_ITEM = 160;
 /** what hitting each obstacle does: speed kept (tenths) and steps with no steering */
-export const SPRINT_HIT: Record<Exclude<SprintItemKind, 'nitro'>, { keep: number; spin: number }> = {
+export const SPRINT_HIT: Record<SprintObstacle, { keep: number; spin: number }> = {
   cone: { keep: 3, spin: 4 },
   pit: { keep: 2, spin: 8 },
   oil: { keep: 4, spin: 20 },
@@ -4497,11 +4513,12 @@ function sprintRand(seed: number): () => number {
   };
 }
 
-/** the road from the race's seed: rows of obstacles (never all lanes), nitro cans in free lanes, a clear start and finish */
-export function sprintTrack(seed: number, length: number, heavy: boolean): SprintItem[] {
+/** the road from the race's seed: rows of obstacles (never all lanes), power cans in free lanes (Super powers only), a clear start and finish */
+export function sprintTrack(seed: number, length: number, heavy: boolean, powers = false): SprintItem[] {
   const r = sprintRand(seed);
   const items: SprintItem[] = [];
-  const kinds: Exclude<SprintItemKind, 'nitro'>[] = ['cone', 'cone', 'cone', 'pit', 'pit', 'oil', 'oil'];
+  const kinds: SprintObstacle[] = ['cone', 'cone', 'cone', 'pit', 'pit', 'oil', 'oil'];
+  const cans: SprintPower[] = ['nitro', 'nitro', 'nitro', 'shield', 'shield', 'jump', 'jump', 'turbo', 'turbo'];
   let at = 3_500;
   let lastRow = -10_000;
   while (at < length - 2_000) {
@@ -4511,7 +4528,7 @@ export function sprintTrack(seed: number, length: number, heavy: boolean): Sprin
     const taken: number[] = [];
     for (let k = 0; k < (two ? 2 : 1); k++) taken.push(lanes.splice(r() % lanes.length, 1)[0]);
     for (const lane of taken) items.push({ at, lane, kind: kinds[r() % kinds.length] });
-    if (r() % 100 < (two ? 45 : 20)) items.push({ at, lane: lanes[r() % lanes.length], kind: 'nitro' });
+    if (powers && r() % 100 < (two ? 45 : 20)) items.push({ at, lane: lanes[r() % lanes.length], kind: cans[r() % cans.length] });
     lastRow = at;
     at += (heavy ? 1_600 : 1_900) + (r() % (heavy ? 900 : 1_400));
   }
@@ -4533,6 +4550,12 @@ export interface SprintCar {
   spin: number;
   hits: number;
   cans: number;
+  /** the power kept for the Power button, or null */
+  power: SprintHeld | null;
+  /** powers on now, in steps left: a Shield waiting for an obstacle, in the air (Jump), free top speed (Turbo) */
+  shield: number;
+  jump: number;
+  turbo: number;
   /** the first road item not yet reached */
   next: number;
   /** the step the front crossed the line; null while racing */
@@ -4541,28 +4564,46 @@ export interface SprintCar {
 /** where each seat starts (a grid across the lanes): seat order → lane; with 4, two share the middle */
 const SPRINT_GRID: Record<number, readonly number[]> = { 1: [1], 2: [0, 2], 3: [0, 1, 2], 4: [0, 2, 1, 1] };
 export const sprintStartLane = (seat: number, cars: number): number => (SPRINT_GRID[cars] ?? SPRINT_GRID[4])[seat % 4] ?? 1;
-export const sprintCar = (lane = 1): SprintCar => ({ tick: 0, d: 0, x: lane * 100, lane, speed: 0, fuel: SPRINT_FUEL_START, spin: 0, hits: 0, cans: 0, next: 0, finish: null });
+/** a car on the start line; Normal races start with an empty Nitro tank (sprintCar(lane, 0)) */
+export const sprintCar = (lane = 1, fuel = SPRINT_FUEL_START): SprintCar => ({ tick: 0, d: 0, x: lane * 100, lane, speed: 0, fuel, spin: 0, hits: 0, cans: 0, power: null, shield: 0, jump: 0, turbo: 0, next: 0, finish: null });
+/** the start car for a race type */
+export const sprintStartCar = (lane: number, mode: SprintMode): SprintCar => sprintCar(lane, mode === 'powers' ? SPRINT_FUEL_START : 0);
 
-/** one step with the controls as they are: the lane wanted and nitro held */
-export function sprintStep(items: readonly SprintItem[], length: number, c: SprintCar, lane: number, boost: boolean): void {
+/** one step with the controls as they are: the lane wanted, Nitro held, Gas held, and the Power button pressed on this step */
+export function sprintStep(items: readonly SprintItem[], length: number, c: SprintCar, lane: number, boost: boolean, gas = false, use = false): void {
   c.tick++;
+  if (use && c.power && c.finish === null) {
+    if (c.power === 'shield') c.shield = SPRINT_SHIELD_STEPS + 1;
+    else if (c.power === 'jump') c.jump = SPRINT_JUMP_STEPS + 1;
+    else c.turbo = SPRINT_TURBO_STEPS + 1;
+    c.power = null;
+  }
   if (c.spin > 0) c.spin--;
   else c.lane = Math.max(0, Math.min(SPRINT_LANES - 1, lane));
   const tx = c.lane * 100;
   c.x = c.x < tx ? Math.min(tx, c.x + SPRINT_SIDE) : Math.max(tx, c.x - SPRINT_SIDE);
-  const boosting = boost && c.fuel > 0 && c.spin === 0 && c.finish === null;
+  // Turbo is free top speed; Nitro burns fuel; Gas is faster than cruising; nothing works while spinning on oil
+  const free = c.spin === 0 && c.finish === null;
+  const turbo = c.turbo > 0 && free;
+  const boosting = !turbo && boost && c.fuel > 0 && free;
   if (boosting) c.fuel = Math.max(0, c.fuel - SPRINT_FUEL_USE);
-  const target = boosting ? SPRINT_BOOST : SPRINT_CRUISE;
+  const target = turbo || boosting ? SPRINT_BOOST : gas && free ? SPRINT_GAS : SPRINT_CRUISE;
   c.speed = c.speed < target ? Math.min(target, c.speed + SPRINT_ACCEL) : Math.max(target, c.speed - SPRINT_DECEL);
   c.d += c.speed;
   // the lane the car sits in now meets every item its front reached this step
   const on = Math.floor((c.x + 50) / 100);
   while (c.next < items.length && items[c.next].at <= c.d) {
     const it = items[c.next++];
-    if (it.lane !== on || c.finish !== null) continue;
-    if (it.kind === 'nitro') {
-      c.fuel = Math.min(100, c.fuel + SPRINT_FUEL_CAN);
+    // in the air (Jump) the car passes over everything
+    if (it.lane !== on || c.finish !== null || c.jump > 0) continue;
+    if (isSprintPower(it.kind)) {
       c.cans++;
+      // Nitro fills the tank now; the others are kept for the Power button (the newest replaces the one held)
+      if (it.kind === 'nitro') c.fuel = Math.min(100, c.fuel + SPRINT_FUEL_CAN);
+      else c.power = it.kind;
+    } else if (c.shield > 0) {
+      // the shield takes the knock
+      c.shield = 0;
     } else {
       const hit = SPRINT_HIT[it.kind];
       c.speed = Math.floor((c.speed * hit.keep) / 10);
@@ -4570,14 +4611,19 @@ export function sprintStep(items: readonly SprintItem[], length: number, c: Spri
       c.hits++;
     }
   }
+  if (c.jump > 0) c.jump--;
+  if (c.turbo > 0) c.turbo--;
+  if (c.shield > 0) c.shield--;
   if (c.finish === null && c.d >= length) c.finish = c.tick;
 }
 
-/** a control change from step `tick` on */
+/** a control change from step `tick` on; `use` presses the Power button on that one step */
 export interface SprintInput {
   tick: number;
   lane: number;
   boost: boolean;
+  gas: boolean;
+  use: boolean;
 }
 
 /** a car at step `to` from its inputs (sorted by tick), starting from `from` (default: the start line) */
@@ -4586,30 +4632,21 @@ export function sprintRun(items: readonly SprintItem[], length: number, inputs: 
   // no input yet: the car keeps the lane it's in
   let lane = from.lane;
   let boost = false;
+  let gas = false;
   let i = 0;
   while (c.tick < to) {
+    // a Power press counts only on its own step (an older one was already played before `from`)
+    let use = false;
     while (i < inputs.length && inputs[i].tick <= c.tick) {
       lane = inputs[i].lane;
       boost = inputs[i].boost;
+      gas = inputs[i].gas;
+      use = use || (inputs[i].use && inputs[i].tick === c.tick);
       i++;
     }
-    sprintStep(items, length, c, lane, boost);
+    sprintStep(items, length, c, lane, boost, gas, use);
   }
   return c;
-}
-
-/** the road's bends, for drawing only (the race itself is lanes and distance, so bends change nothing in it): the road
- * centre's sideways shift in lane widths at distance d; straight for the first and last 60 m; the same on every phone */
-export function sprintBends(seed: number, length: number): (d: number) => number {
-  const r = sprintRand((seed ^ 0x5bd1e995) >>> 0);
-  const wave = () => ({ amp: 0.35 + (r() % 1000) / 1000, len: 7_000 + (r() % 9_000), phase: ((r() % 6283) / 1000) });
-  const a = wave();
-  const b = wave();
-  return (d) => {
-    const ease = Math.max(0, Math.min(1, d / 6_000, (length - d) / 6_000));
-    const t = Math.PI * 2;
-    return ease * (a.amp * Math.sin((d / a.len) * t + a.phase) + 0.5 * b.amp * Math.sin((d / b.len) * t + b.phase));
-  };
 }
 
 /** the race step at a moment (server ms) */
@@ -4619,7 +4656,8 @@ export const sprintTickAt = (startsAt: number, ms: number): number => Math.max(0
 export type SprintCarView = Omit<SprintCar, 'next'>;
 export interface SprintView {
   phase: 'countdown' | 'race' | 'over';
-  /** the road: sprintTrack(seed, length, traffic === 'heavy') */
+  /** Normal or Super powers; the road: sprintTrack(seed, length, traffic === 'heavy', mode === 'powers') */
+  mode: SprintMode;
   seed: number;
   length: number;
   traffic: 'normal' | 'heavy';
@@ -4628,7 +4666,7 @@ export interface SprintView {
   /** the server's race step when this view was made */
   tick: number;
   cars: Record<string, SprintCarView>;
-  /** the lane each car started in (sprintStartLane by seat): replays start from sprintCar(start[id]) */
+  /** the lane each car started in (sprintStartLane by seat): replays start from sprintStartCar(start[id], mode) */
   start: Record<string, number>;
   /** finishing order (shared on the same step); cars still out there get theirs when the race ends */
   places: Record<string, number>;
@@ -4637,8 +4675,8 @@ export interface SprintView {
   /** server time when this view was made, so the app can line up its clock */
   now: number;
 }
-/** my controls from step `tick` on (sent when the lane wanted or nitro changes) */
-export type SprintMoveInput = { type: 'input'; tick: number; lane: number; boost: boolean };
+/** my controls from step `tick` on (sent when the lane wanted, Nitro or Gas changes, or with use: true when I press Power) */
+export type SprintMoveInput = { type: 'input'; tick: number; lane: number; boost: boolean; gas: boolean; use: boolean };
 
 // ─── Chess: the table, moves, ratings and saved games ─────────────────────────────────
 

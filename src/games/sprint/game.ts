@@ -1,7 +1,7 @@
 import { GameError } from '../../errors.js';
 import { secureRandom, type RandomInt } from '../../rand.js';
 import type { BetResult, GameEvent, PlayerStats, SprintEvent, TableGame } from '../../tableTypes.js';
-import { gameOpt, SPRINT_BACKDATE, SPRINT_COUNTDOWN_MS, SPRINT_CRUISE, SPRINT_GRACE_MS, SPRINT_LENGTHS, sprintStartLane, sprintTickAt, sprintTrack, type BotLevel, type Card, type GameConfig, type SprintCar, type SprintCarView, type SprintItem, type SprintLength, type SprintView } from '../../types.js';
+import { gameOpt, SPRINT_BACKDATE, SPRINT_COUNTDOWN_MS, SPRINT_CRUISE, SPRINT_GRACE_MS, SPRINT_LENGTHS, sprintStartCar, sprintStartLane, sprintTickAt, sprintTrack, type BotLevel, type Card, type GameConfig, type SprintCar, type SprintCarView, type SprintItem, type SprintLength, type SprintMode, type SprintView } from '../../types.js';
 import { BOT_STYLES, botDrive } from './brain.js';
 import { addInput, carAt, clampTick, lastControls, newTrack, rankCars, type CarTrack } from './race.js';
 
@@ -41,6 +41,8 @@ export class SprintGame implements TableGame<Card> {
   readonly seed: number;
   readonly length: number;
   readonly traffic: 'normal' | 'heavy';
+  /** Normal (no cans, no Nitro) or Super powers */
+  readonly mode: SprintMode;
   /** the road, built once from the seed */
   readonly items: SprintItem[];
   /** when step 0 starts (server ms) */
@@ -77,15 +79,16 @@ export class SprintGame implements TableGame<Card> {
     if (order.length < 2 || order.length > 4) throw new GameError('Sadak Sprint needs 2 to 4 players');
     this.length = SPRINT_LENGTHS[gameOpt<SprintLength>(config, 'length')] ?? SPRINT_LENGTHS.normal;
     this.traffic = gameOpt<string>(config, 'traffic') === 'heavy' ? 'heavy' : 'normal';
+    this.mode = gameOpt<string>(config, 'mode') === 'powers' ? 'powers' : 'normal';
     this.seed = rand(2 ** 32);
-    this.items = sprintTrack(this.seed, this.length, this.traffic === 'heavy');
+    this.items = sprintTrack(this.seed, this.length, this.traffic === 'heavy', this.mode === 'powers');
     this.startsAt = this.now() + SPRINT_COUNTDOWN_MS;
     this.nextAt = this.startsAt;
     this.bots = new Set(botIds);
     this.level = (config.botLevel ?? 'hard') as BotLevel;
     for (const [i, id] of order.entries()) {
       this.stats.set(id, emptyStats());
-      this.tracks.set(id, newTrack(sprintStartLane(i, order.length)));
+      this.tracks.set(id, newTrack(sprintStartCar(sprintStartLane(i, order.length), this.mode)));
       if (this.bots.has(id)) this.botSalt.set(id, rand(2 ** 31));
     }
   }
@@ -141,14 +144,14 @@ export class SprintGame implements TableGame<Card> {
   }
 
   /** a person's controls from step `tick` on: never in the future, never before their last input, at most SPRINT_BACKDATE back */
-  input(id: string, tick: number, lane: number, boost: boolean): GameEvent[] {
+  input(id: string, tick: number, lane: number, boost: boolean, gas = false, use = false): GameEvent[] {
     if (this.over) throw new GameError('The race is over');
     if (!this.order.includes(id) || this.isOut(id)) throw new GameError("You're not in this race");
     if (this.settled.has(id)) throw new GameError("You've already finished");
     const now = this.advance(this.now());
     const track = this.tracks.get(id)!;
     const at = clampTick(tick, now, track.inputs[track.inputs.length - 1]?.tick ?? 0);
-    addInput(track, { tick: at, lane, boost });
+    addInput(track, { tick: at, lane, boost, gas, use });
     return [ev({ type: 'input', playerId: id, tick: at })];
   }
 
@@ -196,7 +199,8 @@ export class SprintGame implements TableGame<Card> {
       if (car.finish !== null) continue;
       const want = botDrive(this.items, this.length, car, style, salt, this.jitter);
       const was = lastControls(track);
-      if (want.lane !== was.lane || want.boost !== was.boost) addInput(track, { tick: to, ...want });
+      // a Power press always goes in; otherwise only a change
+      if (want.use || want.lane !== was.lane || want.boost !== was.boost || want.gas !== was.gas) addInput(track, { tick: to, ...want });
     }
   }
 
@@ -304,7 +308,7 @@ export class SprintGame implements TableGame<Card> {
   restart(at: number): void {
     if (this.over) return;
     for (const [i, id] of this.order.entries()) {
-      this.tracks.set(id, newTrack(sprintStartLane(i, this.order.length)));
+      this.tracks.set(id, newTrack(sprintStartCar(sprintStartLane(i, this.order.length), this.mode)));
       Object.assign(this.tally(id), { hits: 0, cans: 0 });
     }
     this.settled.clear();
@@ -330,6 +334,7 @@ export class SprintGame implements TableGame<Card> {
       seed: this.seed,
       length: this.length,
       traffic: this.traffic,
+      mode: this.mode,
       startsAt: this.startsAt,
       tick: this.tick,
       cars,
