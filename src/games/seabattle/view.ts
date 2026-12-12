@@ -1,7 +1,7 @@
 import type { SeaBoardView, SeaShipView, SeaView } from '../../types.js';
 import type { SeaGame } from './game.js';
 
-/** one member's view: their own fleet in full, anyone else's ships only once sunk, radar counts only for who scanned */
+/** one member's view: their own fleet in full, anyone else's ships only once sunk (every fleet once the game is over), radar counts only for who scanned */
 export function seaViewOf(g: SeaGame, meId: string, seated: boolean): SeaView {
   const mine = seated && g.order.includes(meId) ? meId : null;
   const seas: Record<string, SeaBoardView> = {};
@@ -11,7 +11,7 @@ export function seaViewOf(g: SeaGame, meId: string, seated: boolean): SeaView {
     const ships: SeaShipView[] = [];
     fleet.forEach((s, i) => {
       const sunk = hits[i] >= s.len;
-      if (id === mine || sunk) ships.push({ x: s.x, y: s.y, len: s.len, v: s.v, sunk, hits: hits[i] });
+      if (id === mine || sunk || g.over) ships.push({ x: s.x, y: s.y, len: s.len, v: s.v, sunk, hits: hits[i] });
     });
     seas[id] = { shots: [...g.shots.get(id)!], ships, afloat: g.afloatOf(id) };
   }

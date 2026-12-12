@@ -85,6 +85,22 @@ describe('Sea Battle hidden fleets', () => {
     expect(cellsOf('b')).toHaveLength(17);
   });
 
+  it('at game over every fleet is shown to everyone, watchers too', () => {
+    const { g } = battle(['a', 'b', 'c'], { powers: 'off' });
+    for (const s of FLEET) for (const [x, y] of seaShipCells(s)) g.fire('a', 'b', x, y);
+    // a misses on c, so the turn moves on; b's fleet is gone, the game goes on
+    g.fire('a', 'c', 9, 9);
+    expect(g.over).toBe(false);
+    expect(seaOf(g, 'b').seas.c.ships).toEqual([]);
+    g.close();
+    for (const [me, seated] of [['a', true], ['b', true], ['c', true], ['zz', false]] as const) {
+      const v = seaOf(g, me, seated);
+      for (const id of ['a', 'b', 'c']) expect(v.seas[id].ships).toHaveLength(5);
+      expect(v.seas.b.ships.every((s) => s.sunk)).toBe(true);
+      expect(v.seas.c.ships.some((s) => s.sunk)).toBe(false);
+    }
+  });
+
   it("a radar's count reaches only the scanner", () => {
     const { g } = battle(['a', 'b', 'c'], { powers: 'on' });
     g.held.get('a')!.push('radar');

@@ -4820,7 +4820,7 @@ export interface SeaShipView extends SeaShip {
 export interface SeaBoardView {
   /** SEA_SIZE × SEA_SIZE cells, index y * SEA_SIZE + x: 0 not shot, 1 miss, 2 hit, 3 part of a sunk ship */
   shots: number[];
-  /** the ships this viewer may see: all of their own, anyone else's only once sunk */
+  /** the ships this viewer may see: all of their own, anyone else's only once sunk, and every ship once the game is over */
   ships: SeaShipView[];
   /** lengths of the ships still afloat (everyone knows these) */
   afloat: number[];
