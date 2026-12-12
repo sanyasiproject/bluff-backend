@@ -19,6 +19,7 @@ import { seabattleModule } from './seabattle/module.js';
 import { sikkaModule } from './sikka/module.js';
 import { snakesModule } from './snakes/module.js';
 import { spikesModule } from './spikes/module.js';
+import { sprintModule } from './sprint/module.js';
 import { tapuModule } from './tapu/module.js';
 import { utttModule } from './uttt/module.js';
 import { wordhuntModule } from './wordhunt/module.js';
@@ -50,6 +51,7 @@ export const MODULES: Record<PluggedKind, GameModule<any>> = {
   rasta: rastaModule,
   ank: ankModule,
   tapu: tapuModule,
+  sprint: sprintModule,
 };
 
 export const moduleOf = (kind: PluggedKind): GameModule<PluggedGame> => MODULES[kind];

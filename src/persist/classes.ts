@@ -26,6 +26,7 @@ import { SeaGame } from '../games/seabattle/game.js';
 import { SikkaGame } from '../games/sikka/game.js';
 import { SnakesGame } from '../games/snakes/game.js';
 import { SpikesGame } from '../games/spikes/game.js';
+import { SprintGame } from '../games/sprint/game.js';
 import { TapuGame } from '../games/tapu/game.js';
 import { UtttCore } from '../games/uttt/core.js';
 import { UtttGame } from '../games/uttt/game.js';
@@ -69,6 +70,7 @@ export const ROOM_CLASSES: ClassSpec[] = [
   plain('RastaGame', RastaGame),
   plain('AnkGame', AnkGame),
   plain('TapuGame', TapuGame),
+  plain('SprintGame', SprintGame),
   plain('Position', Position as unknown as ClassSpec['ctor']),
   plain('Board', Board),
   chessHistory,

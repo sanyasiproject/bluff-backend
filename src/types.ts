@@ -106,7 +106,7 @@ export const SHIELD_MAX_CARDS = 2;
 export const BET_STEPS = [50, 100, 250, 500, 1_000, 5_000, 10_000, 50_000, 100_000, 500_000] as const;
 
 /** which game a room plays */
-export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt' | 'sikka' | 'goti' | 'kanche' | 'bingo' | 'nava' | 'rasta' | 'ank' | 'tapu';
+export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt' | 'sikka' | 'goti' | 'kanche' | 'bingo' | 'nava' | 'rasta' | 'ank' | 'tapu' | 'sprint';
 
 /** how well Bluff bots play; the host picks it in the lobby (Crazy 7 bots always play their best) */
 export const BOT_LEVELS = ['normal', 'hard', 'expert'] as const;
@@ -672,6 +672,30 @@ export const FRUIT_CHAT: ChatSet = spokenSet(
   ],
 );
 
+export const SPRINT_CHAT: ChatSet = spokenSet(
+  ['🏎️', '💨', '🛢️', '🚧', '😱', '😂', '🏁', '👏'],
+  [
+    ['Nitro on! 💨', 'नाइट्रो चालू!', 'excited'],
+    ['Raasta chhodo! 🏎️', 'रास्ता छोड़ो!', 'cheeky'],
+    ['Tel pe phisal gaya 🛢️', 'तेल पे फिसल गया!', 'sad'],
+    ['Gaddha dikha nahi 😭', 'गड्ढा दिखा नहीं!', 'sad'],
+    ['Cone uda diya 🚧', 'कोन उड़ा दिया!', 'cheeky'],
+    ['Pakad ke dikhao! 😎', 'पकड़ के दिखाओ!', 'cheeky'],
+    ['Bas thoda aur! 🏁', 'बस थोड़ा और!', 'excited'],
+    ['Kya race thi! 🔥', 'क्या रेस थी!', 'happy'],
+    ['Nitro bacha ke rakho ⛽', 'नाइट्रो बचा के रखो!', 'calm'],
+    ['Lane badlo! ↕️', 'लेन बदलो!', 'excited'],
+    ['Main aage hoon! 😎', 'मैं आगे हूँ!', 'cheeky'],
+    ['Peeche se aa raha hoon 👀', 'पीछे से आ रहा हूँ!', 'cheeky'],
+    ['Finish line dikh gayi! 🏁', 'फ़िनिश लाइन दिख गई!', 'excited'],
+    ['Aaj toh jeet pakki 💪', 'आज तो जीत पक्की!', 'cheeky'],
+    ['Bahut tez ho tum! 👏', 'बहुत तेज़ हो तुम!', 'happy'],
+    ['Ek galti, sab khatam 😭', 'एक ग़लती, सब ख़त्म!', 'sad'],
+    ['GG 🎉', 'जी जी! अच्छी रेस!', 'happy'],
+    ['Ek aur game! 🔁', 'एक और रेस!', 'excited'],
+  ],
+);
+
 export const SPIKES_CHAT: ChatSet = spokenSet(
   ['📦', '🏃', '😱', '😅', '💀', '🛡️', '😂', '👏'],
   [
@@ -1126,6 +1150,7 @@ const CHAT_SETS: Record<GameKind, ChatSet> = {
   rasta: RASTA_CHAT,
   ank: ANK_CHAT,
   tapu: TAPU_CHAT,
+  sprint: SPRINT_CHAT,
 };
 
 /** the emoji and quick lines a table uses (no game yet: Bluff's) */
@@ -1134,7 +1159,7 @@ export function chatSetOf(game: GameKind | undefined | null): ChatSet {
 }
 
 /** quick lines are spoken aloud at these tables (no announcer there, so the voice is free); each has voice lines */
-const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu'];
+const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint'];
 export const speaksQuickChat = (game: GameKind | undefined | null): boolean => !!game && SPOKEN_GAMES.includes(game);
 
 export type ChatKind = 'reaction' | 'message';
@@ -3523,7 +3548,7 @@ export interface RoomMessage {
 export const APP_NAME = 'Game Baithak';
 
 /** games built on the game registry (one folder per game on each side); Bluff, Crazy 7 and Rang are wired by hand */
-export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu'] as const;
+export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint'] as const;
 export type PluggedKind = (typeof PLUGGED_GAMES)[number];
 export const isPlugged = (k: GameKind | undefined | null): k is PluggedKind => (PLUGGED_GAMES as readonly string[]).includes(k ?? '');
 
@@ -3744,6 +3769,11 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'size', label: 'Arena', default: 8, choices: [{ value: 5, label: '5 × 5' }, { value: 6, label: '6 × 6' }, { value: 8, label: '8 × 8' }, { value: 10, label: '10 × 10' }] },
       { id: 'speed', label: 'Speed', default: 'normal', choices: [{ value: 'normal', label: 'Normal', hint: '3 second warnings to start' }, { value: 'fast', label: 'Fast', hint: '2 second warnings to start' }] },
     ] },
+  { kind: 'sprint', name: 'Sadak Sprint', emoji: '🏎️', tagline: 'Dodge, boost and race to the line', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ffb300', '#e53935'],
+    options: [
+      { id: 'length', label: 'Race', default: 'normal', choices: [{ value: 'short', label: 'Short', hint: 'About 45 seconds' }, { value: 'normal', label: 'Normal', hint: 'About a minute' }, { value: 'long', label: 'Long', hint: 'About 90 seconds' }] },
+      { id: 'traffic', label: 'Road', default: 'normal', choices: [{ value: 'normal', label: 'Normal' }, { value: 'heavy', label: 'Busy', hint: 'More cones, oil and potholes' }] },
+    ] },
   { kind: 'fruit', name: 'Fruit Slice Duel', emoji: '🍉', tagline: 'Fastest sword takes the fruit. Never cut the magnet!', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ff5252', '#00c853'],
     options: [{ id: 'rounds', label: 'Rounds', default: 15, choices: [{ value: 15, label: '15 items' }, { value: 25, label: '25 items' }] }] },
   { kind: 'darts', name: 'Darts', emoji: '🎯', tagline: 'Count down from 301, land exactly on zero', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#263238', '#d32f2f'],
@@ -3820,7 +3850,8 @@ export type PluggedView =
   | { kind: 'nava'; nava: NavaView }
   | { kind: 'rasta'; rasta: RastaView }
   | { kind: 'ank'; ank: AnkView }
-  | { kind: 'tapu'; tapu: TapuView };
+  | { kind: 'tapu'; tapu: TapuView }
+  | { kind: 'sprint'; sprint: SprintView };
 
 /** a registry game's move, sent with game:move */
 export type PluggedMove =
@@ -3846,7 +3877,8 @@ export type PluggedMove =
   | { kind: 'nava'; move: NavaMoveInput }
   | { kind: 'rasta'; move: RastaMoveInput }
   | { kind: 'ank'; move: AnkMoveInput }
-  | { kind: 'tapu'; move: TapuMoveInput };
+  | { kind: 'tapu'; move: TapuMoveInput }
+  | { kind: 'sprint'; move: SprintMoveInput };
 
 /** per-account numbers for one game (stats.perGame[kind]); counters are the game's own (Ludo: kills, home, sixes, killed) */
 export type GameTally = { played: number; wins: number } & Partial<Record<string, number>>;
@@ -4405,6 +4437,208 @@ export interface SpikesView {
 }
 /** where my character is now (sent about 12 times a second while moving); the server checks it against SPIKES_SPEED */
 export type SpikesMoveInput = { type: 'move'; x: number; y: number };
+
+// ─── Sadak Sprint ─────────────────────────────────────────────────────────────────────────
+// A "ghost race": everyone drives the same road at once. Each phone runs its own car on this one simulation (integers
+// only, so every engine gets the same numbers); the server replays each car from its inputs, so nobody can fake a time.
+// Cars never touch each other: other players show as ghosts.
+
+/** the race's fixed clock: this many steps a second, counted from startsAt */
+export const SPRINT_HZ = 20;
+export const SPRINT_LANES = 3;
+/** distances in centimetres; a car is this long and its front is at d */
+export const SPRINT_CAR = 420;
+/** speeds in cm per step: cruising, with nitro, and how fast they change */
+export const SPRINT_CRUISE = 160;
+export const SPRINT_BOOST = 230;
+export const SPRINT_ACCEL = 4;
+export const SPRINT_DECEL = 4;
+/** lanes are 100 apart sideways; a lane change moves this much a step */
+export const SPRINT_SIDE = 25;
+/** nitro fuel 0..100: at the start, used per boosted step, from one can */
+export const SPRINT_FUEL_START = 30;
+export const SPRINT_FUEL_USE = 2;
+export const SPRINT_FUEL_CAN = 40;
+/** course length by the room's option (cm) */
+export const SPRINT_LENGTHS = { short: 140_000, normal: 200_000, long: 280_000 } as const;
+export type SprintLength = keyof typeof SPRINT_LENGTHS;
+/** an input may be dated at most this many steps back (the phone's delay); older ones count from then */
+export const SPRINT_BACKDATE = 20;
+/** once the first car is home, the rest have this long (ms); then the race ends by distance */
+export const SPRINT_GRACE_MS = 15_000;
+/** the countdown before the lights go green (ms) */
+export const SPRINT_COUNTDOWN_MS = 3_000;
+
+export type SprintItemKind = 'cone' | 'oil' | 'pit' | 'nitro';
+/** something on the road: its lane and where it starts (cm); every item is SPRINT_ITEM long */
+export interface SprintItem {
+  at: number;
+  lane: number;
+  kind: SprintItemKind;
+}
+export const SPRINT_ITEM = 160;
+/** what hitting each obstacle does: speed kept (tenths) and steps with no steering */
+export const SPRINT_HIT: Record<Exclude<SprintItemKind, 'nitro'>, { keep: number; spin: number }> = {
+  cone: { keep: 3, spin: 4 },
+  pit: { keep: 2, spin: 8 },
+  oil: { keep: 4, spin: 20 },
+};
+
+/** the race's random numbers: xorshift32 on unsigned 32-bit integers, the same on every engine */
+function sprintRand(seed: number): () => number {
+  let s = seed >>> 0 || 0x9e3779b9;
+  return () => {
+    s ^= s << 13;
+    s >>>= 0;
+    s ^= s >>> 17;
+    s ^= s << 5;
+    s >>>= 0;
+    return s;
+  };
+}
+
+/** the road from the race's seed: rows of obstacles (never all lanes), nitro cans in free lanes, a clear start and finish */
+export function sprintTrack(seed: number, length: number, heavy: boolean): SprintItem[] {
+  const r = sprintRand(seed);
+  const items: SprintItem[] = [];
+  const kinds: Exclude<SprintItemKind, 'nitro'>[] = ['cone', 'cone', 'cone', 'pit', 'pit', 'oil', 'oil'];
+  let at = 3_500;
+  let lastRow = -10_000;
+  while (at < length - 2_000) {
+    // two obstacles only with room before it to reach the free lane, even from the far side
+    const two = at - lastRow >= 2_400 && r() % 100 < (heavy ? 55 : 35);
+    const lanes = [0, 1, 2];
+    const taken: number[] = [];
+    for (let k = 0; k < (two ? 2 : 1); k++) taken.push(lanes.splice(r() % lanes.length, 1)[0]);
+    for (const lane of taken) items.push({ at, lane, kind: kinds[r() % kinds.length] });
+    if (r() % 100 < (two ? 45 : 20)) items.push({ at, lane: lanes[r() % lanes.length], kind: 'nitro' });
+    lastRow = at;
+    at += (heavy ? 1_600 : 1_900) + (r() % (heavy ? 900 : 1_400));
+  }
+  return items;
+}
+
+/** one car's state after `tick` steps */
+export interface SprintCar {
+  tick: number;
+  /** the front of the car along the road (cm) */
+  d: number;
+  /** sideways place: lane × 100 once settled */
+  x: number;
+  /** the lane it's heading for */
+  lane: number;
+  speed: number;
+  fuel: number;
+  /** steps left with no steering (oil) */
+  spin: number;
+  hits: number;
+  cans: number;
+  /** the first road item not yet reached */
+  next: number;
+  /** the step the front crossed the line; null while racing */
+  finish: number | null;
+}
+/** where each seat starts (a grid across the lanes): seat order → lane; with 4, two share the middle */
+const SPRINT_GRID: Record<number, readonly number[]> = { 1: [1], 2: [0, 2], 3: [0, 1, 2], 4: [0, 2, 1, 1] };
+export const sprintStartLane = (seat: number, cars: number): number => (SPRINT_GRID[cars] ?? SPRINT_GRID[4])[seat % 4] ?? 1;
+export const sprintCar = (lane = 1): SprintCar => ({ tick: 0, d: 0, x: lane * 100, lane, speed: 0, fuel: SPRINT_FUEL_START, spin: 0, hits: 0, cans: 0, next: 0, finish: null });
+
+/** one step with the controls as they are: the lane wanted and nitro held */
+export function sprintStep(items: readonly SprintItem[], length: number, c: SprintCar, lane: number, boost: boolean): void {
+  c.tick++;
+  if (c.spin > 0) c.spin--;
+  else c.lane = Math.max(0, Math.min(SPRINT_LANES - 1, lane));
+  const tx = c.lane * 100;
+  c.x = c.x < tx ? Math.min(tx, c.x + SPRINT_SIDE) : Math.max(tx, c.x - SPRINT_SIDE);
+  const boosting = boost && c.fuel > 0 && c.spin === 0 && c.finish === null;
+  if (boosting) c.fuel = Math.max(0, c.fuel - SPRINT_FUEL_USE);
+  const target = boosting ? SPRINT_BOOST : SPRINT_CRUISE;
+  c.speed = c.speed < target ? Math.min(target, c.speed + SPRINT_ACCEL) : Math.max(target, c.speed - SPRINT_DECEL);
+  c.d += c.speed;
+  // the lane the car sits in now meets every item its front reached this step
+  const on = Math.floor((c.x + 50) / 100);
+  while (c.next < items.length && items[c.next].at <= c.d) {
+    const it = items[c.next++];
+    if (it.lane !== on || c.finish !== null) continue;
+    if (it.kind === 'nitro') {
+      c.fuel = Math.min(100, c.fuel + SPRINT_FUEL_CAN);
+      c.cans++;
+    } else {
+      const hit = SPRINT_HIT[it.kind];
+      c.speed = Math.floor((c.speed * hit.keep) / 10);
+      c.spin = Math.max(c.spin, hit.spin);
+      c.hits++;
+    }
+  }
+  if (c.finish === null && c.d >= length) c.finish = c.tick;
+}
+
+/** a control change from step `tick` on */
+export interface SprintInput {
+  tick: number;
+  lane: number;
+  boost: boolean;
+}
+
+/** a car at step `to` from its inputs (sorted by tick), starting from `from` (default: the start line) */
+export function sprintRun(items: readonly SprintItem[], length: number, inputs: readonly SprintInput[], to: number, from: SprintCar = sprintCar()): SprintCar {
+  const c = { ...from };
+  // no input yet: the car keeps the lane it's in
+  let lane = from.lane;
+  let boost = false;
+  let i = 0;
+  while (c.tick < to) {
+    while (i < inputs.length && inputs[i].tick <= c.tick) {
+      lane = inputs[i].lane;
+      boost = inputs[i].boost;
+      i++;
+    }
+    sprintStep(items, length, c, lane, boost);
+  }
+  return c;
+}
+
+/** the road's bends, for drawing only (the race itself is lanes and distance, so bends change nothing in it): the road
+ * centre's sideways shift in lane widths at distance d; straight for the first and last 60 m; the same on every phone */
+export function sprintBends(seed: number, length: number): (d: number) => number {
+  const r = sprintRand((seed ^ 0x5bd1e995) >>> 0);
+  const wave = () => ({ amp: 0.35 + (r() % 1000) / 1000, len: 7_000 + (r() % 9_000), phase: ((r() % 6283) / 1000) });
+  const a = wave();
+  const b = wave();
+  return (d) => {
+    const ease = Math.max(0, Math.min(1, d / 6_000, (length - d) / 6_000));
+    const t = Math.PI * 2;
+    return ease * (a.amp * Math.sin((d / a.len) * t + a.phase) + 0.5 * b.amp * Math.sin((d / b.len) * t + b.phase));
+  };
+}
+
+/** the race step at a moment (server ms) */
+export const sprintTickAt = (startsAt: number, ms: number): number => Math.max(0, Math.floor(((ms - startsAt) * SPRINT_HZ) / 1000));
+
+/** one car as everyone sees it (the server's replay at `tick`) */
+export type SprintCarView = Omit<SprintCar, 'next'>;
+export interface SprintView {
+  phase: 'countdown' | 'race' | 'over';
+  /** the road: sprintTrack(seed, length, traffic === 'heavy') */
+  seed: number;
+  length: number;
+  traffic: 'normal' | 'heavy';
+  /** when step 0 starts (server ms; the countdown runs before it) */
+  startsAt: number;
+  /** the server's race step when this view was made */
+  tick: number;
+  cars: Record<string, SprintCarView>;
+  /** the lane each car started in (sprintStartLane by seat): replays start from sprintCar(start[id]) */
+  start: Record<string, number>;
+  /** finishing order (shared on the same step); cars still out there get theirs when the race ends */
+  places: Record<string, number>;
+  /** once the first car is home: when the race ends for everyone (server ms) */
+  endsAt: number | null;
+  /** server time when this view was made, so the app can line up its clock */
+  now: number;
+}
+/** my controls from step `tick` on (sent when the lane wanted or nitro changes) */
+export type SprintMoveInput = { type: 'input'; tick: number; lane: number; boost: boolean };
 
 // ─── Chess: the table, moves, ratings and saved games ─────────────────────────────────
 

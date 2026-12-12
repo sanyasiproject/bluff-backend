@@ -170,7 +170,15 @@ export type GameEvent =
   | { kind: 'nava'; ev: NavaEvent }
   | { kind: 'rasta'; ev: RastaEvent }
   | { kind: 'ank'; ev: AnkEvent }
-  | { kind: 'tapu'; ev: TapuEvent };
+  | { kind: 'tapu'; ev: TapuEvent }
+  | { kind: 'sprint'; ev: SprintEvent };
+
+/** Sadak Sprint: the lights go green, a person's controls (live, coalesced into views), a finish settled (tick: the step it crossed the line), time ran out with cars still on the road */
+export type SprintEvent =
+  | { type: 'go' }
+  | { type: 'input'; playerId: string; tick: number }
+  | { type: 'finish'; playerId: string; place: number; tick: number }
+  | { type: 'timeUp' };
 
 /** Bingo: a player done arranging, play starts (setup over), a number called (lines: each player's completed lines after it) */
 export type BingoEvent =

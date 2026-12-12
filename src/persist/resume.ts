@@ -2,6 +2,7 @@
 import { BombGame } from '../games/bomb/game.js';
 import { FruitGame } from '../games/fruit/game.js';
 import { SPIKES_FIRST_WARN_MS, SPIKES_SHIFT_FROM, SPIKES_SHIFT_MS, SpikesGame } from '../games/spikes/game.js';
+import { SprintGame } from '../games/sprint/game.js';
 import type { Room } from '../rooms.js';
 import { shiftTimes } from './shift.js';
 
@@ -42,7 +43,7 @@ export function resumeRoom(room: Room, savedAt: number, now: number, graceMs: nu
 
 type Writable<T> = { -readonly [K in keyof T]: T[K] };
 
-/** Fruit, Spikes and Bomb never resume mid-motion: the item, the walls or the round start again */
+/** Fruit, Spikes, Bomb and Sprint never resume mid-motion: the item, the walls, the round or the race start again */
 export function restartRealtime(g: object, at: number): void {
   if (g instanceof FruitGame) {
     // the item on show is shown again; the countdown and the wait between items just carry on
@@ -68,6 +69,11 @@ export function restartRealtime(g: object, at: number): void {
       g.nextShiftAt = g.size >= SPIKES_SHIFT_FROM ? at + SPIKES_SHIFT_MS : Infinity;
     }
     g.stepSeq++;
+    return;
+  }
+  if (g instanceof SprintGame) {
+    // the phones' own cars ran on through the downtime: everyone goes back to the line of the same road
+    g.restart(at);
     return;
   }
   if (g instanceof BombGame) {

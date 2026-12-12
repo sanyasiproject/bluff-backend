@@ -278,18 +278,18 @@ handshake; a game won't start while a seated person's app lacks it ("must update
 - Counters `stats.perGame.chess.moves` and `mates`. Announcer: "Checkmate. Asha wins with White 🎉", "Draw agreed. It's a draw 🤝",
   "Game aborted. Nothing counts"; offers are shown, not spoken.
 
-### Real-time registry games (Fruit Slice Duel, Spike Attack)
+### Real-time registry games (Fruit Slice Duel, Spike Attack, Sadak Sprint)
 
 - Everyone moves at once: `turnId` stays null, so the turn timer, its stand-in moves and "away" never apply. The countdown, every
-  timed step and the bots run through the module's `auto()`, keyed on the game's `stepSeq` (Spikes: people's moves never bump it;
-  Fruit: a strike does, since it can move the item's close). Steps marked `quiet` that change nothing send no views. Views carry
+  timed step and the bots run through the module's `auto()`, keyed on the game's `stepSeq` (Spikes, Sprint: people's moves never
+  bump it; Fruit: a strike does, since it can move the item's close). Steps marked `quiet` that change nothing send no views. Views carry
   `now` (server ms) so apps can line up their clocks; times in views (`startsAt`, `shownAt`, `warnAt`, `strikeAt`, `safeUntil`) are
   server ms since epoch.
-- Live moves (`GameModule.live`, Spikes only): position events skip the replay and announcer; views go out at most every 80 ms
-  (`SPIKES_PUSH_MS`, leading edge: a lone move goes out at once, moves in the next 80 ms share one push). Warnings, strikes, outs
-  and the end go out immediately and carry the latest positions.
-- Socket limit: `game:move` in these games counts against the module's own `moveRate` per 10 s (Spikes 200, Fruit 60) in a
-  separate bucket; every other event keeps the usual 40 per 10 s.
+- Live moves (`GameModule.live`, Spikes and Sprint): position (Sprint: input) events skip the replay and announcer; views go out at
+  most every 80 ms (`SPIKES_PUSH_MS`; Sprint 100 ms, `SPRINT_PUSH_MS`; leading edge: a lone move goes out at once, moves in the next
+  window share one push). Warnings, strikes, outs, finishes and the end go out immediately and carry the latest positions.
+- Socket limit: `game:move` in these games counts against the module's own `moveRate` per 10 s (Spikes 200, Sprint 120, Fruit 60)
+  in a separate bucket; every other event keeps the usual 40 per 10 s.
 
 ### Fruit Slice Duel (`config.game: 'fruit'`, `src/games/fruit/`)
 
@@ -350,6 +350,47 @@ handshake; a game won't start while a seated person's app lacks it ("must update
 - Counters `stats.perGame.spikes.dodges` (out of a wall's reach at its strike after being in it when it was warned) and `hits`.
   Announcer: "Dodge the spikes! 🔺", "Asha is out 💀 (3rd)", "Ravi is the last one standing! 🏆", "Time's up! Most lives left wins",
   "Game over. Ravi wins 🎉".
+
+### Sadak Sprint (`config.game: 'sprint'`, `src/games/sprint/`)
+
+- A ghost race: 2–4 players drive the same 3-lane road at once and never touch (the others show as ghosts). `opts.length` short /
+  normal / long (`SPRINT_LENGTHS` 1.4 / 2 / 2.8 km), `opts.traffic` normal / heavy. The road is `sprintTrack(seed, length,
+  traffic === 'heavy')` from the view's `seed` (the game's random, built once): rows of 1–2 obstacles (cone, pit, oil; never all 3
+  lanes, two only with 24 m of room before), nitro cans in free lanes, a clear start and finish.
+- One simulation for everyone, in `types.ts` (`sprintStep`, `sprintRun`, integers only): each phone drives its own car on it and
+  the server replays every car from its inputs, so the server's numbers are the truth. 20 steps a second (`SPRINT_HZ`) from
+  `startsAt`; the server's step is `sprintTickAt(startsAt, now)` and never goes back. `phase: 'countdown'` for 3 s
+  (`SPRINT_COUNTDOWN_MS`), then `'race'`, then `'over'`.
+- Move `{ type: 'input', tick, lane, boost }` (tick a whole number ≥ 0, lane 0–2, boost true/false, else "Invalid move"), sent when
+  the lane wanted or nitro changes. The tick is clamped into [max(the car's last input tick, server step − `SPRINT_BACKDATE` 20),
+  server step]: never in the future, never before an earlier input, never more than 1 s back; one on the same step as the last
+  replaces it. In the countdown inputs count from step 0. Errors: "You're not in this race" (not seated, left or removed),
+  "You've already finished" (finish settled), "The race is over". Each car is cached at the last worked-out step and at a step no
+  input can reach back to (≤ server step − 20), so a late input replays only a few dozen steps.
+- Timed steps through `auto()` (never quiet): the green light at `startsAt`, then every 200 ms (`SPRINT_STEP_MS`) the cars are
+  worked out to the server step, bots choose, finishes settle and the end is checked, and views go out, so the ghosts move about 5
+  times a second (inputs also push, coalesced). A finish settles once the server step is more than 20 past it (no later input can
+  change it); settled cars are placed in finish-step order, the same step sharing (`places`). The first settled finish sets
+  `endsAt` = now + 15 s (`SPRINT_GRACE_MS`). The race ends when every car still in it has a settled finish, at `endsAt`, or at the
+  hard cap (`SPRINT_CAP` 2.5 × the steps a cruising car needs): finishers by finish step (a finish not yet settled counts as it
+  is), then the rest by distance `d` (equal shares). Place 1 wins (shared).
+- View (`SprintView`): `cars` (every seat's car at `tick`, `SprintCar` without `next`; a leaver's car stays where it stopped),
+  `places`, `endsAt`, `now`, `seed`, `length`, `traffic`, `startsAt`, `tick`, `phase`. Nothing is hidden (no watch view).
+- Leaving mid-race (also with a finish not yet settled) is a forfeit: the car stops, it's left out of `places`, the player ranks
+  after everyone still in (a later leaver higher) and pays; a settled finish stands when its driver leaves. One player left after a
+  walk-out wins at once; a kick that leaves one stops the race (no coins). No person left racing (all home or gone): everyone still
+  on the road is placed by distance at once.
+- Bots (`brain.ts`, by `config.botLevel`) choose every 200 ms from the server's own car, with inputs dated at the server step
+  (never back): every 3-part lane plan (27) is driven ahead with `sprintStep`, scored by distance, −20 m a hit and a can's worth.
+  Normal looks 14 steps ahead, notices 25 % of rows too late (2.5 m away) and has nitro on at random; Hard 22 steps, 10 %, nitro
+  unless it costs a hit; Expert 32 steps, 3 %, nitro only on clear road. Alone on 200 normal roads: Expert 55.7 s, Hard 57.1 s,
+  Normal 61.6 s; a careful person model (250 ms to react, 300 ms between choices, 8 % of rows missed) 56.8 s.
+- Counters `stats.perGame.sprint.hits` (obstacles hit) and `cans` (nitro cans picked up). Announcer: "Go! 🏎️", "Asha finishes 1st!
+  🏁 (41.20 s)" (the time from the finish step, to the hundredth, since steps are 0.05 s), "Time's up! The rest are placed by distance", "Game over. Asha wins 🎉" / "… share
+  the win 🎉" / "Game stopped, not enough players left. No coins moved".
+- A server restart in the countdown or mid-race starts the race again: every car back on the line of the same road, inputs and
+  places cleared, a full countdown from the resume (the phones' own cars ran on through the downtime, so carrying on would mean
+  rewinding them).
 
 ### Sikka Line (`config.game: 'sikka'`, `src/games/sikka/`)
 
@@ -704,6 +745,7 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 | `game:move` (Tapu) | `{ kind: 'tapu', move: { type: 'move', to } }` (a cell in `TapuView.steps`), `{ type: 'sink', at }` (a tile with no piece; ends the turn), `{ type: 'turn', to, sink }` (both at once, checked in that order; nothing changes if either is wrong). Errors: "You can't step there", "Sink a tile first" (a step during the sink step), "Step first" (a sink before the step), "Sink an empty tile" |
 | `game:move` (Navakankari) | `{ kind: 'nava', move: { type: 'place', to } }` (placing), `{ type: 'move', from, to }` (sliding or flying), `{ type: 'remove', at }` (after a line of three), `{ type: 'resign' }` (any time). Errors: "Place on an empty point", "Place all your gotis first", "Placing is over", "Move one of your gotis to an empty point next to it" (flying: "Move one of your gotis to an empty point"), "Take one of their gotis first", "That goti is in a line of three. Take another", "Pick one of their gotis" |
 | game:move (Rasta Rok) | `{ kind: 'rasta', move: { type: 'step', to } }` (a cell from `RastaView.steps`; "You can't step there") or `{ type: 'wall', r, c, o }` (`o` `'h'` / `'v'`; "No walls left", "That wall doesn't fit there", "That wall would shut someone in") |
+| `game:move` (Sadak Sprint) | `{ kind: 'sprint', move: { type: 'input', tick, lane, boost } }` (my controls from race step `tick` on; clamped to the server step, at most `SPRINT_BACKDATE` back and never before my last input; "Invalid move", "You're not in this race", "You've already finished", "The race is over"). Counts against `moveRate` 120 per 10 s |
 | `chat:send` | `{ kind: 'reaction' \| 'message', index, on? }` (`on: 'pile'`, reactions only, while a game is on: the emoji lands on the last play instead of floating up; a Quick Chat line also goes into the room's chat list) |
 | `room:say` | `{ text }` (1–`ROOM_CHAT_LENGTH` 200 characters, one line): a typed line for everyone in the room, sent to all as `room:msg` (blocked words as `***`, kept that way) |
 | `room:messages` | → `{ messages }`: the room's chat list, oldest first (last `ROOM_CHAT_MAX` 500 lines, kept in memory only and gone when the room closes) |
