@@ -334,6 +334,9 @@ export class DartsGame implements TableGame<Card> {
     this.over = true;
     this.turnId = null;
     this.turnDone = false;
+    // a walk-out can end the game mid-round or mid bull-off: the final view shows neither
+    this.waiting = [];
+    this.bullOff = null;
     this.stepSeq++;
     return [{ kind: 'gameOver', loserId: null }];
   }
