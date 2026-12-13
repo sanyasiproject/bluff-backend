@@ -1,11 +1,19 @@
 import { Router } from 'express';
 import type { Store } from '../../services/store.js';
-import { BLOCKED_NAME_TEXT, RESET_TEXT } from '../../types.js';
+import { BLOCKED_NAME_TEXT, PASSWORD_FORGOT_TEXT, RESET_TEXT, type PasswordRequestResponse } from '../../types.js';
 import { asPayload, parseName, parsePassword, parseUsername } from '../../validate.js';
 import { ApiError } from '../errors.js';
 import { ah, currentUser, requireUser, type rateLimit } from '../middleware.js';
+import type { DeliverDm } from './messages.js';
 
-export function authRoutes(store: Store, limited: ReturnType<typeof rateLimit>, signOut: (userId: string, token?: string) => void = () => {}): Router {
+export function authRoutes(
+  store: Store,
+  limited: ReturnType<typeof rateLimit>,
+  signOut: (userId: string, token?: string) => void = () => {},
+  deliver: DeliverDm = () => {},
+  // password-change asks per network: tighter than the other auth routes
+  asks: ReturnType<typeof rateLimit> = limited,
+): Router {
   const r = Router();
 
   r.post(
@@ -47,6 +55,30 @@ export function authRoutes(store: Store, limited: ReturnType<typeof rateLimit>, 
       // every app still logged in with the old password is cut off
       signOut(auth.user.id);
       res.json(auth);
+    }),
+  );
+
+  // forgot password and can't log in: every admin gets a message from that account; the answer never says whether it exists
+  r.post(
+    '/password-request',
+    limited,
+    asks,
+    ah(async (req, res) => {
+      const b = asPayload(req.body);
+      const username = typeof b.username === 'string' ? b.username.trim().toLowerCase() : '';
+      if (!username || username.length > 64) throw new ApiError(400, 'Enter your username');
+      const now = new Date();
+      // the same database work whether or not the account exists
+      const from = await store.messages.claimPasswordRequest({ username }, now);
+      const body: PasswordRequestResponse = { ok: true };
+      res.json(body);
+      // the messages go out after the answer, so it takes as long either way
+      if (from) {
+        store.messages
+          .sendPasswordRequest(from, PASSWORD_FORGOT_TEXT, now)
+          .then((sent) => sent.forEach(deliver))
+          .catch((err: unknown) => console.error('[password-request]', err));
+      }
     }),
   );
 

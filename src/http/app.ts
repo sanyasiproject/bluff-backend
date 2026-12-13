@@ -26,6 +26,8 @@ export interface ApiOptions {
   adminApiKey: string;
   /** login, register and make-admin attempts per IP per 15 minutes */
   authAttempts?: number;
+  /** logged-out password-change asks per IP per hour */
+  passwordAsks?: number;
   /** who is online, for the friends list */
   presence: Presence;
   /** live update to a user's open apps when their friends or requests change */
@@ -88,10 +90,10 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
   if (store) {
     const limited = rateLimit(opts.authAttempts ?? 20, 15 * 60_000);
     const signOut = opts.onSignOut ?? (() => {});
-    app.use('/api/auth', authRoutes(store, limited, signOut));
+    app.use('/api/auth', authRoutes(store, limited, signOut, opts.onDirectMessage ?? (() => {}), rateLimit(opts.passwordAsks ?? 5, 60 * 60_000)));
     // cups: my cups (logged in) and a cup's card by code (logged out too, for invite links)
     app.use('/api', cupRoutes(store, opts.cups ?? (() => null)));
-    app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {}), opts.stakes));
+    app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {}), opts.stakes, opts.onDirectMessage ?? (() => {})));
     // search, profiles and friend requests: 20 a minute per user, shared
     const social = userRateLimit(20, 60_000);
     app.use('/api/friends', friendRoutes(store, opts.presence, opts.notifyFriends ?? (() => {}), opts.roomOfUser ?? (() => null), social, opts.onDmCleared ?? (() => {})));

@@ -36,6 +36,8 @@ export interface ServerDeps {
   store?: Store | null;
   adminApiKey?: string;
   authAttempts?: number;
+  /** logged-out password-change asks per IP per hour (default 5) */
+  passwordAsks?: number;
   /** abuse limits per network; defaults suit production */
   limits?: Partial<RoomLimits & { connectionsPerIp: number }>;
   /** bots' thinking pace: 1 = human-like (tests use a small number) */
@@ -74,6 +76,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
   const app = createApi(store, {
     adminApiKey: deps.adminApiKey ?? '',
     authAttempts: deps.authAttempts,
+    passwordAsks: deps.passwordAsks,
     presence,
     notifyFriends: (userId) => notifyFriends(userId),
     roomOfUser: (userId) => {

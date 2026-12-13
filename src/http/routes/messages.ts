@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { Store } from '../../services/store.js';
 import { SWITCH_TEXT } from '../../switches.js';
-import type { DirectMessage, DmClearedEvent, DmDeletedEvent, DmReadEvent } from '../../types.js';
+import type { DirectMessage, DmClearedEvent, DmDeletedEvent, DmReadEvent, SupportChatsResponse } from '../../types.js';
 import { asPayload, parseBefore, parseDmText, parseMessageId, parseUserId } from '../../validate.js';
 import { ApiError } from '../errors.js';
 import { ah, currentUser, requireUser, userRateLimit } from '../middleware.js';
@@ -21,7 +21,7 @@ export type DmCleared = (event: DmClearedEvent) => void;
 /** messages a sender may send per minute */
 export const DM_PER_MINUTE = 20;
 
-/** private messages between friends, under /api/friends */
+/** private messages between friends and in support chats (an admin and someone who isn't their friend), under /api/friends */
 export function messageRoutes(store: Store, deliver: DeliverDm, onRead: DmRead, onDeleted: DmDeleted): Router {
   const r = Router();
   r.use(requireUser(store));
@@ -31,6 +31,15 @@ export function messageRoutes(store: Store, deliver: DeliverDm, onRead: DmRead, 
     '/unread',
     ah(async (_req, res) => {
       res.json(await store.messages.unread(currentUser(res)._id.toHexString()));
+    }),
+  );
+
+  // support chats: password requests and admins' messages to people who aren't their friends
+  r.get(
+    '/support',
+    ah(async (_req, res) => {
+      const body: SupportChatsResponse = { chats: await store.messages.supportChats(currentUser(res)._id.toHexString()) };
+      res.json(body);
     }),
   );
 

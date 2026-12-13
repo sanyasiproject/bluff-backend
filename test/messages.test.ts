@@ -166,14 +166,14 @@ describe.skipIf(!MONGO)('private messages (MongoDB)', () => {
     await send(b, a, 'two');
     await send(c, a, 'three');
     await send(a, b, 'mine');
-    expect(await unread(a)).toEqual({ total: 3, byFriend: { [b.id]: 2, [c.id]: 1 } });
-    expect(await unread(b)).toEqual({ total: 1, byFriend: { [a.id]: 1 } });
+    expect(await unread(a)).toEqual({ total: 3, byFriend: { [b.id]: 2, [c.id]: 1 }, bySupport: {} });
+    expect(await unread(b)).toEqual({ total: 1, byFriend: { [a.id]: 1 }, bySupport: {} });
     expect((await api().post(`/api/friends/${b.id}/messages/read`).set(bearer(a.token))).status).toBe(204);
-    expect(await unread(a)).toEqual({ total: 1, byFriend: { [c.id]: 1 } });
+    expect(await unread(a)).toEqual({ total: 1, byFriend: { [c.id]: 1 }, bySupport: {} });
     expect((await history(b, a)).messages.filter((m) => m.from === b.id).every((m) => m.read)).toBe(true);
     // an ex-friend's unread messages stop counting
     await api().post(`/api/friends/${a.id}/remove`).set(bearer(c.token));
-    expect(await unread(a)).toEqual({ total: 0, byFriend: {} });
+    expect(await unread(a)).toEqual({ total: 0, byFriend: {}, bySupport: {} });
   });
 
   it('delivers live to the receiver and the sender’s other phones, and tells both about reads', async () => {
@@ -225,7 +225,7 @@ describe.skipIf(!MONGO)('private messages (MongoDB)', () => {
     const gone = [next<DmDeletedEvent>(a1, 'dm:deleted'), next<DmDeletedEvent>(b1, 'dm:deleted')];
     expect((await unsend(a, b, sent.id)).status).toBe(204);
     for (const e of await Promise.all(gone)) expect(e).toEqual({ id: sent.id, from: a.id, to: b.id });
-    expect(await unread(b)).toEqual({ total: 0, byFriend: {} });
+    expect(await unread(b)).toEqual({ total: 0, byFriend: {}, bySupport: {} });
     expect((await history(b, a)).messages).toEqual([]);
   });
 

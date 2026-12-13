@@ -109,6 +109,8 @@ export interface UserDoc {
   held?: HeldStake;
   /** forgot-password code an admin turned on: only its hash, valid until `until`, wrong tries so far */
   resetCode?: { hash: string; until: Date; tries: number };
+  /** when the account last asked the admins for a password change (one ask every PASSWORD_REQUEST_EVERY_H hours) */
+  passwordRequestAt?: Date;
   /** an admin deleted the account: personal data erased, login blocked */
   deletedAt?: Date;
   /** cups won, newest first, at most CUPS.trophiesKeep */

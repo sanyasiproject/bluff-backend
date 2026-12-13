@@ -104,6 +104,7 @@ export function toPublicUser(u: WithId<UserDoc>): PublicUser {
     rank: rankViewOf(u.ranked, undefined, undefined, seasonsPlayed(u)),
     nameChangeAt: nextNameChangeOf(u),
     resetCodeOn: !!u.resetCode && u.resetCode.until.getTime() > Date.now() && u.resetCode.tries < RESET_CODE.tries,
+    passwordRequestAt: u.passwordRequestAt?.toISOString() ?? null,
     loginStreak: loginStreakOf(u),
     spunToday: u.lastSpinDay === istDay(),
     // cups won, newest first, and the named cups pinned to the profile
@@ -492,7 +493,7 @@ export class UserService {
       $set: { username, displayName: DELETED_NAME, nameWords: [], blocked: true, deletedAt: now },
       $unset: {
         passwordHash: '', avatar: '', cardBack: '', tableTheme: '', habits: '', shop: '', giftsClaimed: '', resetCode: '',
-        tutorials: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '',
+        tutorials: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '', passwordRequestAt: '',
       },
     });
     let updated: WithId<UserDoc> | null;

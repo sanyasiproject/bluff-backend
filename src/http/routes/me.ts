@@ -5,6 +5,9 @@ import { SHOP_LOOK_KINDS, shopWearOf } from '../../services/shop.js';
 import { toPublicUser } from '../../services/users.js';
 import {
   BLOCKED_NAME_TEXT,
+  PASSWORD_REQUEST_EVERY_H,
+  PASSWORD_REQUEST_TEXT,
+  type PasswordRequestResponse,
   DEFAULT_CARD_BACK,
   DEFAULT_TABLE_THEME,
   GAME_CATALOG,
@@ -23,6 +26,7 @@ import { asPayload, parseGameFilter, parseName, parseQueryInt } from '../../vali
 import { ApiError } from '../errors.js';
 import { STAKED_GAME_TEXT } from '../../services/escrow.js';
 import { ah, currentUser, requireUser, userRateLimit } from '../middleware.js';
+import type { DeliverDm } from './messages.js';
 import { addPresetRoutes } from './presets.js';
 
 /** what /api/me needs from the live rooms for staked games */
@@ -33,7 +37,7 @@ export interface MeStakes {
   liveGameOf?: (code: string) => string | null;
 }
 
-export function meRoutes(store: Store, onLookChanged: (userId: string, look: PlayerLook) => void, stakes: MeStakes = {}): Router {
+export function meRoutes(store: Store, onLookChanged: (userId: string, look: PlayerLook) => void, stakes: MeStakes = {}, deliver: DeliverDm = () => {}): Router {
   const r = Router();
   // rooms the player is in show the new look at once
   const lookChanged = (user: PublicUser) =>
@@ -147,6 +151,19 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
       const tier = asPayload(req.body).tier;
       if (typeof tier !== 'number' || !Number.isInteger(tier)) throw new ApiError(400, 'That tier is not on the pass');
       const body: PassClaimResponse = await store.pass.claim(currentUser(res)._id, tier);
+      res.json(body);
+    }),
+  );
+
+  // asks every admin for a password change: a private message from this account, once every PASSWORD_REQUEST_EVERY_H hours
+  r.post(
+    '/password-request',
+    ah(async (_req, res) => {
+      const me = currentUser(res)._id;
+      const now = new Date();
+      if (!(await store.messages.claimPasswordRequest({ id: me }, now))) throw await store.messages.passwordRequestWait(me);
+      for (const msg of await store.messages.sendPasswordRequest(me, PASSWORD_REQUEST_TEXT, now)) deliver(msg);
+      const body: PasswordRequestResponse = { ok: true, nextAt: new Date(now.getTime() + PASSWORD_REQUEST_EVERY_H * 3_600_000).toISOString() };
       res.json(body);
     }),
   );

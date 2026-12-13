@@ -2528,6 +2528,8 @@ export interface PublicUser {
   nameChangeAt?: string | null;
   /** an admin turned a password reset code on for this account (still usable): Profile shows Change password with the code (missing from older servers: off) */
   resetCodeOn?: boolean;
+  /** when this account last asked the admins for a password change (ISO), null if never; another ask waits PASSWORD_REQUEST_EVERY_H (missing from older servers) */
+  passwordRequestAt?: string | null;
   /** chosen avatar ("face.bg"); null shows the first letter */
   avatar: string | null;
   /** chosen card back (CARD_BACKS id); null until picked (shown as the classic back) */
@@ -2640,6 +2642,24 @@ export type AuditAction = 'coins' | 'make_admin' | 'update' | 'password' | 'gift
 
 /** forgot password: an admin turns a 6-digit code on for one account; it lasts `hours`, and `tries` wrong codes end it */
 export const RESET_CODE = { digits: 6, hours: 24, tries: 5 } as const;
+
+/**
+ * asking the admins for a password change: Profile → Settings (logged in: POST /api/me/password-request, no body) or the
+ * Forgot password screen (logged out: POST /auth/password-request with PasswordRequestBody). Every admin gets a private
+ * message from that account in a support chat (see SupportChat); one ask per account every PASSWORD_REQUEST_EVERY_H hours.
+ * The logged-out answer never says whether the username exists.
+ */
+export const PASSWORD_REQUEST_EVERY_H = 24;
+export const PASSWORD_REQUEST_TEXT = '🔑 Please help me change my password.';
+export const PASSWORD_FORGOT_TEXT = "🔑 I forgot my password and can't log in. Please help me reset it.";
+export interface PasswordRequestBody {
+  username: string;
+}
+export interface PasswordRequestResponse {
+  ok: true;
+  /** logged in only: when the next ask is possible (ISO) */
+  nextAt?: string;
+}
 
 /** POST /api/admin/users/:id/reset-code body: on makes a new code (any old one ends), off deletes it */
 export interface AdminResetCodeBody {
@@ -3403,11 +3423,42 @@ export interface DmHistoryResponse {
   more: boolean;
 }
 
-/** GET /api/friends/unread: messages I haven't read, from current friends */
+/** GET /api/friends/unread: messages I haven't read, from current friends and support chats */
 export interface DmUnreadResponse {
   total: number;
   /** friend id → count; friends with none are left out */
   byFriend: Record<string, number>;
+  /** support chat person id → count (missing from older servers) */
+  bySupport?: Record<string, number>;
+}
+
+/**
+ * support chats: private messages between an admin and a player who aren't friends. A password-change request opens
+ * one with every admin; an admin can also start one with anyone. The player can write back while one is open
+ * (SUPPORT_OPEN_DAYS since the request or the admin's last message). They use the same message routes, events and
+ * DirectMessage as friends' chats; GET /api/friends/support lists them
+ */
+export const SUPPORT_OPEN_DAYS = 7;
+export interface SupportChat {
+  /** the other person */
+  id: string;
+  username: string;
+  displayName: string;
+  avatar: string | null;
+  /** the other person is an admin (for a player: their admins; for an admin: false unless both are admins) */
+  admin: boolean;
+  /** the newest message, null if none yet */
+  last: DirectMessage | null;
+  /** messages from them I haven't read */
+  unread: number;
+  /** the player's open password request (ISO), null if none: admins see it as a 🔑 Password tag */
+  passwordRequestAt: string | null;
+  /** the player can still write back (open); admins can always write */
+  open: boolean;
+}
+/** GET /api/friends/support: newest first */
+export interface SupportChatsResponse {
+  chats: SupportChat[];
 }
 
 /** socket event `dm:read`, sent to both people: reader read everything the other sent them */
