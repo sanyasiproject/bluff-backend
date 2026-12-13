@@ -12,7 +12,6 @@ import { seeded } from '../games/bomb/tasks.js';
 import { CarromGame } from '../games/carrom/game.js';
 import { ChessTable } from '../games/chess/game.js';
 import { ColorWarGame } from '../games/colorwar/game.js';
-import { DartsGame } from '../games/darts/game.js';
 import { DotsGame } from '../games/dots/game.js';
 import { FruitGame } from '../games/fruit/game.js';
 import { GomokuGame } from '../games/gomoku/game.js';
@@ -36,7 +35,7 @@ import { RangGame } from '../rang/game.js';
 import { ReplayRecorder } from '../replay.js';
 import { Room } from '../rooms.js';
 import { Codec, type ClassSpec } from './codec.js';
-import { chessHistory, plain } from './specs.js';
+import { chessHistory, dartsSaved, plain } from './specs.js';
 
 
 export const ROOM_CLASSES: ClassSpec[] = [
@@ -48,7 +47,7 @@ export const ROOM_CLASSES: ClassSpec[] = [
   plain('LudoGame', LudoGame),
   plain('SnakesGame', SnakesGame),
   plain('RmcsGame', RmcsGame),
-  plain('DartsGame', DartsGame),
+  dartsSaved,
   plain('DotsGame', DotsGame),
   plain('ColorWarGame', ColorWarGame),
   plain('FruitGame', FruitGame),

@@ -2,7 +2,7 @@ import { gauss, secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, DartsEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { standingsOf } from '../../standings.js';
-import { dartScore, DARTS_PER_TURN, gameOpt, PARTY_COLORS, type Card, type DartThrow, type DartsView, type GameConfig } from '../../types.js';
+import { dartScore, DARTS_PER_TURN, gameOpt, PARTY_COLORS, type Card, type DartsBullOff, type DartThrow, type DartsView, type GameConfig } from '../../types.js';
 
 /** Darts' per-account counters (stats.perGame.darts) */
 export type DartsTally = { t180: number; bulls: number; checkouts: number };
@@ -27,7 +27,7 @@ const emptyStats = (): PlayerStats & { tallies: DartsTally } => ({
 
 const ev = (e: DartsEvent): GameEvent => ({ kind: 'darts', ev: e });
 
-/** Darts 301 / 501: three darts a turn, count down to exactly 0; below 0 is a bust; no cards */
+/** Darts 301 / 501: 1–3 darts a turn (the host's pick), count down to exactly 0; below 0 is a bust; fair rounds end in bull-offs; no cards */
 export class DartsGame implements TableGame<Card> {
   readonly hands = new Map<string, Card[]>();
   readonly stats = new Map<string, PlayerStats>();
@@ -56,6 +56,24 @@ export class DartsGame implements TableGame<Card> {
   stepSeq = 0;
   /** a bot's pause before its next dart (ms at speed 1) */
   botPaceMs: number = BOT_PACE[0];
+  /** darts a turn (opts.darts) */
+  readonly perTurn: number;
+  /** the random first seat: every round starts there, or at the next seat still in play */
+  starter: string;
+  /** the turn round, from 1 */
+  round = 1;
+  /** this round's throwers in seat order from its first seat */
+  roundOrder: string[] = [];
+  /** who has had their turn this round */
+  played = new Set<string>();
+  /** hit zero this round, placed when it ends */
+  waiting: string[] = [];
+  /** players who hit zero in the same round, throwing one dart each at the bull */
+  bullOff: DartsBullOff | null = null;
+  /** groups still to place after the bull-off on now, best places first (round: their next bull-off round) */
+  bullQueue: { ids: string[]; round: number }[] = [];
+  /** players a bull-off placed: true for its winner (the announcer's line) */
+  bullPlaced = new Map<string, boolean>();
 
   constructor(
     readonly order: string[],
@@ -66,14 +84,26 @@ export class DartsGame implements TableGame<Card> {
   ) {
     if (order.length < 2 || order.length > PARTY_COLORS.length) throw new GameError('Darts needs 2 to 4 players');
     this.start = gameOpt<number>(config, 'start') === 501 ? 501 : 301;
+    const darts = gameOpt<number>(config, 'darts');
+    this.perTurn = darts === 2 || darts === 3 ? darts : 1;
     this.bots = new Set(botIds);
     for (const id of order) {
       this.left.set(id, this.start);
       this.stats.set(id, emptyStats());
     }
-    this.turnId = order[rand(order.length)];
+    this.starter = order[rand(order.length)];
+    this.beginRound();
+    this.turnId = this.roundOrder[0];
     this.turnStart = this.start;
     this.paceBot();
+  }
+
+  /** a game saved before fair rounds: the old three darts a turn, rounds counted from the player on turn */
+  static revive(g: DartsGame): void {
+    if (g.perTurn !== undefined) return;
+    Object.assign(g, { perTurn: DARTS_PER_TURN, starter: g.turnId ?? g.order[0], round: 1, waiting: [], bullOff: null, bullQueue: [], bullPlaced: new Map() });
+    g.beginRound();
+    if (g.turnDone && g.turnId) g.played.add(g.turnId);
   }
 
   hand(_id: string): Card[] {
@@ -92,6 +122,11 @@ export class DartsGame implements TableGame<Card> {
     return this.order.includes(id) && !this.isOut(id) && !this.places.includes(id);
   }
 
+  /** still taking turns: in play and not waiting on a zero */
+  private takesTurns(id: string): boolean {
+    return this.inPlay(id) && !this.waiting.includes(id);
+  }
+
   private tallyOf(id: string): DartsTally {
     return this.stats.get(id)!.tallies as DartsTally;
   }
@@ -105,6 +140,7 @@ export class DartsGame implements TableGame<Card> {
     const hx = x + gauss(this.jitter) * shake;
     const hy = y + gauss(this.jitter) * shake;
     const hit = dartScore(hx, hy);
+    if (this.bullOff) return this.bullDart(id, hx, hy, hit);
     const before = this.left.get(id)!;
     const after = before - hit.score;
     const bust = after < 0;
@@ -126,52 +162,167 @@ export class DartsGame implements TableGame<Card> {
       this.tallyOf(id).checkouts++;
       return [...events, ...this.endTurn(id, turnTotal, false, true)];
     }
-    if (this.thrown.length >= DARTS_PER_TURN) return [...events, ...this.endTurn(id, turnTotal, false, false)];
+    if (this.thrown.length >= this.perTurn) return [...events, ...this.endTurn(id, turnTotal, false, false)];
     return events;
+  }
+
+  /** a bull-off dart: only how far from the centre it lands counts; scores stay as they are */
+  private bullDart(id: string, hx: number, hy: number, hit: ReturnType<typeof dartScore>): GameEvent[] {
+    this.seq++;
+    this.stepSeq++;
+    const x = round3(hx);
+    const y = round3(hy);
+    const dart: DartThrow = { seq: this.seq, playerId: id, x, y, ...hit, dart: 1, bust: false, dist: round3(Math.hypot(x, y)) };
+    this.bullOff!.thrown.push(dart);
+    this.thrown = [dart];
+    this.last = dart;
+    this.turnDone = true;
+    this.paceBot();
+    return [ev({ type: 'throw', dart: { ...dart }, turnTotal: 0 }), ...this.settle()];
   }
 
   private endTurn(id: string, total: number, bust: boolean, out: boolean): GameEvent[] {
     this.turnDone = true;
+    this.played.add(id);
     const t180 = !bust && this.thrown.length === DARTS_PER_TURN && total === 180;
     if (t180) this.tallyOf(id).t180++;
-    const events: GameEvent[] = [ev({ type: 'turnEnd', playerId: id, total: bust ? 0 : total, bust, out, t180 })];
-    if (!out) return events;
-    this.places.push(id);
-    events.push({ kind: 'finish', playerId: id, place: this.places.length });
-    const still = this.order.filter((p) => this.inPlay(p));
-    // the last one standing takes the last place
-    if (still.length <= 1) {
-      if (still[0]) {
-        this.places.push(still[0]);
-        events.push({ kind: 'finish', playerId: still[0], place: this.places.length });
-      }
-      return [...events, ...this.end()];
-    }
-    return events;
+    // zero waits for the round to finish, so everyone gets as many turns
+    if (out) this.waiting.push(id);
+    return [ev({ type: 'turnEnd', playerId: id, total: bust ? 0 : total, bust, out, t180 }), ...this.settle()];
   }
 
-  /** after the pause: the next player in play steps up */
+  /** a new round: everyone still in play, in seat order from the starter (or the next seat still in play) */
+  private beginRound(): void {
+    const n = this.order.length;
+    const at = this.order.indexOf(this.starter);
+    this.roundOrder = [];
+    for (let step = 0; step < n; step++) {
+      const id = this.order[(at + step) % n];
+      if (this.inPlay(id)) this.roundOrder.push(id);
+    }
+    this.played = new Set();
+    this.waiting = [];
+  }
+
+  /** who has thrown in the bull-off on now */
+  private bullThrown(): Set<string> {
+    return new Set(this.bullOff?.thrown.map((d) => d.playerId) ?? []);
+  }
+
+  /** the next to throw: the bull-off's next player, else the round's next; null when everyone has */
+  private nextActor(): string | null {
+    if (this.bullOff) {
+      const done = this.bullThrown();
+      return this.bullOff.ids.find((id) => !done.has(id) && this.inPlay(id)) ?? null;
+    }
+    return this.roundOrder.find((id) => !this.played.has(id) && this.takesTurns(id)) ?? null;
+  }
+
+  /** can still throw now (in the bull-off, or in this round) */
+  private isActor(id: string): boolean {
+    if (this.bullOff) return this.bullOff.ids.includes(id) && !this.bullThrown().has(id) && this.inPlay(id);
+    return this.roundOrder.includes(id) && !this.played.has(id) && this.takesTurns(id);
+  }
+
+  /** after a turn, a bull-off dart or someone leaving: a finished round or bull-off gives its places */
+  private settle(): GameEvent[] {
+    if (this.over) return [];
+    if (this.bullOff) {
+      const b = this.bullOff;
+      b.ids = b.ids.filter((id) => this.inPlay(id));
+      const done = this.bullThrown();
+      // everyone has thrown, or only one is left: they take the better place
+      return b.ids.length <= 1 || b.ids.every((id) => done.has(id)) ? this.endBullOff() : [];
+    }
+    return this.nextActor() ? [] : this.endRound();
+  }
+
+  /** the round is over: one who hit zero takes the next place; two or more have a bull-off for theirs */
+  private endRound(): GameEvent[] {
+    const out = this.waiting.filter((id) => this.inPlay(id));
+    this.waiting = [];
+    if (out.length >= 2) return this.startBullOff(out, 1);
+    return [...(out.length === 1 ? this.place(out[0]) : []), ...this.checkEnd()];
+  }
+
+  private startBullOff(ids: string[], round: number): GameEvent[] {
+    const place = this.places.length + 1;
+    this.bullOff = { ids, thrown: [], place, round };
+    return [ev({ type: 'bullOff', ids: [...ids], place, round })];
+  }
+
+  /** every tied player has thrown: closest first; exact ties throw again for their shared places */
+  private endBullOff(): GameEvent[] {
+    const b = this.bullOff!;
+    this.bullOff = null;
+    const dist = new Map(b.thrown.filter((d) => b.ids.includes(d.playerId)).map((d) => [d.playerId, d.dist!]));
+    // a stable sort keeps tied players in their throwing order
+    const ranked = b.ids.filter((id) => dist.has(id)).sort((p, q) => dist.get(p)! - dist.get(q)!);
+    const groups: string[][] = [];
+    for (const id of ranked) {
+      const last = groups[groups.length - 1];
+      if (last && dist.get(last[0]) === dist.get(id)) last.push(id);
+      else groups.push([id]);
+    }
+    // the one left when the rest walked out, before throwing
+    for (const id of b.ids) if (!dist.has(id)) groups.push([id]);
+    const [first, ...rest] = groups;
+    this.bullQueue = [...rest.map((ids) => ({ ids, round: b.round + 1 })), ...this.bullQueue];
+    const events: GameEvent[] = [];
+    if (first?.length === 1) {
+      this.bullPlaced.set(first[0], true);
+      events.push(...this.place(first[0]));
+    } else if (first) this.bullQueue.unshift({ ids: first, round: b.round + 1 });
+    return [...events, ...this.placeQueued()];
+  }
+
+  /** places the waiting bull-off groups in order until one needs another throw; then checks for the end */
+  private placeQueued(): GameEvent[] {
+    const events: GameEvent[] = [];
+    while (this.bullQueue.length > 0) {
+      const g = this.bullQueue.shift()!;
+      const ids = g.ids.filter((id) => this.inPlay(id));
+      if (ids.length >= 2) return [...events, ...this.startBullOff(ids, g.round)];
+      if (ids.length === 1) {
+        this.bullPlaced.set(ids[0], false);
+        events.push(...this.place(ids[0]));
+      }
+    }
+    return [...events, ...this.checkEnd()];
+  }
+
+  private place(id: string): GameEvent[] {
+    this.places.push(id);
+    return [{ kind: 'finish', playerId: id, place: this.places.length }];
+  }
+
+  /** one player or none still in play: the last one takes the last place and the game ends */
+  private checkEnd(): GameEvent[] {
+    const still = this.order.filter((p) => this.inPlay(p));
+    if (still.length > 1) return [];
+    return [...(still[0] ? this.place(still[0]) : []), ...this.end()];
+  }
+
+  /** after the pause: the next player steps up */
   nextTurn(): GameEvent[] {
-    if (this.over || !this.turnDone || !this.turnId) return [];
-    this.passFrom(this.turnId);
+    if (this.over || !this.turnDone) return [];
+    this.advance();
     return [];
   }
 
-  private passFrom(id: string): void {
+  /** the next thrower steps up; a new round once everyone has had their turn */
+  private advance(): void {
     this.turnDone = false;
     this.thrown = [];
     this.stepSeq++;
-    const n = this.order.length;
-    const at = this.order.indexOf(id);
-    this.turnId = null;
-    for (let step = 1; step <= n; step++) {
-      const next = this.order[(at + step) % n];
-      if (this.inPlay(next)) {
-        this.turnId = next;
-        break;
-      }
+    let next = this.nextActor();
+    if (!next && !this.bullOff) {
+      this.round++;
+      this.beginRound();
+      next = this.nextActor();
     }
-    this.turnStart = this.turnId ? this.left.get(this.turnId)! : 0;
+    this.turnId = next;
+    this.turnStart = next ? this.left.get(next)! : 0;
     this.paceBot();
   }
 
@@ -210,10 +361,13 @@ export class DartsGame implements TableGame<Card> {
 
   private drop(id: string, kicked: boolean): GameEvent[] {
     // a turn in progress doesn't count
-    if (this.turnId === id && !this.turnDone) this.left.set(id, this.turnStart);
+    if (this.turnId === id && !this.turnDone && !this.bullOff) this.left.set(id, this.turnStart);
     this.stepSeq++;
+    this.waiting = this.waiting.filter((p) => p !== id);
     const still = this.order.filter((p) => this.inPlay(p));
     if (still.length <= 1) {
+      // the one left already hit zero: that's their place
+      const events = still[0] && this.left.get(still[0]) === 0 ? this.place(still[0]) : [];
       if (this.places.length === 0) {
         // a kick leaves no fair winner; a walk-out hands the game to whoever is left
         if (kicked || !still[0]) {
@@ -223,10 +377,12 @@ export class DartsGame implements TableGame<Card> {
         this.places.push(still[0]);
         return [{ kind: 'finish', playerId: still[0], place: 1 }, ...this.end()];
       }
-      return this.end();
+      return [...events, ...this.end()];
     }
-    if (this.turnId === id) this.passFrom(id);
-    return [];
+    // their going may finish the round or the bull-off; the next thrower steps up at once if it was their go
+    const events = this.settle();
+    if (!this.over && !this.turnDone && (this.turnId === null || !this.isActor(this.turnId))) this.advance();
+    return events;
   }
 
   /** first to check out */
@@ -253,8 +409,13 @@ export class DartsGame implements TableGame<Card> {
   view(): DartsView {
     const places: Record<string, number> = {};
     this.places.forEach((id, i) => (places[id] = i + 1));
+    const b = this.bullOff;
     return {
       start: this.start,
+      perTurn: this.perTurn,
+      round: this.round,
+      waiting: [...this.waiting],
+      bullOff: b ? { ids: [...b.ids], thrown: b.thrown.map((d) => ({ ...d })), place: b.place, round: b.round } : null,
       left: Object.fromEntries(this.order.map((id) => [id, this.left.get(id)!])),
       turnId: this.over ? null : this.turnId,
       thrown: this.thrown.map((d) => ({ ...d })),

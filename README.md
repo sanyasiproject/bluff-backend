@@ -209,19 +209,36 @@ handshake; a game won't start while a seated person's app lacks it ("must update
 
 ### Darts (`config.game: 'darts'`, `src/games/darts/`)
 
-- 2–4 players, `opts.start` 301 or 501, turns in seat order from a random first player; colours `PARTY_COLORS` by seat.
+- 2–4 players, `opts.start` 301 or 501, `opts.darts` darts a turn 1 / 2 / 3 (default 1; `DARTS_TURN_CHOICES`, `view.perTurn`; a
+  game saved before this option plays on with 3); colours `PARTY_COLORS` by seat.
+- Fair rounds (`view.round`, from 1): a random first player starts every round, and each round goes in seat order from there (or
+  from the next seat still in play once the starter is placed or gone), so everyone gets the same number of turns.
 - Move `{ type: 'throw', x, y }`: where the app's wobbling reticle was released, board units (centre 0,0, x right, y up, scoring
-  radius 1; clamped to ±2). The server adds its own shake (Normal, σ `DART_SHAKE` 0.03), scores it with `dartScore` and subtracts.
-  Every dart bumps `last.seq` and lands in `thrown`.
-- Below 0 is a bust: `left` goes back to `turnStart`, `last.bust`, the turn ends. Exactly 0 checks out (a place, `places`); play
-  goes on until one is left, who takes the last place. After a turn ends (3 darts, bust or checkout) the turn stays on the thrower
-  for `DARTS_TURN_PAUSE_MS` (1.6 s) so the board shows its darts; a throw then gets "Wait for the next turn". Then `turnId` moves on,
-  `thrown` empties and `turnStart` is the new player's `left` (`last` stays).
+  radius 1; clamped to ±2). The server adds its own shake (`DART_SHAKE`, none for people: the sweep is the skill), scores it with
+  `dartScore` and subtracts. Every dart (bull-off darts too) bumps `last.seq` and lands in `thrown`.
+- Below 0 is a bust: `left` goes back to `turnStart`, `last.bust`, the turn ends. A turn ends after `perTurn` darts, a bust or
+  hitting zero; then the turn stays on the thrower for `DARTS_TURN_PAUSE_MS` (1.6 s) so the board shows its darts (a throw gets
+  "Wait for the next turn"), then `turnId` moves on, `thrown` empties and `turnStart` is the new player's `left` (`last` stays).
+- Hitting zero puts the player in `view.waiting`: no more turns, and the round carries on with those who haven't thrown in it. At
+  the round's end one waiting player takes the next place (`places`); two or more have a bull-off for those places (`view.bullOff`
+  `{ ids, thrown, place, round }`, throwing in the round's order): `turnId` is the thrower, the same `throw` move, one dart each;
+  the landed point gives `dist` (distance from the centre, 3 decimals) and scores don't change. Closest takes `place`, the next
+  `place + 1` and so on; players exactly as far throw again among themselves (`round` 2, 3…) for their shared places. Then, with
+  one player or none left in play, the last one takes the last place and the game ends; otherwise the next round starts. Later
+  places work the same way.
+- Leaving is a forfeit (a turn in progress doesn't count; a waiting player or bull-off thrower who leaves loses; one tied player
+  left takes the better place; a lone player who already hit zero is placed). Two players: a walk-out or a kick while the other
+  waits on zero gives them the win.
 - Bots throw through `auto()` 1.1–1.8 s apart, aiming at treble 20, or at an exact one-dart finish (single, treble, double, bull),
-  or a set-up single, with level noise (σ Normal 0.22, Hard 0.14, Expert 0.08). A person's timed-out turn throws one Hard dart.
-- Winner: first to check out; the rest by place, then fewest points left. Leaving is a forfeit (a turn in progress doesn't count).
-- Counters `stats.perGame.darts.t180/bulls/checkouts` (bulls = the 50 only); awards Maximum! and Bull hunter. Announcer: "ONE
-  HUNDRED AND EIGHTY! 🎯 Asha", "Bust! Asha stays on 32", "Bullseye for Asha! 🐂", "Asha checked out first! 🏆".
+  or a set-up single, with level noise (σ Normal 0.22, Hard 0.14, Expert 0.08); in a bull-off at the centre with the same noise. A
+  person's timed-out turn (or bull-off dart) throws one Hard dart.
+- Winner: first place (checked out alone in the first round anyone did, or the bull-off's winner); the rest by place, then fewest
+  points left.
+- Counters `stats.perGame.darts.t180/bulls/checkouts` (t180 only with 3 darts a turn; bulls = the 50 only, not bull-off darts);
+  awards Maximum! and Bull hunter. Announcer: "ONE HUNDRED AND EIGHTY! 🎯 Asha", "Bust! Asha stays on 32", "Bullseye for Asha! 🐂",
+  "Asha hit zero! The rest finish the round", "Asha checked out first! 🏆", "Bull-off! Asha and Ravi: closest to the bull wins"
+  (later places: "closest to the bull takes 2nd"), "Still tied! Asha and Ravi throw again", "Asha wins the bull-off 🎯" (or "… for
+  2nd 🎯"). Two perfect throws at the same spot would tie for ever; real throws never land exactly alike.
 
 ### Dots and Boxes (`config.game: 'dots'`, `src/games/dots/`)
 

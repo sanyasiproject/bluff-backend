@@ -69,9 +69,9 @@ const cwOf = (c: Client) => (c.state!.plugged as { kind: 'colorwar'; colorwar: C
 
 describe('Darts over sockets', () => {
   it('two people throw a whole 301 game with game:move; the turn waits for its pause', async () => {
-    const people = await room('darts', 2, 0, { start: 301 });
+    const people = await room('darts', 2, 0, { start: 301, darts: 2 });
     const v0 = dartsOf(people[0]);
-    expect(v0).toMatchObject({ start: 301, thrown: [], turnStart: 301, last: null, places: {} });
+    expect(v0).toMatchObject({ start: 301, perTurn: 2, round: 1, waiting: [], bullOff: null, thrown: [], turnStart: 301, last: null, places: {} });
     expect(Object.values(v0.left)).toEqual([301, 301]);
     const idle = people.find((p) => p.state!.meId !== dartsOf(p).turnId)!;
     expect(await send(idle, 'game:move', { kind: 'darts', move: { type: 'throw', x: 0, y: 0 } })).toEqual({ ok: false, error: 'Not your turn' });
@@ -81,7 +81,8 @@ describe('Darts over sockets', () => {
       const p = people.find((x) => x.state!.meId === dartsOf(x).turnId);
       if (!p) break;
       const seq = dartsOf(p).last?.seq ?? 0;
-      const t = targetFor(dartsOf(p).left[p.state!.meId]);
+      // a bull-off: each at a different spot (two perfect throws would tie for ever)
+      const t = dartsOf(p).bullOff ? { x: 0, y: 0.1 + 0.1 * people.indexOf(p) } : targetFor(dartsOf(p).left[p.state!.meId]);
       const res = await send(p, 'game:move', { kind: 'darts', move: { type: 'throw', ...t } });
       if (res.error === 'Wait for the next turn') {
         waits++;
@@ -97,7 +98,14 @@ describe('Darts over sockets', () => {
     expect(end.winnerIds).toHaveLength(1);
     expect(dartsOf(people[0]).left[end.winnerIds[0]]).toBe(0);
     expect(people[0].notes.some((n) => n.kind === 'over' && /^Game over\. P\d wins 🎉$/.test(n.text))).toBe(true);
+    // both had as many turns: whoever hit zero waited for the round to finish
+    expect(dartsOf(people[0]).round).toBeGreaterThan(1);
   }, 120_000);
+
+  it('a bot with the default one dart a turn', async () => {
+    const [me] = await room('darts', 1, 1, { start: 301 });
+    expect(dartsOf(me)).toMatchObject({ perTurn: 1, round: 1, bullOff: null });
+  }, 30_000);
 
   it('a bot throws its own darts', async () => {
     const [me] = await room('darts', 1, 1, { start: 301 });

@@ -289,7 +289,9 @@ export type SnakesEvent =
 /** one dart (turnTotal: the turn's points so far), then the turn's end (bust: went below 0; out: hit exactly 0) */
 export type DartsEvent =
   | { type: 'throw'; dart: DartThrow; turnTotal: number }
-  | { type: 'turnEnd'; playerId: string; total: number; bust: boolean; out: boolean; t180: boolean };
+  | { type: 'turnEnd'; playerId: string; total: number; bust: boolean; out: boolean; t180: boolean }
+  /** players who hit zero in the same round throw at the bull for `place` and down (round 2+: still tied, again) */
+  | { type: 'bullOff'; ids: string[]; place: number; round: number };
 
 /** one Dots and Boxes line and the boxes it closed (any closed box gives another turn) */
 export type DotsEvent = { type: 'line'; playerId: string; line: number; closed: number[] };

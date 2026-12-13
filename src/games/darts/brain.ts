@@ -30,9 +30,9 @@ export function targetFor(left: number): { x: number; y: number } {
   return aimAt(Math.min(20, left - 20), MID.single);
 }
 
-/** a bot's (or a timed-out person's) dart: aim, then the level's hand noise */
+/** a bot's (or a timed-out person's) dart: aim (the centre in a bull-off), then the level's hand noise */
 export function decide(g: DartsGame, id: string, level: BotLevel, rand: () => number): { type: 'throw'; x: number; y: number } {
-  const t = targetFor(g.left.get(id) ?? g.start);
+  const t = g.bullOff ? { x: 0, y: 0 } : targetFor(g.left.get(id) ?? g.start);
   const s = DART_AIM_NOISE[level];
   const r3 = (v: number) => Math.round(v * 1000) / 1000;
   return { type: 'throw', x: r3(t.x + gauss(rand) * s), y: r3(t.y + gauss(rand) * s) };

@@ -173,6 +173,7 @@ const CASES: { kind: LocalKind; opts: Opts; seats: LocalSeat[]; teams?: boolean 
   { kind: 'carrom', opts: { mode: 'freestyle' }, seats: seatsOf(1, 2, 'expert') },
   { kind: 'darts', opts: { start: 301 }, seats: seatsOf(1, 1) },
   { kind: 'darts', opts: { start: 501 }, seats: seatsOf(2, 2, 'expert') },
+  { kind: 'darts', opts: { start: 301, darts: 3 }, seats: seatsOf(1, 2, 'hard') },
 ];
 
 describe('local runner: full games', () => {

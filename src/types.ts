@@ -3780,7 +3780,14 @@ export const GAME_CATALOG: readonly GameInfo[] = [
   { kind: 'fruit', name: 'Fruit Slice Duel', emoji: '🍉', tagline: 'Fastest sword takes the fruit. Never cut the magnet!', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ff5252', '#00c853'],
     options: [{ id: 'rounds', label: 'Rounds', default: 15, choices: [{ value: 15, label: '15 items' }, { value: 25, label: '25 items' }] }] },
   { kind: 'darts', name: 'Darts', emoji: '🎯', tagline: 'Count down from 301, land exactly on zero', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#263238', '#d32f2f'],
-    options: [{ id: 'start', label: 'Start at', default: 301, choices: [{ value: 301, label: '301' }, { value: 501, label: '501' }] }] },
+    options: [
+      { id: 'start', label: 'Start at', default: 301, choices: [{ value: 301, label: '301' }, { value: 501, label: '501' }] },
+      { id: 'darts', label: 'Darts a turn', default: 1, choices: [
+        { value: 1, label: '1', hint: 'One dart, then the next player' },
+        { value: 2, label: '2' },
+        { value: 3, label: '3', hint: 'Classic: three darts a turn' },
+      ] },
+    ] },
   { kind: 'colorwar', name: 'Colour Wars', emoji: '🎨', tagline: 'Grow dots, burst and take over the board', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#00b0ff', '#ff4081'],
     options: [{ id: 'size', label: 'Board', default: 8, choices: [{ value: 5, label: '5 × 5' }, { value: 7, label: '7 × 7' }, { value: 8, label: '8 × 8' }, { value: 10, label: '10 × 10' }] }] },
   { kind: 'dots', name: 'Dots and Boxes', emoji: '⬛', tagline: 'Draw lines, close boxes, steal the board', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#3949ab', '#26c6da'],
@@ -4315,7 +4322,9 @@ export const PARTY_COLORS = ['#ff5252', '#40c4ff', '#69f0ae', '#ffd740'] as cons
 export const DART_NUMBERS = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5] as const;
 /** ring radii as a share of the board's scoring radius (1 = outer edge of the double ring); arcade-wide so 2x and 3x can be hit on a phone */
 export const DART_RINGS = { bull: 0.07, outerBull: 0.16, trebleIn: 0.54, trebleOut: 0.64, doubleIn: 0.86, doubleOut: 1 } as const;
+/** the most darts a turn; the host picks 1 to 3 (`opts.darts`, default 1; DartsView.perTurn) */
 export const DARTS_PER_TURN = 3;
+export const DARTS_TURN_CHOICES = [1, 2, 3] as const;
 
 export type DartRing = 'bull' | 'outerBull' | 'single' | 'treble' | 'double' | 'miss';
 /** what a dart at (x, y) scores; x right, y up, board centre (0,0), scoring radius 1 */
@@ -4341,14 +4350,40 @@ export interface DartThrow {
   ring: DartRing;
   number: number;
   score: number;
-  /** 1..3 in the turn */
+  /** 1..perTurn in the turn (1 in a bull-off) */
   dart: number;
   /** went below 0: the turn's darts don't count and the turn ends */
   bust: boolean;
+  /** a bull-off dart: how far it landed from the centre (board units, 3 decimals); scores and points left don't change */
+  dist?: number;
+}
+
+/**
+ * fair turns: everyone throws once a round, always starting from the same seat. Hitting zero waits for the round to
+ * finish, so everyone gets the same number of turns; players who hit zero in the same round then have a bull-off:
+ * one dart each at the centre, closest places higher (exact ties throw again)
+ */
+export interface DartsBullOff {
+  /** the tied players, in throwing order */
+  ids: string[];
+  /** this bull-off's darts so far, in order (each with `dist`) */
+  thrown: DartThrow[];
+  /** the best place it decides (the others follow in order) */
+  place: number;
+  /** 1 for the first throw, 2+ when some were still tied and throw again */
+  round: number;
 }
 
 export interface DartsView {
   start: 301 | 501;
+  /** darts a turn (1–3, the host's pick) */
+  perTurn: number;
+  /** the turn round, from 1 */
+  round: number;
+  /** hit zero this round, waiting for the round to finish before being placed */
+  waiting: string[];
+  /** players who hit zero in the same round throw one dart each at the bull; null when none (turnId is the thrower) */
+  bullOff: DartsBullOff | null;
   /** points left per player */
   left: Record<string, number>;
   turnId: string | null;
@@ -4361,7 +4396,7 @@ export interface DartsView {
   places: Record<string, number>;
 }
 
-/** aim at (x, y) in board units where the wobbling reticle was released; the server adds a small shake */
+/** aim at (x, y) in board units where the wobbling reticle was released; the server adds a small shake (a bull-off dart too) */
 export type DartsMoveInput = { type: 'throw'; x: number; y: number };
 
 // ─── Dots and Boxes ───────────────────────────────────────────────────────────────────────
