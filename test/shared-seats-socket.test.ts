@@ -226,7 +226,8 @@ describe('shared seats over sockets: the remove vote', () => {
     expect(await send(p0, 'room:voteApprove', { yes: true })).toMatchObject({ ok: true });
     await until(() => p3.state!.players[1]?.name === 'P3');
     expect(p3.state!.phase).toBe('playing');
-    // P3 now plays the seat alone: no partner left on it
-    expect(p3.state!.mates?.map((m) => m.id)).toEqual([ids[2]]);
+    // P3 now plays P1's seat alone (the seat id stays)
+    expect(p3.state!.seatId).toBe(ids[1]);
+    expect(p3.state!.players.map((p) => p.id)).toEqual([ids[0], ids[1]]);
   }, 60_000);
 });
