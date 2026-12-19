@@ -27,6 +27,8 @@ export interface Member {
   watchByChoice: boolean;
   /** 2v2 slot 0-3 (🔵 0 & 2, 🟠 1 & 3); null when not in a team slot */
   slot: number | null;
+  /** shared seats lobby: the side they sit on (0 = first seat); null when watching or pairs are off (missing on older saves) */
+  side?: number | null;
   /** account id when logged in; null for guests */
   userId: string | null;
   /** coin balance as last seen (display only); null for guests */
@@ -57,6 +59,8 @@ export interface Member {
   hasRang: boolean;
   /** registry games their app knows (handshake auth.games); such a game waits for older apps to update */
   games: string[];
+  /** their app shows shared seats (handshake auth.pairs); a game with a shared seat waits for older apps to update (missing: no) */
+  hasPairs?: boolean;
   /** Ludo looks they picked on their phone (ludo:look); their gotis and dice show like this for everyone */
   ludoLook: LudoLookChoice;
   /** their picks for every other game with looks (game:looks, sanitised); resolved against their level when a view is made */
@@ -145,6 +149,8 @@ export interface GameRecordPlayer {
   stats: PlayerStats;
   /** their secret mission card this game and whether they did it; null for bots */
   secret: { id: string; done: boolean } | null;
+  /** shared seats: the seat's index in the game's order, so partners aren't counted as rivals; missing when nobody shared it */
+  side?: number;
 }
 
 /** a finished (or stopped) game, ready to be saved */

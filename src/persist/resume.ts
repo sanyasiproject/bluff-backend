@@ -15,6 +15,8 @@ export function prepareRestored(room: Room, now = Date.now()): void {
     m.lastSeen = now;
     // rooms saved before game looks: none picked yet
     m.gameLooks ??= {};
+    // rooms saved before shared seats: no side yet
+    m.side ??= null;
   }
   const r = room as unknown as Record<string, unknown>;
   room.starting = false;
@@ -32,6 +34,9 @@ export function prepareRestored(room: Room, now = Date.now()): void {
   room.held ??= new Map();
   // rooms saved before cups: not a cup match
   room.cupMatch ??= null;
+  // rooms saved before shared seats: nobody shares a seat
+  room.seatTeams ??= new Map();
+  room.seatLeft ??= new Map();
 }
 
 

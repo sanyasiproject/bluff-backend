@@ -62,6 +62,7 @@ import {
   type VoteOutcome,
   WATCH_TALK_TEXT,
   type RoomKickedEvent,
+  type SeatPeekEvent,
 } from './types.js';
 import {
   asPayload,
@@ -90,6 +91,7 @@ import {
   parseRtcSignal,
   parseGameLooks,
   parseSaza,
+  parseSide,
   parseSlot,
   parseThrow,
   parseToken,
@@ -237,12 +239,15 @@ export function registerHandlers(
   const voteOut = (room: Room, target: Member, byName: string) => {
     const sock = target.socketId ? io.sockets.sockets.get(target.socketId) : undefined;
     room.banFor(banKeys(target.userId, (sock?.data.ip as string | undefined) ?? '', target.name));
+    // a shared seat plays on with the partner still here: no seat forfeits
+    const seat = room.seatOf(target.id);
+    const playsOn = room.playsOnWithout(target.id);
     const { events, forfeit, newHost } = room.voteOut(target.id);
     sock?.leave(room.code);
     const kicked: RoomKickedEvent = { code: room.code, vote: true, banMin: Math.round(REMOVE_VOTE.banMs / 60_000), ...(forfeit ? { forfeit: true } : {}) };
     sock?.emit('room:kicked', kicked);
     const notes = [voteNote(room, 'passed', target, byName)];
-    if (forfeit) notes.push(forfeitNote(room, target.id, target.name, 'removed'));
+    if (forfeit && !playsOn) notes.push(forfeitNote(room, seat, target.name, 'removed'));
     if (newHost) notes.push(room.note('room', `👑 ${newHost.name} is the host now`));
     afterExit(room, events, notes);
   };
@@ -445,9 +450,9 @@ export function registerHandlers(
   };
   const unhook = onRoomCrash({ owns: (room) => rooms.isOpen(room), crash: (room) => stopForError(room) });
 
-  // offline seats mid-game: held for a while, then forfeited as if they had left
+  // offline seats mid-game: held for a while, then forfeited as if they had left (a shared seat once all its people are offline)
   const guard = new SeatGuard(
-    (room, member) => afterMove(room, room.forfeit(member.id), [forfeitNote(room, member.id, member.name, 'offline')]),
+    (room, seat) => afterMove(room, room.forfeit(seat.id), [forfeitNote(room, seat.id, seat.name, 'offline')]),
     (room) => rooms.isOpen(room),
     seatGrace,
   );
@@ -528,7 +533,8 @@ export function registerHandlers(
     if (stake > 0) {
       if (room.starting) throw new GameError('Already starting');
       const seated = room.players();
-      if (stake > botStakeCap(room.config) && seated.some((m) => m.bot)) throw new GameError(botStakeText(room.config));
+      // a bot sharing a person's seat doesn't cap the stake
+      if (stake > botStakeCap(room.config) && room.seatBots().length > 0) throw new GameError(botStakeText(room.config));
       // bots have no coins: only the people pay in
       const people = seated.filter((m) => !m.bot);
       const guests = people.filter((m) => !m.userId);
@@ -603,7 +609,7 @@ export function registerHandlers(
       startedGroup.set(room, key);
       hooks.gameStats.started({
         kind: kindOf(room),
-        seats: seated.length,
+        seats: table.order.length,
         bots: seated.filter((m) => m.bot).length,
         accounts: seated.flatMap((m) => (m.userId && !m.bot ? [m.userId] : [])),
         rematch: !!last && last.key === key && Date.now() - last.at <= REMATCH_WINDOW_MS,
@@ -619,8 +625,9 @@ export function registerHandlers(
         .catch((err: Error) => console.error('[chess] could not read ratings:', err.message));
     }
     // games where everyone moves at once (Raja Mantri) have nobody going first
-    const first = table.turnId ? `. ${room.member(table.turnId).name} goes first` : '';
-    const pot = stake > 0 ? `. Pot: ${formatCoins(stake * table.order.length)} coins` : '';
+    const first = table.turnId ? `. ${room.nameOf(table.turnId)} goes first` : '';
+    // shared seats: everyone at a seat pays in
+    const pot = stake > 0 ? `. Pot: ${formatCoins(stake * room.potSeats())} coins` : '';
     // Crazy 7's first turn may already have picked a card for that player
     const opening = room.c7?.opening ?? room.rang?.opening ?? (room.plugged as { opening?: GameEvent[] } | null)?.opening ?? [];
     c7bots.observe(room, opening);
@@ -745,6 +752,8 @@ export function registerHandlers(
     socket.data.hasRang = (socket.handshake.auth as { rang?: unknown } | undefined)?.rang === true;
     // and the registry games (Ludo and after) the app has
     socket.data.games = parseGames((socket.handshake.auth as { games?: unknown } | undefined)?.games);
+    // and apps that show shared seats
+    socket.data.hasPairs = (socket.handshake.auth as { pairs?: unknown } | undefined)?.pairs === true;
     next();
   });
 
@@ -828,6 +837,7 @@ export function registerHandlers(
       member.hasTwists = socket.data.hasTwists === true;
       member.hasRang = socket.data.hasRang === true;
       member.games = Array.isArray(socket.data.games) ? [...(socket.data.games as string[])] : [];
+      member.hasPairs = socket.data.hasPairs === true;
       socket.join(room.code);
       seat = next;
     };
@@ -840,6 +850,12 @@ export function registerHandlers(
         throw new GameError('You were removed from this room');
       }
       return seat;
+    };
+
+    /** for game moves: the member and the game seat they play for (their own, or their side's owner's while sharing one) */
+    const actor = (): Seat & { seatId: string } => {
+      const s = current();
+      return { ...s, seatId: s.room.seatOf(s.member.id) };
     };
 
     /** the game on at this seat's table lets moves come faster than other events (null: the usual limit) */
@@ -881,7 +897,8 @@ export function registerHandlers(
         if (member.socketId && member.socketId !== socket.id) {
           throw new GameError(`You're already in room ${room.code} on another device or tab. Leave it there first`);
         }
-        if (room.phase === 'playing' && room.table?.order.includes(member.id) && room.inPlay(member.id)) {
+        const seat = room.seatOf(member.id);
+        if (room.phase === 'playing' && room.table?.order.includes(seat) && room.inPlay(seat)) {
           throw new GameError(`You're in a game in room ${room.code}. Finish it or leave it first`);
         }
       }
@@ -1026,14 +1043,16 @@ export function registerHandlers(
 
     // mid-game this is a forfeit: the player loses and still pays a stake
     on('room:leave', () => {
-      const { room, member } = current();
+      const { room, member, seatId } = actor();
       // a player who already finished just leaves: no forfeit
-      const inGame = room.phase === 'playing' && !!room.table?.order.includes(member.id) && room.inPlay(member.id);
-      if (inGame) hooks.gameStats?.forfeit(kindOf(room), 'left');
+      const inGame = room.phase === 'playing' && !!room.table?.order.includes(seatId) && room.inPlay(seatId);
+      // a shared seat plays on with the partner still here
+      const playsOn = inGame && room.playsOnWithout(member.id);
+      if (inGame && !playsOn) hooks.gameStats?.forfeit(kindOf(room), 'left');
       const events = room.removeMember(member.id);
       detach();
-      const note = room.note('room', inGame ? `${member.name} left the game` : `${member.name} left`);
-      afterExit(room, events, [inGame ? { ...note, forfeit: { playerId: member.id, name: member.name, reason: 'left' } } : note]);
+      const note = room.note('room', playsOn ? `${member.name} left the game. ${room.nameOf(seatId)} plays on` : inGame ? `${member.name} left the game` : `${member.name} left`);
+      afterExit(room, events, [inGame && !playsOn ? { ...note, forfeit: { playerId: seatId, name: member.name, reason: 'left' } } : note]);
       // a voter leaving may settle the remove vote
       if (room.vote && rooms.isOpen(room) && room.hasPeople) settleVote(room);
     });
@@ -1116,9 +1135,11 @@ export function registerHandlers(
       const stakesLost = wasPlaying && room.stopEndsAll;
       // staked and ranked tables: Stop from someone still playing is their forfeit, and the rest play on
       if (wasPlaying && room.fairLocked) {
-        if (!room.table!.order.includes(member.id) || !room.inPlay(member.id)) throw new GameError(STRICT_STOP_TEXT);
+        // a shared seat's Stop gives up the seat, like any move for it
+        const seat = room.seatOf(member.id);
+        if (!room.table!.order.includes(seat) || !room.inPlay(seat)) throw new GameError(STRICT_STOP_TEXT);
         if (!stakesLost) {
-          afterMove(room, room.forfeit(member.id), [forfeitNote(room, member.id, member.name, 'stopped')]);
+          afterMove(room, room.forfeit(seat), [forfeitNote(room, seat, member.name, 'stopped')]);
           return;
         }
       }
@@ -1178,6 +1199,22 @@ export function registerHandlers(
       const accept = parseFlag(p.accept, 'Answer');
       const from = room.answerSwap(member.id, parseMemberId(p.memberId), accept);
       publish(room, [room.note('room', accept ? `${from.name} and ${member.name} swapped places` : `${member.name} said no to swapping`)]);
+    });
+
+    // shared seats: move yourself to a side with room
+    on('room:side', (p) => {
+      const { room, member } = current();
+      const lowered = room.moveToSide(member.id, parseSide(p.side));
+      publish(room, lowered ? [room.note('room', stakeLoweredText(room))] : []);
+    });
+
+    // shared seats: the host deals everyone onto the sides at random
+    on('room:pairs', () => {
+      const { room, member } = current();
+      const lowered = room.shufflePairs(member.id);
+      const notes = [room.note('room', `${member.name} shuffled the pairs`)];
+      if (lowered) notes.push(room.note('room', stakeLoweredText(room)));
+      publish(room, notes);
     });
 
     on('room:teams', () => {
@@ -1315,100 +1352,105 @@ export function registerHandlers(
       return { pushed: true };
     });
 
+    // game moves are made for the seat: either partner of a shared seat moves for it
     on('game:play', (p) => {
-      const { room, member } = current();
-      room.markActive(member.id);
-      afterMove(room, room.requireGame().play(member.id, parseCardIds(p.cardIds), parseRank(p.rank), parseShield(p.shield)));
+      const { room, seatId } = actor();
+      room.markActive(seatId);
+      afterMove(room, room.requireGame().play(seatId, parseCardIds(p.cardIds), parseRank(p.rank), parseShield(p.shield)));
     });
 
     on('game:pass', () => {
-      const { room, member } = current();
-      room.markActive(member.id);
-      afterMove(room, room.requireGame().pass(member.id));
+      const { room, seatId } = actor();
+      room.markActive(seatId);
+      afterMove(room, room.requireGame().pass(seatId));
     });
 
     on('game:bluff', (p) => {
-      const { room, member } = current();
-      room.markActive(member.id);
+      const { room, member, seatId } = actor();
+      room.markActive(seatId);
       const game = room.requireGame();
       const bet = room.checkBet(member, parseBet(p.bet));
-      afterMove(room, game.callBluff(member.id, parsePlayId(p.playId), parseCardIndex(p.cardIndex), bet));
+      afterMove(room, game.callBluff(seatId, parsePlayId(p.playId), parseCardIndex(p.cardIndex), bet));
     });
 
     // Rang: one card (a colour for a wild, a player for a 7 with 7-0 on), pick, end the turn, say last card, or challenge a +4
     on('rang:play', (p) => {
-      const { room, member } = current();
-      room.markActive(member.id);
-      afterMove(room, room.requireRang().play(member.id, parseRangCardId(p.cardId), { color: parseRangColor(p.color), targetId: parseTargetId(p.targetId), extra: parseRangCardIds(p.extraIds) }));
+      const { room, seatId } = actor();
+      room.markActive(seatId);
+      afterMove(room, room.requireRang().play(seatId, parseRangCardId(p.cardId), { color: parseRangColor(p.color), targetId: parseTargetId(p.targetId), extra: parseRangCardIds(p.extraIds) }));
     });
 
     on('rang:pick', () => {
-      const { room, member } = current();
-      room.markActive(member.id);
-      afterMove(room, room.requireRang().pick(member.id));
+      const { room, seatId } = actor();
+      room.markActive(seatId);
+      afterMove(room, room.requireRang().pick(seatId));
     });
 
     on('rang:pass', () => {
-      const { room, member } = current();
-      room.markActive(member.id);
-      afterMove(room, room.requireRang().pass(member.id));
+      const { room, seatId } = actor();
+      room.markActive(seatId);
+      afterMove(room, room.requireRang().pass(seatId));
     });
 
     on('rang:call', () => {
-      const { room, member } = current();
-      afterMove(room, room.requireRang().call(member.id));
+      const { room, seatId } = actor();
+      afterMove(room, room.requireRang().call(seatId));
     });
 
     on('rang:challenge', () => {
-      const { room, member } = current();
-      room.markActive(member.id);
-      afterMove(room, room.requireRang().challenge(member.id));
+      const { room, seatId } = actor();
+      room.markActive(seatId);
+      afterMove(room, room.requireRang().challenge(seatId));
     });
 
     // registry games (Ludo and after): one event for every move, { kind, move }; the game's module checks and plays it
     on('game:move', (p) => {
-      const { room, member } = current();
+      const { room, member, seatId } = actor();
       const g = room.requirePlugged();
       const kind = g.config.game as Parameters<typeof moduleOf>[0];
       const move = parsePluggedMove(p, kind);
-      room.markActive(member.id);
+      room.markActive(seatId);
       // a cup match: giving up chess (an abort before both sides moved too) is that player's own forfeit, so the cup knows who
       const type = (move as { type?: unknown }).type;
       if (room.cupMatch && kind === 'chess' && (type === 'resign' || type === 'abort')) {
-        afterMove(room, room.forfeit(member.id), [forfeitNote(room, member.id, member.name, 'stopped')]);
+        afterMove(room, room.forfeit(seatId), [forfeitNote(room, seatId, member.name, 'stopped')]);
         return;
       }
-      afterMove(room, moduleOf(kind).move(g, member.id, move));
+      afterMove(room, moduleOf(kind).move(g, seatId, move));
     });
 
     // Crazy 7: one card on the pile, pick from the deck, end the turn, or say last card
     on('c7:play', (p) => {
-      const { room, member } = current();
-      room.markActive(member.id);
-      afterMove(room, room.requireCrazy7().play(member.id, parseCardId(p.cardId), parseSuit(p.suit)));
+      const { room, seatId } = actor();
+      room.markActive(seatId);
+      afterMove(room, room.requireCrazy7().play(seatId, parseCardId(p.cardId), parseSuit(p.suit)));
     });
 
     on('c7:pick', () => {
-      const { room, member } = current();
-      room.markActive(member.id);
-      afterMove(room, room.requireCrazy7().pick(member.id));
+      const { room, seatId } = actor();
+      room.markActive(seatId);
+      afterMove(room, room.requireCrazy7().pick(seatId));
     });
 
     on('c7:pass', () => {
-      const { room, member } = current();
-      room.markActive(member.id);
-      afterMove(room, room.requireCrazy7().pass(member.id));
+      const { room, seatId } = actor();
+      room.markActive(seatId);
+      afterMove(room, room.requireCrazy7().pass(seatId));
     });
 
     on('c7:call', () => {
-      const { room, member } = current();
-      afterMove(room, room.requireCrazy7().call(member.id));
+      const { room, seatId } = actor();
+      afterMove(room, room.requireCrazy7().call(seatId));
     });
 
-    // the card goes back only to this player; everyone else just learns a peek happened
+    // the card goes back only to this player (and their partners at a shared seat); everyone else just learns a peek happened
     on('game:peek', (p) => {
-      const { room, member } = current();
-      const card = room.requireGame().peek(member.id, parsePlayId(p.playId), parseCardIndex(p.cardIndex) ?? -1);
+      const { room, member, seatId } = actor();
+      const playId = parsePlayId(p.playId);
+      const cardIndex = parseCardIndex(p.cardIndex) ?? -1;
+      const card = room.requireGame().peek(seatId, playId, cardIndex);
+      const peeked: SeatPeekEvent = { by: member.id, playId, cardIndex, card };
+      for (const m of room.seatPeople(seatId)) if (m !== member && m.socketId) io.to(m.socketId).emit('game:peeked', peeked);
       publish(room, [room.note('room', `${member.name} used a peek 🔍`)]);
       return { card };
     });

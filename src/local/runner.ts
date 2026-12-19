@@ -101,6 +101,7 @@ export function localConfig(kind: LocalKind, opts: Record<string, string | numbe
     peeks: 0,
     bets: false,
     teams,
+    pairs: false,
     handSize: 7,
     maxPicks: 1,
     stack7: true,

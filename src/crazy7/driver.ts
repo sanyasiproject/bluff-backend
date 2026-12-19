@@ -68,7 +68,7 @@ export class Crazy7Bots {
   /** every bot at the table remembers what just happened */
   observe(room: Room, events: GameEvent[]): void {
     const g = room.c7;
-    if (g && (room.config.turnTimer || room.strict)) for (const seat of this.standinsOf(room, g).values()) this.memoryOf(seat, g).observe(events);
+    if (g && room.timedTurns) for (const seat of this.standinsOf(room, g).values()) this.memoryOf(seat, g).observe(events);
     const seats = this.seats(room);
     if (!g || events.length === 0 || seats.size === 0) return;
     for (const seat of seats.values()) if (g.order.includes(seat.id)) this.memoryOf(seat, g).observe(events);
@@ -80,7 +80,7 @@ export class Crazy7Bots {
     if (!this.isOpen(room)) return this.forget(room);
     // people's stand-ins start watching from the deal
     const c7 = room.c7;
-    if (c7 && !c7.over && (room.config.turnTimer || room.strict)) for (const seat of this.standinsOf(room, c7).values()) this.memoryOf(seat, c7);
+    if (c7 && !c7.over && room.timedTurns) for (const seat of this.standinsOf(room, c7).values()) this.memoryOf(seat, c7);
     const seats = this.seats(room);
     if (seats.size === 0) return;
     const g = room.c7;

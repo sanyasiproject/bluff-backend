@@ -32,8 +32,8 @@ export interface GameModule<G extends PluggedGame = PluggedGame> {
   clock(game: G): { endsAt: number; run(): GameEvent[]; key?: string } | null;
   /** a bot's (or a timed-out person's) move, as a game:move payload */
   botMove(game: G, botId: string, level: BotLevel, rand: () => number): unknown;
-  /** right after create, with the seats as the room knows them (accounts, host; lastPlace: their place in this room's previous game of this kind, null when none or not in it) */
-  onStart?(game: G, seats: { id: string; userId: string | null; name: string; bot: boolean; host: boolean; lastPlace?: number | null }[]): void;
+  /** right after create, with the seats as the room knows them (accounts, host; lastPlace: their place in this room's previous game of this kind, null when none or not in it; shared: two people play this seat) */
+  onStart?(game: G, seats: { id: string; userId: string | null; name: string; bot: boolean; host: boolean; lastPlace?: number | null; shared?: boolean }[]): void;
   /** refuses a start this game can't play (Classic carrom with 3); throws GameError */
   checkStart?(config: GameConfig, players: number): void;
   /** bots that think off the event loop (chess: a worker pool); the driver plays the move it resolves with if the turn is still the same */

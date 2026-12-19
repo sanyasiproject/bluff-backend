@@ -1,5 +1,5 @@
 import { mulberry32 } from '../../rand.js';
-import type { BotLevel, DomineeringMoveInput } from '../../types.js';
+import { domineeringCornerCells, type BotLevel, type DomineeringCorner, type DomineeringMoveInput } from '../../types.js';
 import type { DomineeringGame } from './game.js';
 
 const WIN = 100_000;
@@ -13,13 +13,37 @@ const ZB = Array.from({ length: 64 }, () => Math.floor(zr() * 2 ** 26));
 const SIDE_A = Math.floor(zr() * 2 ** 26);
 const SIDE_B = Math.floor(zr() * 2 ** 26);
 
-/** the bots' play/undo board: 1 where a domino lies */
+/** a move as one number: a domino is its cell, an L corner DOM_CORNER + cell * 4 + corner (cell: its 2x2 box's top-left square) */
+export const DOM_CORNER = 64;
+
+// per board size: the 3 squares of every corner (from the shared domineeringCornerCells) and the corners that stay on the board
+const cornerTables = new Map<number, { sq: Int16Array; on: number[] }>();
+function cornerTable(n: number): { sq: Int16Array; on: number[] } {
+  let t = cornerTables.get(n);
+  if (!t) {
+    t = { sq: new Int16Array(n * n * 12), on: [] };
+    for (let cell = 0; cell < n * n; cell++) {
+      for (const k of [0, 1, 2, 3] as const) {
+        const sq = domineeringCornerCells(n, cell, k);
+        if (!sq) continue;
+        t.sq.set(sq, (cell * 4 + k) * 3);
+        t.on.push(cell * 4 + k);
+      }
+    }
+    cornerTables.set(n, t);
+  }
+  return t;
+}
+
+/** the bots' play/undo board: 1 where a domino (or corner) lies; corners: L corners may be laid by either side */
 export class DomBoard {
   readonly occ: Uint8Array;
   ha = 0;
   hb = 0;
+  private readonly ct: { sq: Int16Array; on: number[] } | null;
 
-  constructor(readonly n: number, cells: ArrayLike<number>, public side: Side) {
+  constructor(readonly n: number, cells: ArrayLike<number>, public side: Side, readonly corners = false) {
+    this.ct = corners ? cornerTable(n) : null;
     this.occ = new Uint8Array(n * n);
     for (let i = 0; i < n * n; i++) {
       if (cells[i] === -1) continue;
@@ -42,7 +66,21 @@ export class DomBoard {
     } else {
       for (let r = 0; r < n; r++) for (let c = 0, i = r * n; c < n - 1; c++, i++) if (!occ[i] && !occ[i + 1]) out.push(i);
     }
+    if (this.ct) {
+      const { sq, on } = this.ct;
+      for (const j of on) if (!occ[sq[j * 3]] && !occ[sq[j * 3 + 1]] && !occ[sq[j * 3 + 2]]) out.push(DOM_CORNER + j);
+    }
     return out;
+  }
+
+  /** L corners that fit now (0 with corners off; the same for both sides) */
+  cornerCount(): number {
+    if (!this.ct) return 0;
+    const { occ } = this;
+    const { sq, on } = this.ct;
+    let k = 0;
+    for (const j of on) if (!occ[sq[j * 3]] && !occ[sq[j * 3 + 1]] && !occ[sq[j * 3 + 2]]) k++;
+    return k;
   }
 
   count(d: Side): number {
@@ -82,11 +120,23 @@ export class DomBoard {
   }
 
   private flip(cell: number, d: Side, v: 0 | 1): void {
+    if (cell >= DOM_CORNER) return this.flipCorner(cell - DOM_CORNER, v);
     const p = d === 0 ? cell + this.n : cell + 1;
     this.occ[cell] = v;
     this.occ[p] = v;
     this.ha ^= ZA[cell] ^ ZA[p];
     this.hb ^= ZB[cell] ^ ZB[p];
+    this.side = (1 - this.side) as Side;
+  }
+
+  private flipCorner(j: number, v: 0 | 1): void {
+    const sq = this.ct!.sq;
+    for (let x = j * 3; x < j * 3 + 3; x++) {
+      const i = sq[x];
+      this.occ[i] = v;
+      this.ha ^= ZA[i];
+      this.hb ^= ZB[i];
+    }
     this.side = (1 - this.side) as Side;
   }
 
@@ -107,6 +157,7 @@ export class DomBoard {
 
   /** ordering score of a move: the other side's options it kills, less my own it wastes */
   score(cell: number, d: Side): number {
+    if (cell >= DOM_CORNER) return this.cornerScore(cell - DOM_CORNER, d);
     const { n, occ } = this;
     const free = (i: number) => i >= 0 && i < n * n && !occ[i];
     let v = 0;
@@ -123,6 +174,30 @@ export class DomBoard {
     if (d === 0) v -= +(cell - n >= 0 && free(cell - n)) + +(p + n < n * n && free(p + n));
     else v -= +(cell % n > 0 && free(cell - 1)) + +(p % n < n - 1 && free(p + 1));
     return v;
+  }
+
+  // a corner: the other side's dominoes it blocks count double, less my own it blocks (corners it blocks hit both sides alike)
+  private cornerScore(j: number, d: Side): number {
+    const sq = this.ct!.sq;
+    const [a, b, c] = [sq[j * 3], sq[j * 3 + 1], sq[j * 3 + 2]];
+    return 2 * this.blocks(a, b, c, (1 - d) as Side) - this.blocks(a, b, c, d);
+  }
+
+  // side d's dominoes that would lose a square to the free squares a, b, c (each domino counted once)
+  private blocks(a: number, b: number, c: number, d: Side): number {
+    const { n, occ } = this;
+    const step = d === 0 ? n : 1;
+    let k = 0;
+    for (const x of [a, b, c]) {
+      const col = x % n;
+      const row = (x - col) / n;
+      // x as the domino's top or left square
+      if ((d === 0 ? row < n - 1 : col < n - 1) && !occ[x + step]) k++;
+      // x as its bottom or right square, unless the other square is in the corner too (counted above)
+      const y = x - step;
+      if ((d === 0 ? row > 0 : col > 0) && !occ[y] && y !== a && y !== b && y !== c) k++;
+    }
+    return k;
   }
 }
 
@@ -229,7 +304,7 @@ function greedy(b: DomBoard, rand: () => number): number {
 /** Expert's think time (ms) */
 export const DOM_EXPERT_MS = 150;
 
-/** Normal: half random, half one move deep; Hard: 2 plies on a node cap (deterministic, fast); Expert: iterative alpha-beta ~150 ms */
+/** Normal: half random, half one move deep; Hard: 2 plies on a node cap (deterministic, fast); Expert: iterative alpha-beta ~150 ms; the move as a cell (or DOM_CORNER code) */
 export function pickCell(b: DomBoard, level: BotLevel, rand: () => number, budgetMs = DOM_EXPERT_MS): number {
   const moves = b.moves(b.side);
   if (moves.length <= 1) return moves[0] ?? 0;
@@ -239,7 +314,10 @@ export function pickCell(b: DomBoard, level: BotLevel, rand: () => number, budge
 }
 
 /** a bot's (or a timed-out person's) domino, from the board everyone sees; 2 vs 2: the team's direction (the side to move still alternates every move, so the search stays exact) */
+// with corners on, the search weighs every corner too and may lay one
 export function decide(g: DomineeringGame, botId: string, level: BotLevel, rand: () => number, budgetMs?: number): DomineeringMoveInput {
-  const b = new DomBoard(g.size, g.cells, g.roles()[botId] === 'down' ? 0 : 1);
-  return { type: 'place', cell: pickCell(b, level, rand, budgetMs) };
+  const b = new DomBoard(g.size, g.cells, g.roles()[botId] === 'down' ? 0 : 1, g.pieces === 'corners');
+  const m = pickCell(b, level, rand, budgetMs);
+  if (m < DOM_CORNER) return { type: 'place', cell: m };
+  return { type: 'corner', cell: (m - DOM_CORNER) >> 2, corner: ((m - DOM_CORNER) & 3) as DomineeringCorner };
 }

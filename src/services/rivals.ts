@@ -20,7 +20,7 @@ interface Tally {
 type Shown = Pick<UserDoc, '_id' | 'username' | 'displayName' | 'avatar' | 'stats'>;
 const SHOWN = { username: 1, displayName: 1, avatar: 1, stats: 1 } as const;
 
-type Seat = Pick<GamePlayerDoc, 'userId' | 'won' | 'place' | 'kicked' | 'bot'>;
+type Seat = Pick<GamePlayerDoc, 'userId' | 'won' | 'place' | 'kicked' | 'bot' | 'side'>;
 
 /** one game for x against y: 1 when x finished ahead, -1 behind, 0 when neither was */
 export function aheadOf(x: Seat, y: Seat): number {
@@ -45,7 +45,8 @@ export function tallyOps(game: Pick<GameDoc, 'status' | 'durationSec' | 'players
     for (let j = i + 1; j < people.length; j++) {
       const [x, y] = people[i].userId!.toHexString() < people[j].userId!.toHexString() ? [people[i], people[j]] : [people[j], people[i]];
       const [a, b] = [x.userId!, y.userId!];
-      if (a.equals(b)) continue;
+      // partners who shared one seat played together, not against each other
+      if (a.equals(b) || (x.side !== undefined && x.side === y.side)) continue;
       const ahead = aheadOf(x, y);
       ops.push({
         updateOne: {

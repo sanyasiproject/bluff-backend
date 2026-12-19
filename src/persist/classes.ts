@@ -89,7 +89,8 @@ export const ROOM_CLASSES: ClassSpec[] = [
   plain('CoinRowGame', CoinRowGame),
   plain('StoneRowGame', StoneRowGame),
   plain('ChompGame', ChompGame),
-  plain('DomineeringGame', DomineeringGame),
+  // a game saved before L corners plays on with dominoes only
+  { name: 'DomineeringGame', ctor: DomineeringGame, revive: (o) => DomineeringGame.revive(o as unknown as DomineeringGame) },
   plain('AainaGame', AainaGame),
   plain('KhazanaGame', KhazanaGame),
   plain('Position', Position as unknown as ClassSpec['ctor']),

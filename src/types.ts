@@ -182,6 +182,8 @@ export interface GameConfig {
   bets: boolean;
   /** 2 vs 2: exactly 4 players, partners sit opposite */
   teams: boolean;
+  /** shared seats: people pair up, up to 2 per side, and either partner makes the side's moves (turn-based games only; not with 2v2 teams, ranked tables or cup matches). Default off */
+  pairs: boolean;
   /** Crazy 7: cards dealt to each player */
   handSize: 5 | 7;
   /** Crazy 7: cards a player may pick in one turn (the first one is automatic when nothing matches) */
@@ -1339,6 +1341,15 @@ export interface ThrowEvent {
   index: number;
 }
 
+/** game:peeked (Bluff, shared seats): a partner peeked for our seat; the card goes to the seat's other people only */
+export interface SeatPeekEvent {
+  /** the member who peeked */
+  by: string;
+  playId: string;
+  cardIndex: number;
+  card: Card;
+}
+
 /** amounts one gift can be, and the most a player can give away in total per IST day */
 export const GIFT_STEPS = [10, 25, 50, 100] as const;
 export const DAILY_GIFT_LIMIT = 100;
@@ -1560,7 +1571,10 @@ export interface Award {
 
 export interface PublicPlayer {
   id: string;
+  /** in a game with shared seats, the seat owner's entry carries the side's name ("Asha & Ravi") */
   name: string;
+  /** shared seats: the other members playing this seat (on the seat owner's entry; empty or missing otherwise) */
+  partners?: string[];
   /** chosen avatar ("face.bg"); null shows the first letter (guests, bots, not picked yet) */
   avatar: string | null;
   /** their card back (CARD_BACKS id): everyone sees their face-down cards in it */
@@ -1667,6 +1681,12 @@ export interface RevealView {
 }
 
 export interface RoomView {
+  /** the game seat I play for: my own id, or my side's owner when I share a seat; null when watching (missing from older servers) */
+  seatId?: string | null;
+  /** shared seats on: member ids per side in seat order, owner first (lobby: as they will sit); null otherwise */
+  sides?: string[][] | null;
+  /** shared seats in a game: the people playing a seat who aren't its entry in players (their own name, avatar, live voice); empty otherwise (missing from older servers) */
+  mates?: WatcherView[];
   code: string;
   meId: string;
   hostId: string;
@@ -3727,6 +3747,8 @@ export interface GameInfo {
   /** 2v2 partners possible */
   teams: boolean;
   bots: boolean;
+  /** played all at once in real time (no turns): seats can't be shared */
+  realtime?: boolean;
   /** shows a NEW badge on the home grid */
   isNew?: boolean;
   /** tile colours: [from, to] */
@@ -3898,6 +3920,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
     options: [
       { id: 'size', label: 'Board', default: 7, choices: [{ value: 6, label: '6 × 6' }, { value: 7, label: '7 × 7' }, { value: 8, label: '8 × 8' }] },
       { id: 'role', label: 'Host lays', default: 'random', choices: [{ value: 'random', label: 'Random' }, { value: 'down', label: 'Down', hint: 'Down moves first' }, { value: 'across', label: 'Across' }] },
+      { id: 'pieces', label: 'Pieces', default: 'dominoes', choices: [{ value: 'dominoes', label: 'Dominoes', hint: 'Only your 1 × 2 domino' }, { value: 'corners', label: '+ L corners', hint: 'Or lay a 3-square L, any way round' }] },
     ] },
   { kind: 'ludo', name: 'Ludo', emoji: '🎲', tagline: 'Roll, race and knock gotis home', category: 'board', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#ff8a3d', '#c2185b'],
     options: [
@@ -3945,7 +3968,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'doubleMill', label: 'Two lines at once', default: 1, choices: [{ value: 1, label: 'Take 1' }, { value: 2, label: 'Take 2', hint: 'Two lines in one move take two gotis' }] },
     ] },
   { kind: 'rasta', name: 'Rasta Rok', emoji: '🧱', tagline: 'Race to the far side, slow rivals with walls', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#8d6e63', '#26a69a'], options: [] },
-  { kind: 'ank', name: 'Ank Nishana', emoji: '🧮', tagline: 'Same six numbers for all. Hit the target', category: 'party', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#00897b', '#f9a825'],
+  { kind: 'ank', name: 'Ank Nishana', emoji: '🧮', tagline: 'Same six numbers for all. Hit the target', category: 'party', minPlayers: 2, maxPlayers: 5, teams: false, realtime: true, bots: true, isNew: true, colors: ['#00897b', '#f9a825'],
     options: [
       { id: 'time', label: 'Round', default: 60, choices: [{ value: 45, label: '45 s' }, { value: 60, label: '60 s' }, { value: 90, label: '90 s' }] },
       { id: 'large', label: 'Big numbers', default: 'mix', choices: [{ value: 'mix', label: 'Mix', hint: '1 or 2 big numbers each round' }, { value: 1, label: '1 big' }, { value: 2, label: '2 big' }] },
@@ -3963,18 +3986,18 @@ export const GAME_CATALOG: readonly GameInfo[] = [
     ] },
   { kind: 'rmcs', name: 'Raja Mantri Chor Sipahi', emoji: '👑', tagline: 'Find the Chor before he gets away', category: 'party', minPlayers: 4, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#8e24aa', '#ff7043'],
     options: [{ id: 'rounds', label: 'Rounds', default: 5, choices: [{ value: 5, label: '5 rounds' }, { value: 10, label: '10 rounds' }] }] },
-  { kind: 'spikes', name: 'Spike Attack', emoji: '🔺', tagline: 'Dodge the spikes, keep your 3 lives', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ff1744', '#651fff'],
+  { kind: 'spikes', name: 'Spike Attack', emoji: '🔺', tagline: 'Dodge the spikes, keep your 3 lives', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ff1744', '#651fff'],
     options: [
       { id: 'size', label: 'Arena', default: 8, choices: [{ value: 5, label: '5 × 5' }, { value: 6, label: '6 × 6' }, { value: 8, label: '8 × 8' }, { value: 10, label: '10 × 10' }] },
       { id: 'speed', label: 'Speed', default: 'normal', choices: [{ value: 'normal', label: 'Normal', hint: '3 second warnings to start' }, { value: 'fast', label: 'Fast', hint: '2 second warnings to start' }] },
     ] },
-  { kind: 'sprint', name: 'Sadak Sprint', emoji: '🏎️', tagline: 'Three lanes, one finish line. Dodge and race', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ffb300', '#e53935'],
+  { kind: 'sprint', name: 'Sadak Sprint', emoji: '🏎️', tagline: 'Three lanes, one finish line. Dodge and race', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ffb300', '#e53935'],
     options: [
       { id: 'mode', label: 'Race', default: 'normal', choices: [{ value: 'normal', label: 'Normal', hint: 'Just dodge: no cans, no Nitro' }, { value: 'powers', label: 'Super powers', hint: 'Cans give Shield, Jump, Turbo or Nitro' }] },
       { id: 'length', label: 'Length', default: 'normal', choices: [{ value: 'short', label: 'Short', hint: 'About 45 seconds' }, { value: 'normal', label: 'Normal', hint: 'About a minute' }, { value: 'long', label: 'Long', hint: 'About 90 seconds' }] },
       { id: 'traffic', label: 'Road', default: 'normal', choices: [{ value: 'normal', label: 'Normal' }, { value: 'heavy', label: 'Busy', hint: 'More cones, oil and potholes' }] },
     ] },
-  { kind: 'fruit', name: 'Fruit Slice Duel', emoji: '🍉', tagline: 'Fastest sword takes the fruit. Never cut the magnet!', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ff5252', '#00c853'],
+  { kind: 'fruit', name: 'Fruit Slice Duel', emoji: '🍉', tagline: 'Fastest sword takes the fruit. Never cut the magnet!', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ff5252', '#00c853'],
     options: [{ id: 'rounds', label: 'Rounds', default: 15, choices: [{ value: 15, label: '15 items' }, { value: 25, label: '25 items' }] }] },
   { kind: 'darts', name: 'Darts', emoji: '🎯', tagline: 'Count down from 301, land exactly on zero', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#263238', '#d32f2f'],
     options: [
@@ -4005,14 +4028,14 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { value: 'on', label: 'On', hint: 'Sink a ship to earn Radar, Salvo or Torpedo' },
       { value: 'off', label: 'Off', hint: 'Plain shots only' },
     ] }] },
-  { kind: 'bomb', name: 'Bomb Pass', emoji: '💣', tagline: 'Solve it fast, pass the bomb before it blows', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ff6d00', '#3e2723'],
+  { kind: 'bomb', name: 'Bomb Pass', emoji: '💣', tagline: 'Solve it fast, pass the bomb before it blows', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ff6d00', '#3e2723'],
     options: [
       { id: 'hearts', label: 'Hearts', default: 3, choices: [{ value: 2, label: '2 hearts' }, { value: 3, label: '3 hearts' }] },
       { id: 'speed', label: 'Fuse', default: 'normal', choices: [{ value: 'normal', label: 'Normal', hint: '12 to 30 seconds' }, { value: 'fast', label: 'Fast', hint: '8 to 20 seconds' }] },
     ] },
   { kind: 'gomoku', name: 'Five in a Row', emoji: '⚫', tagline: 'Line up five stones before anyone else', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#c58b4a', '#3e2723'], options: [] },
   { kind: 'uttt', name: 'Ultimate Tic-Tac-Toe', emoji: '❌', tagline: 'Nine boards in one. Every move sends your rival', category: 'board', minPlayers: 2, maxPlayers: 2, teams: false, bots: true, isNew: true, colors: ['#26a69a', '#283593'], options: [] },
-  { kind: 'wordhunt', name: 'Word Grid Hunt', emoji: '🔤', tagline: 'Trace words in the letter grid, all at once', category: 'party', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#ffb300', '#6d4c41'],
+  { kind: 'wordhunt', name: 'Word Grid Hunt', emoji: '🔤', tagline: 'Trace words in the letter grid, all at once', category: 'party', minPlayers: 2, maxPlayers: 4, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ffb300', '#6d4c41'],
     options: [
       { id: 'grid', label: 'Grid', default: 4, choices: [{ value: 4, label: '4 × 4', hint: 'Words of 3+ letters' }, { value: 5, label: '5 × 5', hint: 'Words of 4+ letters' }] },
       { id: 'time', label: 'Round', default: 120, choices: [{ value: 90, label: '1.5 min' }, { value: 120, label: '2 min' }, { value: 180, label: '3 min' }] },
@@ -6992,7 +7015,24 @@ export interface ChompView {
 }
 export type ChompMoveInput = { type: 'eat'; row: number; col: number };
 
-/** Domineering: one player lays dominoes down (vertical), the other across (horizontal); whoever can't lay one loses */
+/** Domineering L corner: the square of its 2x2 box left empty (0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left) */
+export type DomineeringCorner = 0 | 1 | 2 | 3;
+/** one laid piece: a domino (2 cells) or an L corner (3 cells), by the seat that laid it, in laying order */
+export interface DomineeringPiece {
+  seat: number;
+  cells: number[];
+}
+
+/** the 3 cells of an L corner whose 2x2 box has its top-left square at `cell`, or null when the box leaves the board (shared by the server and both apps) */
+export function domineeringCornerCells(size: number, cell: number, corner: DomineeringCorner): number[] | null {
+  const r = Math.floor(cell / size);
+  const c = cell % size;
+  if (!Number.isInteger(cell) || cell < 0 || r + 1 >= size || c + 1 >= size) return null;
+  const box = [cell, cell + 1, cell + size + 1, cell + size];
+  return box.filter((_, i) => i !== corner);
+}
+
+/** Domineering: one player lays dominoes down (vertical), the other across (horizontal); whoever can't lay one loses. With pieces 'corners' a player may instead lay a 3-square L corner, turned any way */
 export interface DomineeringView extends MindSides {
   seats: string[];
   turnId: string | null;
@@ -7001,15 +7041,19 @@ export interface DomineeringView extends MindSides {
   cells: number[];
   /** each player's direction; in teams both partners share their team's */
   roles: Record<string, 'down' | 'across'>;
-  /** dominoes each player could still lay right now */
+  /** 'dominoes': only your own 1x2; 'corners': or an L corner, any way round */
+  pieces: 'dominoes' | 'corners';
+  /** every laid piece in order (draw from this, not from cells: corners make cells ambiguous) */
+  laid: DomineeringPiece[];
+  /** pieces each player could still lay right now (dominoes plus corners when on) */
   options: Record<string, number>;
-  /** cell = the top (down) or left (across) square of the domino */
-  last: (MindLast & { cell: number; dir: 'down' | 'across' }) | null;
+  /** cell = the top (down) or left (across) square of the domino, or the top-left square of a corner's 2x2 box; corner null for a domino */
+  last: (MindLast & { cell: number; dir: 'down' | 'across'; corner: DomineeringCorner | null }) | null;
   moves: number;
   winner: string | null;
   places: Record<string, number>;
 }
-export type DomineeringMoveInput = { type: 'place'; cell: number };
+export type DomineeringMoveInput = { type: 'place'; cell: number } | { type: 'corner'; cell: number; corner: DomineeringCorner };
 
 // ─── Aaina Mahal (mirror palace) ─────────────────────────────────────────────────────
 
@@ -7168,6 +7212,9 @@ export function khazanaTipAllows(map: KhazanaMapParts, id: string, cell: number)
   else return true;
   return yes !== not;
 }
+
+/** whether a game's seats can be shared by two people (turn-based games only) */
+export const pairsAllowed = (info: Pick<GameInfo, 'realtime'>): boolean => !info.realtime;
 
 /** one secret tip a hunter holds: text is what players read; every tip the game can deal is listed in KhazanaView.tipPool */
 export interface KhazanaTip {

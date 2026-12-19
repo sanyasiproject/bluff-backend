@@ -73,6 +73,8 @@ export function parseConfig(p: Payload): GameConfig {
   const peeks = p.peeks === undefined ? 0 : Number.isInteger(p.peeks) && (p.peeks as number) >= 0 && (p.peeks as number) <= MAX_PEEKS ? (p.peeks as number) : null;
   const bets = p.bets === undefined ? false : typeof p.bets === 'boolean' ? p.bets : null;
   const teams = p.teams === undefined ? false : typeof p.teams === 'boolean' ? p.teams : null;
+  // shared seats came later; older apps don't send it
+  const pairs = p.pairs === undefined ? false : typeof p.pairs === 'boolean' ? p.pairs : null;
   // the game and its Crazy 7 settings came later; older apps don't send them
   const game = p.game === undefined ? 'bluff' : p.game === 'bluff' || p.game === 'crazy7' || p.game === 'rang' || isPlugged(p.game as GameKind) ? (p.game as GameKind) : null;
   const handSize = p.handSize === undefined ? 7 : (CRAZY7_HAND_SIZES as readonly unknown[]).includes(p.handSize) ? (p.handSize as 5 | 7) : null;
@@ -103,13 +105,13 @@ export function parseConfig(p: Payload): GameConfig {
   const rangTime = p.rangTime === undefined ? 0 : (RANG_TIMES as readonly unknown[]).includes(p.rangTime) ? (p.rangTime as 0 | 3 | 5) : null;
   const rangMissed = p.rangMissed === undefined ? 2 : (RANG_MISSED_PENALTIES as readonly unknown[]).includes(p.rangMissed) ? (p.rangMissed as 1 | 2 | 4) : null;
   const turnSec = p.turnSec === undefined ? TURN_TIMER.turnSec : (TURN_SECONDS as readonly unknown[]).includes(p.turnSec) ? (p.turnSec as TurnSeconds) : null;
-  if (!decks || !bluffRule || stake === null || peeks === null || bets === null || teams === null) throw new GameError('Invalid settings');
+  if (!decks || !bluffRule || stake === null || peeks === null || bets === null || teams === null || pairs === null) throw new GameError('Invalid settings');
   if (!game || handSize === null || maxPicks === null || stack7 === null || botLevel === null || saza === null || secretLies === null || ranked === null || voice === null || kismat === null || seedhi === null || turnTimer === null || turnSec === null || shields === null || c7Power === null || rangPicks === null || rangStack === null || rangChallenge === null || rangSwap === null || rangForce === null || rangDoubles === null || rangHand === null || rangMissed === null || rangTime === null) {
     throw new GameError('Invalid settings');
   }
   const opts = parseOpts(p.opts);
   // Bluff's extras are kept while Crazy 7 is picked (it ignores them), so switching back keeps them; bets need coins at stake
-  return { ...(opts ? { opts } : {}), game, decks, bluffRule, stake, peeks, bets: bets && stake > 0, teams, handSize, maxPicks, stack7, botLevel, saza, secretLies, ranked, voice, kismat, seedhi, turnTimer, turnSec, shields, c7Power, rangPicks, rangStack, rangChallenge, rangSwap, rangForce, rangHand, rangMissed, rangDoubles, rangTime };
+  return { ...(opts ? { opts } : {}), game, decks, bluffRule, stake, peeks, bets: bets && stake > 0, teams, pairs, handSize, maxPicks, stack7, botLevel, saza, secretLies, ranked, voice, kismat, seedhi, turnTimer, turnSec, shields, c7Power, rangPicks, rangStack, rangChallenge, rangSwap, rangForce, rangHand, rangMissed, rangDoubles, rangTime };
 }
 
 /** registry games' settings: only option ids in GAME_CATALOG with one of their choices; anything else is dropped (missing: defaults) */
@@ -205,6 +207,12 @@ export function parseBet(value: unknown): number {
 /** 2v2 team slot, 0 to 3 */
 export function parseSlot(value: unknown): number {
   if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 3) throw new GameError('Invalid slot');
+  return value as number;
+}
+
+/** shared seats: a side's index in the lobby (0 to MAX_PLAYERS - 1) */
+export function parseSide(value: unknown): number {
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 4) throw new GameError('Invalid side');
   return value as number;
 }
 

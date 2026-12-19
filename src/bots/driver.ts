@@ -120,8 +120,8 @@ export class BotDriver {
   wake(room: Room): void {
     // a closed room never gets new stand-ins or timers
     if (!this.isOpen(room)) return this.forget(room);
-    // people's stand-ins start watching from the deal
-    if ((room.config.turnTimer || room.strict) && room.game && !room.game.over) for (const seat of this.standinsOf(room).values()) this.memoryOf(room, seat);
+    // people's stand-ins start watching from the deal (a bot partner plays a shared seat's turn through one too)
+    if (room.timedTurns && room.game && !room.game.over) for (const seat of this.standinsOf(room).values()) this.memoryOf(room, seat);
     const seats = this.tables.get(room) ?? this.adoptBots(room);
     if (!seats) return;
     for (const [id, seat] of seats) {
@@ -261,7 +261,7 @@ export class BotDriver {
 
   /** stand-ins remember the game like the bots do */
   private observeStandins(room: Room, events: GameEvent[]): void {
-    if (!(room.config.turnTimer || room.strict) || !room.game) return;
+    if (!room.timedTurns || !room.game) return;
     for (const seat of this.standinsOf(room).values()) {
       if (room.game.order.includes(seat.id)) this.memoryOf(room, seat).observe(events, room.view(seat.id), seat.today.tilt);
     }
@@ -361,9 +361,11 @@ export class BotDriver {
     const w = this.playedAt.get(room);
     if (!lp || !w || w.id !== lp.id) return 0;
     const partner = g.partnerOf(lp.playerId);
-    const callers = room.members.some(
-      (m) => !m.bot && m.socketId !== null && m.id !== lp.playerId && m.id !== partner && g.order.includes(m.id) && g.hand(m.id).length > 0,
-    );
+    // either partner of a shared seat may call for it
+    const callers = room.members.some((m) => {
+      const seat = room.seatOf(m.id);
+      return !m.bot && m.socketId !== null && seat !== lp.playerId && seat !== partner && g.order.includes(seat) && g.hand(seat).length > 0;
+    });
     return callers ? Math.max(0, w.at + w.window - Date.now()) : 0;
   }
 

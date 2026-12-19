@@ -2,8 +2,8 @@ import type { AddressInfo } from 'node:net';
 import { io as connect, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBluffServer } from '../src/server.js';
-import { domPlaces } from '../src/games/domineering/core.js';
-import type { Announcement, DomineeringView, RoomView } from '../src/types.js';
+import { domCorners, domPlaces } from '../src/games/domineering/core.js';
+import { domineeringCornerCells, type Announcement, type DomineeringView, type RoomView } from '../src/types.js';
 
 type Client = { socket: Socket; state: RoomView | null; notes: Announcement[] };
 type Res = { ok: boolean; error?: string };
@@ -105,4 +105,40 @@ describe('Domineering over sockets', () => {
     await until(() => viewOf(b).moves === 2);
     expect(viewOf(b).last).toMatchObject({ playerId: aId, cell: 1, dir: 'across' });
   }, 30_000);
+
+  it('corners on: a person lays L corners against a bot to the end; corners off refuses them', async () => {
+    const [me] = await room(1, 1, { size: 6, pieces: 'corners' });
+    const meId = me.state!.meId;
+    // 30 dominoes and 25 boxes x 4 corners
+    expect(viewOf(me)).toMatchObject({ pieces: 'corners', laid: [], options: { [meId]: 130 } });
+    let mine = 0;
+    while (me.state!.phase === 'playing') {
+      const v = viewOf(me);
+      if (v.turnId === meId) {
+        if (mine === 0) expect(await move(me, { type: 'corner', cell: 5, corner: 0 })).toEqual({ ok: false, error: "That corner doesn't fit there" });
+        const c = domCorners(v.cells, v.size)[0];
+        const m = c ? { type: 'corner', ...c } : { type: 'place', cell: domPlaces(v.cells, v.size, v.roles[meId])[0] };
+        expect(await move(me, m)).toEqual({ ok: true });
+        await until(() => me.state!.phase !== 'playing' || viewOf(me).moves > v.moves);
+        const after = viewOf(me);
+        const laid = after.laid[v.moves];
+        expect(laid).toMatchObject({ seat: after.seats.indexOf(meId) });
+        if (c) {
+          expect(laid.cells).toEqual(domineeringCornerCells(v.size, c.cell, c.corner));
+          // the bot may have moved already
+          if (after.last?.seq === v.moves + 1) expect(after.last).toMatchObject({ playerId: meId, cell: c.cell, corner: c.corner });
+          mine++;
+        }
+      }
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(mine).toBeGreaterThan(0);
+    const v = viewOf(me);
+    expect(v.winner).not.toBeNull();
+    expect(v.laid).toHaveLength(v.moves);
+    expect(v.options[v.seats.find((id) => id !== v.winner)!]).toBe(0);
+    const [a] = await room(1, 1, { size: 6 });
+    await until(() => viewOf(a).turnId === a.state!.meId, 10_000);
+    expect(await move(a, { type: 'corner', cell: 0, corner: 0 })).toEqual({ ok: false, error: 'Corners are off in this game' });
+  }, 60_000);
 });

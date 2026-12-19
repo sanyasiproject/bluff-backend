@@ -230,6 +230,8 @@ export interface GamePlayerDoc {
   betChange?: number;
   /** the game's numbers; Bluff bot habits are left out (older games still have them) */
   stats: PlayerStats;
+  /** shared seats: the seat's index in the game, the same for partners; missing when nobody shared it */
+  side?: number;
 }
 
 export interface GameDoc {

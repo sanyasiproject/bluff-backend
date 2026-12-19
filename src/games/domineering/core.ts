@@ -1,4 +1,5 @@
 // Domineering board helpers shared by the rules and the bots (pure).
+import { domineeringCornerCells, type DomineeringCorner } from '../../types.js';
 
 export type DomDir = 'down' | 'across';
 
@@ -19,5 +20,29 @@ export function domFits(cells: ArrayLike<number>, size: number, cell: number, di
 export function domPlaces(cells: ArrayLike<number>, size: number, dir: DomDir): number[] {
   const out: number[] = [];
   for (let cell = 0; cell < size * size; cell++) if (domFits(cells, size, cell, dir)) out.push(cell);
+  return out;
+}
+
+/** the lobby's pieces choice: 'corners' adds L corners, anything else is plain dominoes */
+export const domPieces = (v: unknown): DomPieces => (v === 'corners' ? 'corners' : 'dominoes');
+
+export type DomPieces = 'dominoes' | 'corners';
+
+/** is v one of an L corner's 4 turns (the empty square of its 2x2 box)? */
+export const isDomCorner = (v: unknown): v is DomineeringCorner => v === 0 || v === 1 || v === 2 || v === 3;
+
+/** can an L corner go in the 2x2 box with its top-left square on `cell`, leaving square `corner` empty? cells: -1 empty */
+export function domCornerFits(cells: ArrayLike<number>, size: number, cell: number, corner: number): boolean {
+  if (!isDomCorner(corner)) return false;
+  const squares = domineeringCornerCells(size, cell, corner);
+  return squares !== null && squares.every((i) => cells[i] === -1);
+}
+
+/** every L corner that fits now */
+export function domCorners(cells: ArrayLike<number>, size: number): { cell: number; corner: DomineeringCorner }[] {
+  const out: { cell: number; corner: DomineeringCorner }[] = [];
+  for (let cell = 0; cell < size * size; cell++) {
+    for (const corner of [0, 1, 2, 3] as const) if (domCornerFits(cells, size, cell, corner)) out.push({ cell, corner });
+  }
   return out;
 }

@@ -3,11 +3,16 @@ import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, DomineeringMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
+import { isDomCorner } from './core.js';
 import { DOM_PLAYERS_TEXT, DomineeringGame, type DomineeringTally } from './game.js';
 
-/** a game:move payload's Domineering part: { type: 'place', cell }; auto marks a stand-in move */
+/** a game:move payload's Domineering part: { type: 'place', cell } or { type: 'corner', cell, corner }; auto marks a stand-in move */
 export function parseDomineeringMove(raw: unknown): DomineeringMoveInput & { auto: boolean } {
   const p = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  if (p.type === 'corner') {
+    if (!Number.isInteger(p.cell) || !isDomCorner(p.corner)) throw new GameError("That corner doesn't fit there");
+    return { type: 'corner', cell: p.cell as number, corner: p.corner, auto: p.auto === true };
+  }
   if (p.type !== 'place') throw new GameError('Invalid move');
   if (!Number.isInteger(p.cell)) throw new GameError('Pick a square for your domino');
   return { type: 'place', cell: p.cell as number, auto: p.auto === true };
@@ -21,7 +26,8 @@ function describe(g: DomineeringGame, e: GameEvent, n: (id: string | null) => st
     if (e.ev.type !== 'place' || g.over || g.last?.seq !== g.moves) return null;
     // the next player is down to their last spot
     const next = g.turnId;
-    return next && g.placesOf(next).length === 1 ? ['play', `${n(next)} has room for just one more domino 😬`] : null;
+    // with corners on too: a corner that fits always leaves both a down and an across domino, so one option is a domino
+    return next && g.optionsOf(next) === 1 ? ['play', `${n(next)} has room for just one more domino 😬`] : null;
   }
   if (e.kind !== 'gameOver') return null;
   if (g.aborted) return ['over', 'Game stopped, not enough players left. No coins moved'];
@@ -31,6 +37,7 @@ function describe(g: DomineeringGame, e: GameEvent, n: (id: string | null) => st
   // 2 vs 2 with both partners still in: both names
   const who = won.length === 2 ? `${n(won[0])} and ${n(won[1])} win 🎉` : `${n(won[0])} wins 🎉`;
   if (g.walkout) return ['over', `Game over. ${who}`];
+  // with corners on too: no domino room means no corner fits either
   return ['over', `${n(g.stuck)} has no room for a domino. ${who}`];
 }
 
@@ -43,7 +50,9 @@ export const domineeringModule: GameModule<DomineeringGame> = {
   move(g, playerId, raw) {
     const m = parseDomineeringMove(raw);
     // only people's moves can be stand-ins; a bot's own move never is
-    return g.place(playerId, m.cell, m.auto && !g.bots.has(playerId));
+    const auto = m.auto && !g.bots.has(playerId);
+    if (m.type === 'corner') return g.corner(playerId, m.cell, m.corner, auto);
+    return g.place(playerId, m.cell, auto);
   },
   describe,
   // 2 players, or 4 in 2 vs 2 (no knockout)

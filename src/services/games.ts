@@ -135,6 +135,8 @@ export class GameRecorder {
       bonus: 0,
       betChange: 0,
       stats: p.stats,
+      // partners of one shared seat (rivals skip them)
+      ...(p.side !== undefined && { side: p.side }),
     }));
 
     // shop boosts running for each account, read once when the game ends; they only touch games that count

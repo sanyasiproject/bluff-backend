@@ -11,7 +11,9 @@ export function chessFinishOf(room: Room, g: ChessTable): ChessFinish {
   const side = (c: ChessColor) => {
     const id = g.colors[c];
     const m = room.members.find((x) => x.id === id);
-    return { userId: g.accounts[c] ?? (m && !m.bot ? m.userId : null), name: m?.name ?? g.names[id] ?? (c === 'w' ? 'White' : 'Black'), bot: g.botLevels.get(id) ?? null };
+    // a shared seat is saved under its side's name ("Asha & Ravi")
+    const name = room.seatTeams.has(id) ? room.nameOf(id) : (m?.name ?? g.names[id] ?? (c === 'w' ? 'White' : 'Black'));
+    return { userId: g.accounts[c] ?? (m && !m.bot ? m.userId : null), name, bot: g.botLevels.get(id) ?? null };
   };
   const players = { w: side('w'), b: side('b') };
   return {

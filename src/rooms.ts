@@ -35,6 +35,7 @@ import {
   rangHandPoints,
   gameInfo,
   isPlugged,
+  pairsAllowed,
   type GameConfig,
   type Phase,
   type PlayerPlays,
@@ -112,7 +113,7 @@ const SUIT_WORDS: Record<Suit, string> = { S: 'spades', H: 'hearts', D: 'diamond
 export class Room {
   members: Member[] = [];
   hostId = '';
-  config: GameConfig = { game: 'bluff', decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false, handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert', saza: false, secretLies: false, ranked: false, voice: true, kismat: false, seedhi: false, turnTimer: false, turnSec: 30, shields: 0, c7Power: false, rangPicks: 1, rangStack: true, rangChallenge: true, rangSwap: false, rangForce: false, rangHand: 7, rangMissed: 2, rangDoubles: false, rangTime: 0 };
+  config: GameConfig = { game: 'bluff', decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false, pairs: false, handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert', saza: false, secretLies: false, ranked: false, voice: true, kismat: false, seedhi: false, turnTimer: false, turnSec: 30, shields: 0, c7Power: false, rangPicks: 1, rangStack: true, rangChallenge: true, rangSwap: false, rangForce: false, rangHand: 7, rangMissed: 2, rangDoubles: false, rangTime: 0 };
   /** game over with Saza on: the loser's new badge, which the winner may swap until the room goes back to the lobby */
   sazaPick: { loserId: string; winnerId: string } | null = null;
   /** a Bluff game */
@@ -141,6 +142,10 @@ export class Room {
   secretCards = new Map<string, string>();
   /** players the host removed mid-game, kept so the saved game still has their name */
   private departed = new Map<string, Member>();
+  /** shared seats in the running game: seat id (its owner's member id) to everyone who plays it, owner first; seats of one aren't kept */
+  seatTeams = new Map<string, string[]>();
+  /** people who left (false) or were removed (true) from a shared seat that played on without them, this game */
+  seatLeft = new Map<string, boolean>();
   /** 2v2 lobby: who asked whom to swap places, by the asked player's id */
   private swapAsks = new Map<string, string>();
   /** after the game has started, newcomers ask the host before they can watch */
@@ -229,6 +234,88 @@ export class Room {
     return m;
   }
 
+  /** shared seats on in the lobby: switched on for a turn-based game, not with 2v2, ranked or a cup match */
+  get pairsOn(): boolean {
+    return this.pairsOnFor(this.config);
+  }
+
+  private pairsOnFor(config: GameConfig): boolean {
+    const info = gameInfo(config.game);
+    const teams = config.teams && config.game !== 'crazy7' && info.teams;
+    const ranked = config.ranked && (config.game ?? 'bluff') === 'bluff';
+    return !!config.pairs && pairsAllowed(info) && !teams && !ranked && !this.cupMatch;
+  }
+
+  /** people who can sit at once: the game's seats, two to a seat with shared seats */
+  private seatCapFor(config: GameConfig): number {
+    const seats = Math.min(MAX_PLAYERS, gameInfo(config.game).maxPlayers);
+    return this.pairsOnFor(config) ? seats * 2 : seats;
+  }
+
+  get seatCap(): number {
+    return this.seatCapFor(this.config);
+  }
+
+  /** the game seat a member plays for: their side's owner while they share one in a game, else their own id */
+  seatOf(id: string): string {
+    if (this.table) for (const [seat, ids] of this.seatTeams) if (ids.includes(id)) return seat;
+    return id;
+  }
+
+  /** everyone who plays a seat in this game, owner first, those who left too; just the seat when nobody shares it */
+  seatMembers(seat: string): string[] {
+    return this.seatTeams.get(seat) ?? [seat];
+  }
+
+  /** the people still playing a seat (no bots), owner first */
+  seatPeople(seat: string): Member[] {
+    return this.seatMembers(seat).flatMap((id) => this.members.filter((m) => m.id === id && !m.bot && !this.seatLeft.has(id)));
+  }
+
+  /** a bot sharing a person's seat: it plays that seat's turn only when the turn clock runs out */
+  botPartnerOf(seat: string): Member | null {
+    const ids = this.seatTeams.get(seat);
+    if (!ids || this.isBot(seat)) return null;
+    return this.members.find((m) => m.bot && m.id !== seat && ids.includes(m.id)) ?? null;
+  }
+
+  /** a person's turn can run out on its own: the turn timer, a strict table, or a bot partner waiting to play it */
+  get timedTurns(): boolean {
+    return this.config.turnTimer || this.strict || [...this.seatTeams.keys()].some((seat) => this.botPartnerOf(seat) !== null);
+  }
+
+  /** what the table calls a seat: a shared seat's side ("Asha & Ravi", only those still in it), else the member's own name */
+  nameOf(id: string | null): string {
+    if (id && this.seatTeams.has(id)) return this.sideName(id);
+    return this.members.find((m) => m.id === id)?.name ?? 'Someone';
+  }
+
+  private sideName(seat: string): string {
+    const ids = this.seatMembers(seat);
+    const here = ids.filter((id) => !this.seatLeft.has(id) && this.members.some((m) => m.id === id));
+    return (here.length > 0 ? here : ids).map((id) => (this.members.find((m) => m.id === id) ?? this.departed.get(id))?.name ?? 'Someone').join(' & ');
+  }
+
+  /** a person leaving (or removed from) a shared seat mid-game while another person still plays it: the seat plays on without them */
+  playsOnWithout(id: string): boolean {
+    const g = this.table;
+    const seat = this.seatOf(id);
+    if (this.phase !== 'playing' || !g || !this.seatTeams.has(seat) || !g.order.includes(seat)) return false;
+    return this.seatPeople(seat).some((m) => m.id !== id);
+  }
+
+  /** stakes in the pot: every person at a seat, and each bot playing its own seat */
+  potSeats(): number {
+    const g = this.table;
+    if (!g) return 0;
+    return g.order.reduce((n, seat) => n + (this.isBot(seat) ? 1 : this.seatMembers(seat).filter((id) => !this.isBot(id)).length), 0);
+  }
+
+  /** the ids a seat's result is saved for: each person who played it (a bot only for its own seat, never a bot partner) */
+  private recordIds(seat: string): string[] {
+    return this.seatMembers(seat).filter((id) => id === seat || !this.isBot(id));
+  }
+
   /** watch: join as a watcher by choice (lobby) */
   addMember(name: string, account: MemberAccount | null = null, watch = false): Member {
     if (this.members.length >= MAX_MEMBERS) throw new GameError(`Room is full (max ${MAX_MEMBERS})`);
@@ -248,9 +335,10 @@ export class Room {
       socketId: null,
       lastSeen: Date.now(),
       // late or extra people watch, and get a seat in the next game
-      watching: watch || this.phase === 'playing' || this.players().length >= this.seatLimit,
+      watching: watch || this.phase === 'playing' || this.players().length >= this.seatCap,
       watchByChoice: watch,
       slot: null,
+      side: null,
       userId: account?.userId ?? null,
       coins: account?.coins ?? null,
       username: account?.username ?? null,
@@ -266,6 +354,7 @@ export class Room {
       hasTwists: false,
       hasRang: false,
       games: [],
+      hasPairs: false,
       saza: null,
       ludoLook: DEFAULT_LUDO_LOOK,
       gameLooks: {},
@@ -299,10 +388,14 @@ export class Room {
     this.live.delete(id);
     this.mics.delete(id);
     let events: GameEvent[] = [];
-    if (this.table?.order.includes(id)) {
+    const seat = this.seatOf(id);
+    if (this.table?.order.includes(seat)) {
       // kept so the saved game and the game-over screen still have their name
       this.departed.set(id, leaving);
-      if (this.phase === 'playing') events = this.table.leave(id);
+      if (this.playsOnWithout(id)) {
+        // a shared seat plays on with the rest; leaving it mid-game is their own forfeit (pays, never wins)
+        if (this.inPlay(seat)) this.seatLeft.set(id, false);
+      } else if (this.phase === 'playing') events = this.table.leave(seat);
     }
     this.members = this.members.filter((m) => m.id !== id);
     this.lastChat.delete(id);
@@ -330,7 +423,7 @@ export class Room {
     this.assertNotStarting();
     if (this.phase !== 'lobby') throw new GameError('Bots can only join in the lobby');
     if (this.rankedTable) throw new GameError("Bots can't play ranked games");
-    if (this.players().length >= this.seatLimit) throw new GameError(`All ${this.seatLimit} seats are taken`);
+    if (this.players().length >= this.seatCap) throw new GameError(`All ${this.seatCap} seats are taken`);
     const bot = this.addMember(name);
     bot.bot = true;
     return { bot, stakeLowered: this.capStake() };
@@ -339,9 +432,15 @@ export class Room {
   /** with bots seated, brings a stake above their level's cap down to it (a free game needs no bets); true if it came down */
   private capStake(): boolean {
     const cap = botStakeCap(this.config);
-    if (!this.hasBots || this.config.stake <= cap) return false;
+    if (this.seatBots().length === 0 || this.config.stake <= cap) return false;
     this.config = { ...this.config, stake: cap, bets: cap > 0 && this.config.bets };
     return true;
+  }
+
+  /** lobby: bots that will play a seat of their own; a bot sharing a person's seat never lowers the stake */
+  seatBots(): Member[] {
+    if (!this.pairsOn) return this.players().filter((m) => m.bot);
+    return this.sideIds().flatMap((side) => this.members.filter((m) => m.id === side[0] && m.bot));
   }
 
   /** at least one person is here; a room is never left to bots alone */
@@ -438,10 +537,13 @@ export class Room {
     const target = this.member(targetId);
     if (this.vote?.target === targetId) this.vote = null;
     let events: GameEvent[] = [];
-    if (this.table?.order.includes(targetId)) {
+    const seat = this.seatOf(targetId);
+    if (this.table?.order.includes(seat)) {
       // kept so the saved game and the game-over screen still have their name
       this.departed.set(targetId, target);
-      if (this.phase === 'playing') events = this.table.removePlayer(targetId);
+      // a shared seat plays on with the rest; the removed person pays nothing and wins nothing
+      if (this.playsOnWithout(targetId)) this.seatLeft.set(targetId, true);
+      else if (this.phase === 'playing') events = this.table.removePlayer(seat);
     }
     this.members = this.members.filter((m) => m.id !== targetId);
     this.lastChat.delete(targetId);
@@ -473,7 +575,8 @@ export class Room {
     this.assertNotCup();
     this.assertHost(by);
     const g = this.table;
-    const playing = this.phase === 'playing' && !!g?.order.includes(targetId) && (this.inPlay(targetId) || this.game?.goingOut() === targetId);
+    const seat = this.seatOf(targetId);
+    const playing = this.phase === 'playing' && !!g?.order.includes(seat) && (this.inPlay(seat) || this.game?.goingOut() === seat);
     if (playing && this.fairLocked) throw new GameError(VOTE_ERROR_TEXT.strictKick);
     return this.kick(by, targetId);
   }
@@ -510,7 +613,7 @@ export class Room {
       this.fillSeats();
       return m;
     }
-    if (m.watching && this.players().length >= this.seatLimit) throw new GameError(`All ${this.seatLimit} seats are taken`);
+    if (m.watching && this.players().length >= this.seatCap) throw new GameError(`All ${this.seatCap} seats are taken`);
     if (m.watching) m.ready = false;
     m.watching = false;
     m.watchByChoice = false;
@@ -557,16 +660,17 @@ export class Room {
     if (config.ranked && (config.game ?? 'bluff') === 'bluff' && this.hasBots) throw new GameError('Ranked tables are for people only. Remove the bots first');
     // picking a stake above what the bots allow is refused; picking a lower bot level brings the stake down with it
     const sameBots = stakeLevelOf(config) === stakeLevelOf(this.config);
-    if (this.hasBots && sameBots && config.stake > botStakeCap(config)) throw new GameError(botStakeText(config));
-    // a game for fewer players: someone has to watch first
+    if (this.seatBots().length > 0 && sameBots && config.stake > botStakeCap(config)) throw new GameError(botStakeText(config));
+    // a game for fewer players (or shared seats off): someone has to watch first
     const info = gameInfo(config.game);
-    if (config.game !== this.config.game && this.players().length > info.maxPlayers) {
-      throw new GameError(`${info.name} is for ${info.minPlayers} to ${info.maxPlayers} players. Move ${this.players().length - info.maxPlayers} to watching first`);
+    const cap = this.seatCapFor(config);
+    if (this.players().length > cap) {
+      throw new GameError(`${info.name} is for ${info.minPlayers} to ${info.maxPlayers} players. Move ${this.players().length - cap} to watching first`);
     }
     const before = this.config;
     this.config = config;
-    // back to a game with more seats: people waiting for one sit down
-    if (gameInfo(config.game).maxPlayers > gameInfo(before.game).maxPlayers) this.fillSeats();
+    // back to a game with more seats (or shared seats on): people waiting for one sit down
+    if (cap > this.seatCapFor(before)) this.fillSeats();
     if (!config.teams) this.swapAsks.clear();
     // Saza switched off: every badge comes off
     if (!config.saza) for (const m of this.members) m.saza = null;
@@ -577,7 +681,8 @@ export class Room {
       this.config.game !== before.game ||
       this.config.ranked !== before.ranked ||
       this.config.kismat !== before.kismat ||
-      this.config.seedhi !== before.seedhi;
+      this.config.seedhi !== before.seedhi ||
+      this.pairsOn !== this.pairsOnFor(before);
     const readyAgain = changed && this.members.some((m) => m.ready && m.id !== this.hostId);
     if (changed) for (const m of this.members) m.ready = false;
     return { stakeLowered, readyAgain };
@@ -659,17 +764,116 @@ export class Room {
     return [0, 1, 2, 3].map((s) => this.players().find((m) => m.slot === s)?.id ?? null);
   }
 
+  /** shared seats lobby: sides as many as the game's seats at most, 2 at least, about one per 2 people */
+  private sideCount(): number {
+    return Math.min(this.seatLimit, Math.max(2, Math.ceil(this.players().length / 2)));
+  }
+
+  /** keeps sides valid: watchers have none, at most 2 a side, newcomers on the emptiest side, and no side left empty while another has 2 */
+  private syncSides(): void {
+    const on = this.pairsOn;
+    for (const m of this.members) if (m.watching || !on) m.side = null;
+    if (!on) return;
+    const n = this.sideCount();
+    const size = new Array<number>(n).fill(0);
+    for (const m of this.players()) {
+      const s = m.side ?? null;
+      if (s !== null && s < n && size[s] < 2) size[s]++;
+      else m.side = null;
+    }
+    for (const m of this.players()) {
+      if (m.side !== null && m.side !== undefined) continue;
+      const free = size.reduce((best, k, i) => (k < 2 && (best < 0 || k < size[best]) ? i : best), -1);
+      // more people than 2 a side: Start says so
+      if (free < 0) break;
+      m.side = free;
+      size[free]++;
+    }
+    for (let s = 0; s < n; s++) {
+      if (size[s] > 0) continue;
+      const mover = this.players().filter((m) => m.side !== null && m.side !== undefined && size[m.side] === 2).pop();
+      if (!mover) break;
+      size[mover.side!]--;
+      mover.side = s;
+      size[s]++;
+    }
+  }
+
+  /** shared seats lobby: member ids on each side in seat order, people first (the first person owns the seat); [] for an empty side */
+  private sideIds(): string[][] {
+    this.syncSides();
+    return Array.from({ length: this.sideCount() }, (_, s) => {
+      const on = this.players().filter((m) => m.side === s);
+      return [...on.filter((m) => !m.bot), ...on.filter((m) => m.bot)].map((m) => m.id);
+    });
+  }
+
+  /** shared seats: move yourself to a side with room. Returns whether the stake came down (a bot now plays a seat of its own) */
+  moveToSide(by: string, side: number): boolean {
+    this.assertNotCup();
+    this.assertNotStarting();
+    const m = this.pairsLobbyMember(by);
+    const sides = this.sideIds();
+    if (side >= sides.length) throw new GameError('Invalid side');
+    if (m.side === side) return false;
+    if (sides[side].length >= 2) throw new GameError('That side is full');
+    if (sides[m.side!].length < 2) throw new GameError('Your side would be left empty');
+    m.side = side;
+    return this.capStake();
+  }
+
+  /** host deals everyone onto the sides at random, a new pairing when there is one. Returns whether the stake came down */
+  shufflePairs(by: string): boolean {
+    this.assertNotCup();
+    this.assertHost(by);
+    this.assertNotStarting();
+    this.assertPairsLobby();
+    const people = this.players();
+    if (people.length < 3) throw new GameError('Pairs need at least 3 players');
+    const n = this.sideCount();
+    const key = () => this.sideIds().map((ids) => [...ids].sort().join(',')).sort().join('|');
+    const before = key();
+    for (let tries = 0; tries < 12; tries++) {
+      const order = [...people];
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = randomInt(i + 1);
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      // dealt round the sides, so they stay even (2, 2, 1)
+      order.forEach((m, i) => (m.side = i % n));
+      if (key() !== before) break;
+    }
+    return this.capStake();
+  }
+
+  /** a seated person in a lobby with shared seats on */
+  private pairsLobbyMember(id: string): Member {
+    this.assertPairsLobby();
+    const m = this.member(id);
+    if (m.watching) throw new GameError("You're watching. Switch to Play to take a seat");
+    return m;
+  }
+
+  private assertPairsLobby(): void {
+    if (this.phase !== 'lobby') throw new GameError('Sides can only change in the lobby');
+    if (!this.pairsOn) throw new GameError('Turn on Pair up first');
+  }
+
   /** host, lobby and player-count checks; staked checks need coin balances and run in socket.ts */
   assertCanStart(by: string): void {
     this.assertHost(by);
     if (this.phase !== 'lobby') throw new GameError('Game already started');
     const info = gameInfo(this.config.game);
+    // shared seats: the game counts sides, two people at most on each
+    if (this.pairsOn && this.players().length > this.seatLimit * 2) throw new GameError('Too many players for 2 per side');
+    const sides = this.pairsOn ? this.sideIds().filter((ids) => ids.length > 0) : null;
+    const seats = sides ? sides.length : this.players().length;
     // a game for a set number (Raja Mantri: 4) or more than 2 players
-    if (this.players().length < info.minPlayers) {
+    if (seats < info.minPlayers) {
       throw new GameError(info.minPlayers === info.maxPlayers ? `${info.name} needs exactly ${info.minPlayers} players${info.bots ? '. Add bots to fill the table' : ''}` : `${info.name} needs at least ${info.minPlayers} players`);
     }
-    if (this.players().length < 2) throw new GameError('Need at least 2 players');
-    if (this.players().length > info.maxPlayers) throw new GameError(`${info.name} is for ${info.minPlayers} to ${info.maxPlayers} players`);
+    if (seats < 2) throw new GameError('Need at least 2 players');
+    if (seats > info.maxPlayers) throw new GameError(`${info.name} is for ${info.minPlayers} to ${info.maxPlayers} players`);
     if (!this.players().some((m) => !m.bot)) throw new GameError('Someone has to play with the bots');
     if (this.teamGame && this.players().length !== 4) throw new GameError('Teams need exactly 4 players');
     if (this.rankedTable) {
@@ -692,7 +896,12 @@ export class Room {
       const old = this.players().filter((m) => !m.bot && !m.games.includes(this.config.game));
       if (old.length > 0) throw new GameError(`${old.map((m) => m.name).join(', ')} must update the app (reload it) to play ${info.name}`);
     }
-    maybeModule(this.config.game)?.checkStart?.(this.config, this.players().length);
+    // older apps can't show a shared seat
+    if (sides?.some((ids) => ids.length > 1)) {
+      const old = this.players().filter((m) => !m.bot && !m.hasPairs);
+      if (old.length > 0) throw new GameError(`${old.map((m) => m.name).join(', ')} must update the app (reload it) to play shared seats`);
+    }
+    maybeModule(this.config.game)?.checkStart?.(this.config, seats);
     const waiting = this.waitingFor();
     if (waiting.length > 0) throw new GameError(`Waiting for ${waiting.map((m) => m.name).join(', ')} to be ready`);
   }
@@ -785,19 +994,26 @@ export class Room {
     // every game starts with nobody away
     this.turnMisses.clear();
     this.turnClock = null;
+    // shared seats: one seat per side in side order, played by its first person (a bot owns only a side with no person)
+    const sides = this.pairsOn ? this.sideIds().filter((ids) => ids.length > 0) : null;
+    this.seatTeams = new Map((sides ?? []).filter((ids) => ids.length > 1).map((ids) => [ids[0], [...ids]]));
+    this.seatLeft = new Map();
+    const owners = sides ? sides.map((ids) => ids[0]) : null;
     const mod = maybeModule(this.config.game);
     if (mod) {
       this.game = null;
       this.c7 = null;
       this.rang = null;
       // 2v2 plays in slot order, so partners sit opposite
-      const seats = this.teamGame ? (this.slotIds().filter((id) => id !== null) as string[]) : this.players().map((m) => m.id);
+      const seats = owners ?? (this.teamGame ? (this.slotIds().filter((id) => id !== null) as string[]) : this.players().map((m) => m.id));
       this.plugged = mod.create(seats, this.config, secureRandom, seats.filter((id) => this.isBot(id)));
       // places from the last finished game of this kind, for the Play again rotation
       const last = this.lastPlacesKind === this.config.game ? this.lastPlaces : null;
       mod.onStart?.(this.plugged, seats.map((id) => {
         const m = this.member(id);
-        return { id, userId: m.userId, name: m.name, bot: m.bot, host: id === this.hostId, lastPlace: last?.get(id) ?? null };
+        // shared seats: the side's name, the host's side, and chess stays unrated
+        const shared = this.seatTeams.has(id);
+        return { id, userId: m.userId, name: this.nameOf(id), bot: m.bot, host: this.seatMembers(id).includes(this.hostId), lastPlace: last?.get(id) ?? null, ...(shared && { shared }) };
       }));
       // no secret cards or replay for registry games
       this.secretCards.clear();
@@ -810,7 +1026,7 @@ export class Room {
       this.c7 = null;
       // stepwise like Crazy 7: automatic picks and passes come one at a time (RangAuto)
       // 2v2 plays in slot order, so the teams alternate turns
-      const seats = this.teamGame ? (this.slotIds().filter((id) => id !== null) as string[]) : this.players().map((m) => m.id);
+      const seats = owners ?? (this.teamGame ? (this.slotIds().filter((id) => id !== null) as string[]) : this.players().map((m) => m.id));
       this.rang = new RangGame(seats, this.config, secureRandom, true, true);
       // game time: when it runs out the room ends the game (RangClock in socket.ts)
       this.rang.endsAt = this.config.rangTime ? Date.now() + this.config.rangTime * 60_000 : null;
@@ -822,15 +1038,17 @@ export class Room {
     if (this.config.game === 'crazy7') {
       this.game = null;
       // stepwise: the automatic picks and passes come one at a time (Crazy7Auto), so people can follow them
-      this.c7 = new Crazy7Game(this.players().map((m) => m.id), this.config, secureRandom, true, true);
+      this.c7 = new Crazy7Game(owners ?? this.players().map((m) => m.id), this.config, secureRandom, true, true);
       this.dealSecretCards();
       this.startReplay();
       return;
     }
     this.c7 = null;
     // 2v2 plays in slot order, so the teams alternate turns
-    const order = this.config.teams ? (this.slotIds().filter((id) => id !== null) as string[]) : this.players().map((m) => m.id);
-    this.game = new Game(order, this.config, secureRandom, order.filter((id) => this.isBot(id)));
+    const order = owners ?? (this.config.teams ? (this.slotIds().filter((id) => id !== null) as string[]) : this.players().map((m) => m.id));
+    // shared seats play without bets: a call's bet has no one person to pay it
+    const config = this.seatTeams.size > 0 ? { ...this.config, bets: false } : this.config;
+    this.game = new Game(order, config, secureRandom, order.filter((id) => this.isBot(id)));
     this.dealSecretCards();
     this.startReplay();
   }
@@ -838,8 +1056,7 @@ export class Room {
   /** a new step list for this game; Bluff's real cards are kept only when lies aren't secret */
   private startReplay(): void {
     const g = this.table!;
-    const name = (id: string) => this.members.find((m) => m.id === id)?.name ?? 'Someone';
-    const players = g.order.map((id) => ({ id, name: name(id), bot: this.isBot(id) }));
+    const players = g.order.map((id) => ({ id, name: this.nameOf(id), bot: this.isBot(id) }));
     this.replay = new ReplayRecorder(this.c7 ? 'crazy7' : this.rang ? 'rang' : 'bluff', players, !!this.game && !this.config.secretLies);
     this.replay.start(g, this.game, this.c7, this.rang);
   }
@@ -855,25 +1072,31 @@ export class Room {
     const order = this.table?.order ?? [];
     // Crazy 7 without Stack 7s can't answer a 7; with lies kept secret, cards that would show whether someone lied aren't dealt
     const skip = this.rang ? (this.config.rangStack ? [] : ['rgStack']) : this.c7 ? (this.config.stack7 ? [] : ['stack7']) : this.config.secretLies ? ['sneak2', 'bigLie', 'bait'] : [];
-    this.secretCards = dealSecrets(order.filter((id) => !this.isBot(id)), this.rang ? 'rang' : this.c7 ? 'crazy7' : 'bluff', secureRandom, skip);
+    // shared seats: each person gets a card of their own, done by the seat's play
+    const people = order.flatMap((seat) => this.seatMembers(seat)).filter((id) => !this.isBot(id));
+    this.secretCards = dealSecrets(people, this.rang ? 'rang' : this.c7 ? 'crazy7' : 'bluff', secureRandom, skip);
   }
 
   /** a person's secret card with live progress from their own game; null for bots, watchers and in the lobby */
   private secretOf(id: string): SecretView | null {
     const g = this.table;
     const card = this.secretCards.get(id);
-    return g && card ? secretView(card, g.stats.get(id), this.game?.playLogOf(id) ?? []) : null;
+    const seat = this.seatOf(id);
+    return g && card ? secretView(card, g.stats.get(seat), this.game?.playLogOf(seat) ?? []) : null;
   }
 
   /** game over: every person's card in seat order, turned over (not those the host removed); empty while the game runs */
   private revealedSecrets(): RoomView['secrets'] {
     const g = this.table;
     if (!g?.over) return [];
-    return g.order.flatMap((id) => {
-      const s = g.kicked.has(id) ? null : this.secretOf(id);
-      const name = (this.members.find((m) => m.id === id) ?? this.departed.get(id))?.name ?? 'Someone';
-      return s ? [{ playerId: id, name, id: s.id, done: s.done }] : [];
-    });
+    return g.order.flatMap((seat) =>
+      this.seatMembers(seat).flatMap((id) => {
+        const kicked = this.seatLeft.get(id) ?? g.kicked.has(seat);
+        const s = kicked ? null : this.secretOf(id);
+        const name = (this.members.find((m) => m.id === id) ?? this.departed.get(id))?.name ?? 'Someone';
+        return s ? [{ playerId: id, name, id: s.id, done: s.done }] : [];
+      }),
+    );
   }
 
   /** the current game as a record to save; take it before the game is cleared */
@@ -887,20 +1110,30 @@ export class Room {
       status,
       startedAt: this.startedAt ?? new Date(),
       endedAt: new Date(),
-      players: g.order.map((id) => ({
-        memberId: id,
-        userId: member(id)?.userId ?? null,
-        name: member(id)?.name ?? 'Someone',
-        place: g.placeOf(id),
-        loser: status === 'finished' && g.losers().includes(id),
-        won: status === 'finished' && g.winners().includes(id),
-        kicked: g.kicked.has(id),
-        bot: member(id)?.bot ?? false,
-        stats: { ...g.stats.get(id)! },
-        // the card dealt to this person and whether it's done by now; null for bots
-        secret: this.secretRecord(id),
-      })),
-      awards: status === 'finished' ? computeAwards(g.stats, g.config.game) : [],
+      // a shared seat: one player per person who played it (never a bot partner), each with the seat's result
+      players: g.order.flatMap((seat, side) =>
+        this.recordIds(seat).map((id) => {
+          // left a seat that played on: their own forfeit (pays, never wins); removed from it: neither pays nor wins
+          const left = this.seatLeft.get(id);
+          return {
+            memberId: id,
+            userId: member(id)?.userId ?? null,
+            name: member(id)?.name ?? 'Someone',
+            place: left === undefined ? g.placeOf(seat) : null,
+            loser: status === 'finished' && (left === undefined ? g.losers().includes(seat) : !left),
+            won: status === 'finished' && left === undefined && g.winners().includes(seat),
+            kicked: left ?? g.kicked.has(seat),
+            bot: member(id)?.bot ?? false,
+            // a shared seat's play isn't one person's habits
+            stats: this.seatTeams.has(seat) ? { ...g.stats.get(seat)!, habits: undefined } : { ...g.stats.get(seat)! },
+            // the card dealt to this person and whether it's done by now; null for bots
+            secret: this.secretRecord(id),
+            ...(this.seatTeams.has(seat) && { side }),
+          };
+        }),
+      ),
+      // a shared seat's award goes to each person who played it
+      awards: status === 'finished' ? computeAwards(g.stats, g.config.game).map((a) => ({ ...a, playerIds: a.playerIds.flatMap((id) => this.recordIds(id)) })) : [],
       bets: status === 'finished' ? [...g.bets] : [],
       // who caught whom lying, for the rivals records (Bluff only)
       catches: this.game ? this.game.catchList() : [],
@@ -930,6 +1163,8 @@ export class Room {
     this.coinResults = null;
     this.sazaPick = null;
     this.departed.clear();
+    this.seatTeams.clear();
+    this.seatLeft.clear();
     this.secretCards.clear();
     this.seatHeld.clear();
     this.fillSeats();
@@ -1024,7 +1259,21 @@ export class Room {
 
   /** seated right now: in the game's order once it's on, otherwise not watching */
   private seatedNow(m: Member): boolean {
-    return this.table ? this.table.order.includes(m.id) : !m.watching;
+    return this.table ? this.table.order.includes(this.seatOf(m.id)) : !m.watching;
+  }
+
+  /** the seat someone plays in the game on (a seat's own id after its owner left too), or a seated member's own id in the lobby; null for watchers */
+  private seatIdOf(id: string): string | null {
+    const g = this.table;
+    const m = this.members.find((x) => x.id === id);
+    if (!g) return m && !m.watching ? id : null;
+    const seat = this.seatOf(id);
+    return g.order.includes(seat) && (m !== undefined || seat === id) ? seat : null;
+  }
+
+  /** whose details a seat shows: its owner, or after the owner left the first person still playing it */
+  private repOf(seat: string): Member | undefined {
+    return this.members.find((m) => m.id === seat) ?? this.seatPeople(seat)[0];
   }
 
   /** turns live voice on or off for a member; only logged-in, seated people may turn it on, and only while voice is on */
@@ -1104,12 +1353,28 @@ export class Room {
     // the games played with playing cards (Rang has its own cards, in RoomView.rang)
     const pc = this.game ?? this.c7;
     const lp = b?.lastPlay;
-    // during a game the seats are that game's players; everyone else watches
-    const seated = g ? g.order.flatMap((id) => this.members.filter((m) => m.id === id)) : this.players();
+    // during a game the seats are that game's players (a shared seat once, by its owner or the partner left); everyone else watches
+    const seated = g ? g.order.flatMap((id) => this.repOf(id) ?? []) : this.players();
     const me = this.members.find((m) => m.id === meId);
     // 2v2 lobby: who sits in which team slot
     const lobbySlots = !g && this.teamGame ? this.slotIds() : null;
-    const seatedIds = new Set(seated.map((m) => m.id));
+    // the game seat I play for: my own, or my side's owner's while I share it; null when watching
+    const seatId = this.seatIdOf(meId);
+    const sid = seatId ?? meId;
+    const seatOfEntry = (m: Member) => (g ? this.seatOf(m.id) : m.id);
+    const shared = g !== null && this.seatTeams.size > 0;
+    const stillIn = (id: string) => !this.seatLeft.has(id) && this.members.some((m) => m.id === id);
+    const watcherOf = (m: Member) => ({
+      id: m.id,
+      name: m.name,
+      avatar: m.avatar,
+      connected: m.socketId !== null,
+      username: m.username,
+      level: m.level,
+      byChoice: m.watchByChoice,
+      live: this.isLive(m.id),
+      mic: this.micOn(m.id),
+    });
     // staked and ranked tables: watchers see no hidden cards until the game is over (a second phone can't help a player)
     const hidden = this.strict && this.phase === 'playing';
     const look = this.lookFor(this.viewGame);
@@ -1119,46 +1384,45 @@ export class Room {
       hostId: this.hostId,
       phase: this.phase,
       config: g?.config ?? this.config,
-      players: seated.map((m) => ({
-        id: m.id,
-        name: m.name,
-        avatar: m.bot ? null : m.avatar,
-        back: m.back,
-        table: m.table,
-        connected: m.bot || m.socketId !== null,
-        cardCount: g?.hands.get(m.id)?.length ?? 0,
-        handValue: g?.over && g.hands.has(m.id) ? g.handValueOf(m.id) : null,
-        place: g ? g.placeOf(m.id) : null,
-        registered: m.userId !== null,
-        coins: m.coins,
-        username: m.username,
-        level: m.level,
-        bot: m.bot,
-        ready: m.bot || m.id === this.hostId || !m.hasReady || m.ready,
-        saza: this.sazaOn ? m.saza : null,
-        shop: shopLookOf(m.shop),
-        live: this.isLive(m.id),
-        mic: this.micOn(m.id),
-        rank: m.bot ? null : m.rank,
-        away: this.isAway(m.id),
-        streak: m.bot ? 0 : m.streak,
-        ludoLook: m.ludoLook,
-        ...(look ? { look: look(m) } : {}),
-        seatMsLeft: this.seatHeld.has(m.id) ? Math.max(0, this.seatHeld.get(m.id)! - Date.now()) : null,
-      })),
-      watchers: this.members
-        .filter((m) => !seatedIds.has(m.id))
-        .map((m) => ({
-          id: m.id,
-          name: m.name,
-          avatar: m.avatar,
-          connected: m.socketId !== null,
+      players: seated.map((m) => {
+        const seat = seatOfEntry(m);
+        const team = g ? this.seatTeams.get(seat) : undefined;
+        return {
+          id: seat,
+          // a shared seat in a game: the side's name, and who else plays it
+          name: team ? this.sideName(seat) : m.name,
+          ...(team ? { partners: team.filter((id) => id !== seat && stillIn(id)) } : {}),
+          avatar: m.bot ? null : m.avatar,
+          back: m.back,
+          table: m.table,
+          connected: m.bot || (team ? this.seatPeople(seat).some((p) => p.socketId !== null) : m.socketId !== null),
+          cardCount: g?.hands.get(seat)?.length ?? 0,
+          handValue: g?.over && g.hands.has(seat) ? g.handValueOf(seat) : null,
+          place: g ? g.placeOf(seat) : null,
+          registered: m.userId !== null,
+          coins: m.coins,
           username: m.username,
           level: m.level,
-          byChoice: m.watchByChoice,
-          live: this.isLive(m.id),
-          mic: this.micOn(m.id),
-        })),
+          bot: m.bot,
+          ready: m.bot || m.id === this.hostId || !m.hasReady || m.ready,
+          saza: this.sazaOn ? m.saza : null,
+          shop: shopLookOf(m.shop),
+          live: this.isLive(seat),
+          mic: this.micOn(seat),
+          rank: m.bot ? null : m.rank,
+          away: this.isAway(seat),
+          streak: m.bot ? 0 : m.streak,
+          ludoLook: m.ludoLook,
+          ...(look ? { look: look(m) } : {}),
+          seatMsLeft: this.seatHeld.has(seat) ? Math.max(0, this.seatHeld.get(seat)! - Date.now()) : null,
+        };
+      }),
+      watchers: this.members.filter((m) => !this.seatedNow(m)).map(watcherOf),
+      seatId,
+      // shared seats: in a game each seat's id first, then the others still playing it; in the lobby the sides as they will sit
+      sides: g ? (shared ? g.order.map((seat) => [seat, ...this.seatMembers(seat).filter((id) => id !== seat && stillIn(id))]) : null) : this.pairsOn ? this.sideIds() : null,
+      // partners who aren't a seat's entry in players, with their own name, avatar and voice
+      mates: shared ? this.members.filter((m) => this.seatedNow(m) && !g!.order.includes(m.id)).map(watcherOf) : [],
       turnId: g?.turnId ?? null,
       turnMsLeft: this.turnClock && this.turnClock.playerId === g?.turnId ? Math.max(0, this.turnClock.endsAt - Date.now()) : null,
       strict: this.strict,
@@ -1172,14 +1436,14 @@ export class Room {
       passedIds: b ? [...b.passed] : [],
       reveal: b?.reveal ?? null,
       // Rang's cards are in RoomView.rang.hand
-      hand: [...(pc?.hands.get(meId) ?? [])],
+      hand: [...(pc?.hands.get(sid) ?? [])],
       loserId: b?.loserId ?? null,
       loserIds: g?.over ? g.losers() : [],
       endedEarly: g?.endedEarly ?? false,
       awards: g?.over ? computeAwards(g.stats, g.config.game) : [],
-      // only people without a seat see the cards; seated players never get this
+      // only people without a seat see the cards; seated players (and their partners) never get this
       watch:
-        pc && !seatedIds.has(meId) && !hidden
+        pc && seatId === null && !hidden
           ? {
               hands: Object.fromEntries(pc.order.map((id) => [id, [...(pc.hands.get(id) ?? [])]])),
               lastPlayCards: lp ? [...lp.cards] : null,
@@ -1187,17 +1451,17 @@ export class Room {
           : null,
       coinResults: this.coinResults,
       stopped: g?.aborted ?? false,
-      bluffCallsLeft: b && seatedIds.has(meId) ? b.bluffCallsLeft(meId) : 0,
-      peeksLeft: b && seatedIds.has(meId) ? b.peeksLeft(meId) : 0,
-      shieldsLeft: b && seatedIds.has(meId) ? b.shieldsLeft(meId) : 0,
-      betLimit: me && b?.config.bets && seatedIds.has(meId) ? Math.min(b.config.stake, this.betRoom(me)) : 0,
+      bluffCallsLeft: b && seatId ? b.bluffCallsLeft(seatId) : 0,
+      peeksLeft: b && seatId ? b.peeksLeft(seatId) : 0,
+      shieldsLeft: b && seatId ? b.shieldsLeft(seatId) : 0,
+      betLimit: me && b?.config.bets && seatId ? Math.min(b.config.stake, this.betRoom(me)) : 0,
       // in the lobby, show who would pair up if the game started now
       teams: g ? g.teams : lobbySlots && !lobbySlots.includes(null) ? [[lobbySlots[0]!, lobbySlots[2]!], [lobbySlots[1]!, lobbySlots[3]!]] : null,
       winnerIds: g ? g.winners() : [],
       slots: lobbySlots,
       swapAsks: [...this.swapAsks].map(([toId, fromId]) => ({ fromId, toId })),
       // partners plan together: each sees the other's hand; nobody else gets it
-      partnerHand: b?.teams && seatedIds.has(meId) ? [...(b.hands.get(b.partnerOf(meId) ?? '') ?? [])] : null,
+      partnerHand: b?.teams && seatId ? [...(b.hands.get(b.partnerOf(seatId) ?? '') ?? [])] : null,
       // each person sees only the requests they answer
       watchRequests: this.watchRequests
         .filter((r) => this.approverOf(r) === meId)
@@ -1205,16 +1469,16 @@ export class Room {
       leftPlayers: g
         ? g.order.flatMap((id) => {
             const m = g.forfeited.has(id) ? this.departed.get(id) : undefined;
-            return m ? [{ id, name: m.name, registered: m.userId !== null, level: m.level }] : [];
+            return m ? [{ id, name: this.seatTeams.has(id) ? this.sideName(id) : m.name, registered: m.userId !== null, level: m.level }] : [];
           })
         : [],
-      crazy7: this.c7 ? this.crazy7View(meId) : null,
-      rang: this.rang ? this.rangView(meId, seatedIds.has(meId), hidden) : null,
-      plugged: this.pluggedView(meId, seatedIds.has(meId), hidden),
+      crazy7: this.c7 ? this.crazy7View(sid) : null,
+      rang: this.rang ? this.rangView(sid, seatId !== null, hidden) : null,
+      plugged: this.pluggedView(sid, seatId !== null, hidden),
       // set only at a Saza game's end, cleared back in the lobby
       sazaPick: this.sazaPick,
       // null until the game is over
-      lieRecap: b && !b.config.secretLies ? b.lieRecap((id) => (this.members.find((m) => m.id === id) ?? this.departed.get(id))?.name ?? 'Someone') : null,
+      lieRecap: b && !b.config.secretLies ? b.lieRecap((id) => (this.seatTeams.has(id) ? this.sideName(id) : (this.members.find((m) => m.id === id) ?? this.departed.get(id))?.name ?? 'Someone')) : null,
       // only my own card while the game runs; everyone's once it's over
       secret: this.secretOf(meId),
       secrets: this.revealedSecrets(),
@@ -1305,9 +1569,10 @@ export class Room {
   /** a passed vote: on locked tables mid-game a kick (nothing paid), otherwise like leaving (mid-game a forfeit); newHost when the host role moved */
   voteOut(targetId: string): { events: GameEvent[]; forfeit: boolean; newHost: Member | null } {
     const wasHost = this.hostId;
-    const inGame = this.phase === 'playing' && !!this.table?.order.includes(targetId);
+    const seat = this.seatOf(targetId);
+    const inGame = this.phase === 'playing' && !!this.table?.order.includes(seat);
     const kick = inGame && this.fairLocked;
-    const forfeit = inGame && !kick && this.inPlay(targetId);
+    const forfeit = inGame && !kick && this.inPlay(seat);
     const events = kick ? this.adminRemove(targetId).events : this.removeMember(targetId);
     const newHost = this.hostId !== wasHost ? (this.members.find((m) => m.id === this.hostId) ?? null) : null;
     return { events, forfeit, newHost };
@@ -1341,7 +1606,8 @@ export class Room {
     const notes: Announcement[] = [];
     const won = g.winners();
     for (const m of this.members) {
-      if (!won.includes(m.id) || !m.saza) continue;
+      // both partners of a winning shared seat
+      if (!won.includes(this.seatOf(m.id)) || !m.saza) continue;
       m.saza = null;
       notes.push(this.note('room', `${m.name} won and the saza comes off!`));
     }
@@ -1349,7 +1615,8 @@ export class Room {
     const last = g.endedEarly || g.closed ? g.losers().filter((id) => !g.forfeited.has(id)) : [];
     const lastId = g.endedEarly || g.closed ? (last.length > 0 ? last[Math.floor(rand() * last.length)] : null) : g.loserId;
     const loser = this.members.find((m) => m.id === lastId);
-    if (!loser || g.teams || won.length === 0) return notes;
+    // a shared seat, like 2v2, has no single last player
+    if (!loser || g.teams || won.length === 0 || this.seatTeams.has(lastId!)) return notes;
     const badge = SAZA_BADGES[Math.floor(rand() * SAZA_BADGES.length)];
     loser.saza = badge.id;
     // a winner who already left can't swap it
@@ -1371,7 +1638,7 @@ export class Room {
   pickSaza(by: string, badge: SazaBadge): Announcement[] {
     const pick = this.sazaPick;
     if (!pick || this.phase !== 'over' || !this.sazaOn) throw new GameError('There is no saza to pick now');
-    if (pick.winnerId !== by) throw new GameError('Only the winner picks the saza');
+    if (pick.winnerId !== this.seatOf(by)) throw new GameError('Only the winner picks the saza');
     const loser = this.members.find((m) => m.id === pick.loserId);
     if (!loser) throw new GameError('They already left');
     if (loser.saza === badge) return [];
@@ -1421,7 +1688,7 @@ export class Room {
 
   /** what the table hears; null for moves that only show on the seats */
   private describe(e: GameEvent): [AnnounceKind, string] | null {
-    const n = (id: string | null) => this.members.find((m) => m.id === id)?.name ?? 'Someone';
+    const n = (id: string | null) => this.nameOf(id);
     if (this.c7) return this.describeCrazy7(e, n);
     if (this.rang) return this.describeRang(e, n);
     if (this.plugged && isPlugged(this.plugged.config.game)) return moduleOf(this.plugged.config.game).describe(this.plugged, e, n);
@@ -1602,7 +1869,7 @@ export class Room {
   /** watchers waiting for a seat take free ones in the order they joined; those who chose to watch stay put */
   private fillSeats(): void {
     for (const m of this.members) {
-      if (m.watching && !m.watchByChoice && this.players().length < this.seatLimit) {
+      if (m.watching && !m.watchByChoice && this.players().length < this.seatCap) {
         m.watching = false;
         m.ready = false;
       }
@@ -1729,7 +1996,8 @@ export class RoomManager {
     const room = this.roomOfUser(userId);
     const g = room?.table;
     if (!room || !g || room.phase !== 'playing' || g.config.stake <= 0) return false;
-    return room.members.some((m) => m.userId === userId && !m.bot && g.order.includes(m.id));
+    // a partner at a shared seat plays it too
+    return room.members.some((m) => m.userId === userId && !m.bot && g.order.includes(room.seatOf(m.id)));
   }
 
   /** every open room (admin Stats) */

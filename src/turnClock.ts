@@ -15,10 +15,10 @@ const LATE_MS = 1_500;
 
 /** the turn the clock runs for: a person's turn in a game on, with someone connected; null otherwise */
 function dueTurn(room: Room): { key: string; playerId: string } | null {
-  // staked and ranked tables always run it
-  if (!room.config.turnTimer && !room.strict) return null;
   const g = room.table;
   if (!g || g.over || !g.turnId || room.isBot(g.turnId)) return null;
+  // staked and ranked tables always run it, and so does a seat whose bot partner waits to play it
+  if (!room.config.turnTimer && !room.strict && !room.botPartnerOf(g.turnId)) return null;
   if (!room.members.some((m) => !m.bot && m.socketId !== null)) return null;
   const mod = room.plugged ? maybeModule(room.plugged.config.game) : null;
   if (room.plugged && mod) {
@@ -128,7 +128,8 @@ export class TurnClock {
     }
     if (room.turnClock?.key === due.key && this.timers.has(room)) return;
     this.clearTimer(room);
-    const own = room.config.turnTimer ? (room.config.turnSec ?? TURN_TIMER.turnSec) : STRICT_TURN_SEC;
+    // a bot partner with the timer off waits the usual 30 s
+    const own = room.config.turnTimer ? (room.config.turnSec ?? TURN_TIMER.turnSec) : room.strict ? STRICT_TURN_SEC : TURN_TIMER.turnSec;
     const sec = room.isAway(due.playerId) ? TURN_TIMER.awaySec : own;
     room.turnClock = { ...due, endsAt: Date.now() + sec * 1000 * this.speed };
     this.schedule(room, room.turnClock.endsAt + TURN_GRACE_MS * this.speed);
@@ -179,12 +180,19 @@ export class TurnClock {
       console.error('[turn timer] auto move failed:', err.message);
       return;
     }
+    room.turnClock = null;
+    // a bot partner played the seat's turn: the bot's move, nobody is away
+    const bot = room.botPartnerOf(id);
+    if (bot) {
+      const people = room.seatPeople(id).map((m) => m.name).join(' & ');
+      this.onMove(room, events, [room.note('room', `⏰ ${bot.name} played for ${people || room.nameOf(id)}`)]);
+      return;
+    }
     const wasAway = room.isAway(id);
     room.turnMisses.set(id, (room.turnMisses.get(id) ?? 0) + 1);
-    const name = room.members.find((m) => m.id === id)?.name ?? 'Someone';
+    const name = room.nameOf(id);
     const notes = [room.note('room', `⏰ ${name} ran out of time`)];
     if (!wasAway && room.isAway(id)) notes.push(room.note('room', `💤 ${name} is away: short turns until they play`));
-    room.turnClock = null;
     this.onMove(room, events, notes);
   }
 }
