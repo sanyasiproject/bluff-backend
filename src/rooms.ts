@@ -146,7 +146,7 @@ export class Room {
   seatTeams = new Map<string, string[]>();
   /** people who left (false) or were removed (true) from a shared seat that played on without them, this game */
   seatLeft = new Map<string, boolean>();
-  /** 2v2 lobby: who asked whom to swap places, by the asked player's id */
+  /** 2v2 or Pair up lobby: who asked whom to swap places (sides), by the asked player's id */
   private swapAsks = new Map<string, string>();
   /** after the game has started, newcomers ask the host before they can watch */
   private watchRequests: WatchRequest[] = [];
@@ -234,7 +234,7 @@ export class Room {
     return m;
   }
 
-  /** shared seats on in the lobby: switched on for a turn-based game, not with 2v2, ranked or a cup match */
+  /** shared seats on in the lobby: switched on for a turn-based game, not with 2v2 or ranked (a cup match only when its Pair up table set it) */
   get pairsOn(): boolean {
     return this.pairsOnFor(this.config);
   }
@@ -243,7 +243,8 @@ export class Room {
     const info = gameInfo(config.game);
     const teams = config.teams && config.game !== 'crazy7' && info.teams;
     const ranked = config.ranked && (config.game ?? 'bluff') === 'bluff';
-    return !!config.pairs && pairsAllowed(info) && !teams && !ranked && !this.cupMatch;
+    // a cup match room's config comes from the cup (matchConfig), never the host
+    return !!config.pairs && pairsAllowed(info) && !teams && !ranked;
   }
 
   /** people who can sit at once: the game's seats, two to a seat with shared seats */
@@ -671,7 +672,8 @@ export class Room {
     this.config = config;
     // back to a game with more seats (or shared seats on): people waiting for one sit down
     if (cap > this.seatCapFor(before)) this.fillSeats();
-    if (!config.teams) this.swapAsks.clear();
+    // swap asks last while 2v2 stays on, or while Pair up stays on
+    if (!(config.teams && before.teams) && !(this.pairsOn && this.pairsOnFor(before))) this.swapAsks.clear();
     // Saza switched off: every badge comes off
     if (!config.saza) for (const m of this.members) m.saza = null;
     const stakeLowered = this.capStake();
@@ -699,10 +701,17 @@ export class Room {
     this.forgetSwaps(by);
   }
 
-  /** 2v2: ask another player to swap places with you; they answer in the app */
+  /** 2v2: ask another player to swap places with you; Pair up: someone on another side to swap sides; they answer in the app */
   askSwap(by: string, targetId: string): Member {
     this.assertNotCup();
     if (targetId === by) throw new GameError("That's your own place");
+    if (this.pairsOn) {
+      const me = this.pairsLobbyMember(by);
+      const target = this.pairsSwapMember(targetId);
+      if (me.side === target.side) throw new GameError("You're already on the same side");
+      this.swapAsks.set(targetId, by);
+      return target;
+    }
     this.teamLobbyMember(by);
     const target = this.teamLobbyMember(targetId);
     this.swapAsks.set(targetId, by);
@@ -715,6 +724,18 @@ export class Room {
     this.assertNotStarting();
     if (this.swapAsks.get(by) !== fromId) throw new GameError('That swap request has expired');
     this.swapAsks.delete(by);
+    if (this.pairsOn) {
+      // Pair up: the two swap sides, so every side keeps its count
+      const from = this.pairsSwapMember(fromId);
+      const me = this.pairsSwapMember(by);
+      if (!accept) return from;
+      if (from.side === me.side) throw new GameError("You're already on the same side");
+      [from.side, me.side] = [me.side, from.side];
+      this.forgetSwaps(fromId);
+      this.forgetSwaps(by);
+      this.capStake();
+      return from;
+    }
     const from = this.teamLobbyMember(fromId);
     const me = this.teamLobbyMember(by);
     if (accept) {
@@ -732,6 +753,15 @@ export class Room {
     if (!this.teamGame) throw new GameError('Turn on 2 vs 2 teams first');
     const m = this.member(id);
     if (m.watching) throw new GameError(`${m.name} is watching, not playing`);
+    return m;
+  }
+
+  /** a seated person in a Pair up lobby, with the sides up to date */
+  private pairsSwapMember(id: string): Member {
+    this.assertPairsLobby();
+    const m = this.member(id);
+    if (m.watching) throw new GameError(`${m.name} is watching, not playing`);
+    this.syncSides();
     return m;
   }
 
@@ -774,6 +804,12 @@ export class Room {
     const on = this.pairsOn;
     for (const m of this.members) if (m.watching || !on) m.side = null;
     if (!on) return;
+    const cup = this.cupMatch;
+    if (cup) {
+      // a cup's Pair up table: each team on its own side (the cup seats team A at 0 & 2, team B at 1 & 3)
+      for (const m of this.players()) m.side = m.userId && cup.players.includes(m.userId) ? cup.players.indexOf(m.userId) % 2 : null;
+      return;
+    }
     const n = this.sideCount();
     const size = new Array<number>(n).fill(0);
     for (const m of this.players()) {
@@ -819,6 +855,7 @@ export class Room {
     if (sides[side].length >= 2) throw new GameError('That side is full');
     if (sides[m.side!].length < 2) throw new GameError('Your side would be left empty');
     m.side = side;
+    this.forgetSwaps(by);
     return this.capStake();
   }
 
@@ -843,6 +880,7 @@ export class Room {
       order.forEach((m, i) => (m.side = i % n));
       if (key() !== before) break;
     }
+    this.swapAsks.clear();
     return this.capStake();
   }
 

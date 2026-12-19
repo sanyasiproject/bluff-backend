@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { moduleOf } from '../src/games/registry.js';
 import type { MemberAccount } from '../src/models.js';
 import { Room } from '../src/rooms.js';
-import { canStartRemoveVote, DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, VOTE_ERROR_TEXT, type GameKind, type NimView } from '../src/types.js';
+import { CUP_TEXT } from '../src/cups/text.js';
+import { canStartRemoveVote, DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, VOTE_ERROR_TEXT, type CupMatchLink, type GameKind, type NimView } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
 
 const config = (game: GameKind, more: object = {}) => parseConfig({ decks: 1, bluffRule: 'one', game, pairs: true, ...more });
@@ -340,5 +341,99 @@ describe('shared seats: chess', () => {
     shared.r.start(shared.people[0].id);
     expect((shared.r.plugged as unknown as { rated: boolean }).rated).toBe(false);
     expect(shared.r.fairLocked).toBe(false);
+  });
+});
+
+describe('shared seats: asking to swap sides', () => {
+  const asks = (r: Room, id: string) => r.view(id).swapAsks;
+
+  it('asks someone on another side; yes swaps the two (counts stay), no keeps them; never the same side or a watcher', () => {
+    const { r, people } = lobby(['Asha', 'Ravi', 'Meena']);
+    const [a, b, c] = people.map((m) => m.id);
+    expect(r.view(a).sides).toEqual([[a, c], [b]]);
+    expect(() => r.askSwap(a, a)).toThrow("That's your own place");
+    expect(() => r.askSwap(a, c)).toThrow("You're already on the same side");
+    expect(r.askSwap(c, b).id).toBe(b);
+    expect(asks(r, b)).toEqual([{ fromId: c, toId: b }]);
+    expect(() => r.answerSwap(a, c, true)).toThrow('That swap request has expired');
+    expect(r.answerSwap(b, c, true).id).toBe(c);
+    expect(r.view(a).sides).toEqual([[a, b], [c]]);
+    expect(asks(r, a)).toEqual([]);
+    // no: nothing moves, the ask is gone
+    r.askSwap(a, c);
+    expect(r.answerSwap(c, a, false).id).toBe(a);
+    expect(r.view(a).sides).toEqual([[a, b], [c]]);
+    expect(() => r.answerSwap(c, a, true)).toThrow('That swap request has expired');
+    // watchers can't ask or be asked
+    const zoya = r.addMember('Zoya', null, true);
+    zoya.hasPairs = true;
+    expect(() => r.askSwap(a, zoya.id)).toThrow('Zoya is watching, not playing');
+    expect(() => r.askSwap(zoya.id, a)).toThrow("You're watching. Switch to Play to take a seat");
+    // off: back to the 2v2 rule
+    r.setWatching(a, zoya.id, true);
+    r.setConfig(a, config('nim', { pairs: false }));
+    expect(() => r.askSwap(a, b)).toThrow('Turn on 2 vs 2 teams first');
+  });
+
+  it('asks are forgotten on a side move, a shuffle, Pair up off, leaving and the start; other settings keep them', () => {
+    const { r, people } = lobby(['Asha', 'Ravi', 'Meena', 'Kabir', 'Esha']);
+    const [a, b, c, d, e] = people.map((m) => m.id);
+    expect(r.view(a).sides).toEqual([[a, d], [b, e], [c]]);
+    // the asker moves
+    r.askSwap(a, b);
+    r.moveToSide(a, 2);
+    expect(asks(r, a)).toEqual([]);
+    expect(() => r.answerSwap(b, a, true)).toThrow('That swap request has expired');
+    // the asked one moves
+    expect(r.view(a).sides).toEqual([[d], [b, e], [a, c]]);
+    r.askSwap(d, e);
+    r.moveToSide(e, 0);
+    expect(asks(r, a)).toEqual([]);
+    // the host's shuffle
+    r.askSwap(d, b);
+    r.shufflePairs(a);
+    expect(asks(r, a)).toEqual([]);
+    // a setting that keeps Pair up on keeps the ask
+    const [x, y] = r.view(a).sides!.map((s) => s[0]);
+    r.askSwap(x, y);
+    r.setConfig(a, config('nim', { botLevel: 'hard' }));
+    expect(asks(r, a)).toEqual([{ fromId: x, toId: y }]);
+    // leaving
+    r.removeMember(x === a ? y : x);
+    expect(asks(r, a)).toEqual([]);
+    // Pair up off (after enough people watch)
+    const three = lobby(['Asha', 'Ravi', 'Meena']);
+    const [ta, tb, tc] = three.people.map((m) => m.id);
+    three.r.askSwap(tc, tb);
+    three.r.setWatching(ta, tc, true);
+    three.r.setConfig(ta, config('nim', { pairs: false }));
+    expect(asks(three.r, ta)).toEqual([]);
+    // the start
+    const four = lobby(['Asha', 'Ravi', 'Meena', 'Kabir']);
+    const [fa, fb] = four.people.map((m) => m.id);
+    four.r.askSwap(fa, fb);
+    four.r.start(fa);
+    expect(asks(four.r, fa)).toEqual([]);
+    expect(() => four.r.askSwap(fa, fb)).toThrow('Sides can only change in the lobby');
+  });
+
+  it('a swap that leaves a side to bots lowers the stake to their level', () => {
+    const { r, people } = lobby(['Asha', 'Ravi'], 'uttt', { stake: 1000, botLevel: 'normal' }, true);
+    const [a, b] = people.map((m) => m.id);
+    const one = r.addBot(a, 'Raju').bot.id;
+    const two = r.addBot(a, 'Sonu').bot.id;
+    expect(r.view(a).sides).toEqual([[a, one], [b, two]]);
+    expect(r.config.stake).toBe(1000);
+    r.askSwap(a, two);
+    r.answerSwap(two, a, true);
+    expect(r.view(a).sides).toEqual([[one, two], [a, b]]);
+    expect(r.config.stake).toBe(0);
+  });
+
+  it('a cup match room refuses it', () => {
+    const { r, people } = lobby(['Asha', 'Ravi', 'Meena']);
+    r.cupMatch = { cupId: 'c1', code: 'ABCDE', name: 'Cup', trophy: 'gold', matchId: 'm1', label: 'Final', board: 0, bestOf: 1, score: [], players: [], deadline: null, decided: null, nextGameAt: null } as unknown as CupMatchLink;
+    expect(() => r.askSwap(people[2].id, people[1].id)).toThrow(CUP_TEXT.roomLocked);
+    expect(() => r.answerSwap(people[1].id, people[2].id, true)).toThrow(CUP_TEXT.roomLocked);
   });
 });

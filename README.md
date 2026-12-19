@@ -686,14 +686,18 @@ always lists everyone in seat order; in the pile games an out player gets their 
 
 Two people can play one game seat (a side of up to 2) in every turn-based game; either of them makes the side's moves.
 Off by default (older apps don't send it). It takes effect only in turn-based games (`pairsAllowed`: not `GameInfo.realtime`,
-i.e. not Ank, Bomb, Fruit, Spikes, Sprint, Word Hunt), never with 2v2 teams on, on a ranked Bluff table or in a cup match
-(`Room.pairsOn`); otherwise the setting stays on but the room plays one person per seat.
+i.e. not Ank, Bomb, Fruit, Spikes, Sprint, Word Hunt), never with 2v2 teams on or on a ranked Bluff table (`Room.pairsOn`);
+otherwise the setting stays on but the room plays one person per seat. A cup match room has it only when a Pair up team cup
+sets it (see Cups).
 
 - **Lobby**: seats hold twice the game's seats (`Room.seatCap`). Sides: as many as the game's seats at most, 2 at least,
   about one per 2 people (`min(max, max(2, ceil(people / 2)))`; 4 in a 2-player game: 2 vs 2, 3: 2 vs 1, 5 in a 4-seat game:
   2, 2, 1). Newcomers go to the emptiest side; no side stays empty while another has 2. `RoomView.sides` lists the member
   ids per side in seat order, people first (the first person owns the seat; a bot owns only a side with no person).
   `room:side` moves you, the host's `room:pairs` deals everyone again at random (a new pairing when there is one).
+  To team up with someone on another side, `room:swap` asks them to swap sides with you (`room:swapAnswer`; yes swaps the two
+  people, so every side keeps its count; bots say yes at once; "You're already on the same side"). Asks are forgotten on side
+  moves, shuffles, Pair up off, leaving and the start (`RoomView.swapAsks`, the same as 2v2's).
   Turning pairs off (or picking a game that seats fewer) is refused until enough people watch (`... Move N to watching first`).
 - **Start**: one seat per side (its owner's member id, so games, replays and bots work unchanged); the game's player count
   is the number of sides. A start with a shared seat waits for apps that connect without `auth.pairs: true`
@@ -726,6 +730,7 @@ Tournaments that live outside rooms (logged-in players only; free, no coins): kn
 - **Store**: one `cups` document per cup (`CupDoc`), every write guarded on `rev` (a clash re-reads and re-runs the change, 5 tries, then "The cup is busy, try again"); room game ids already counted in `applied`; a finished cup is deleted 60 days later (TTL on `purgeAt`). Trophies and `stats.cupsPlayed` / `cupsWon` go on the accounts once, when the champion is crowned.
 - **Runner** (`CupRunner`, built in `createBluffServer` when there is a store): every lobby and running cup in memory (loaded at boot); changes run one at a time per cup on a copy that counts only once saved; `cup:update` to the cup's followers at most every 300 ms; timers for the time to join, a lobby nobody started (1 day) and a quiet running cup (5 days with no finished game). Timings: `ServerDeps.cupTimes`.
 - **Match rooms**: opened by the first player's `cup:play` (`Room.cupMatch`, shown as `RoomView.cupMatch`); free, unranked, turn timer on, `strict` (Stop is your own forfeit). Only the match's players get seats (repeated names get a number), everyone else watches; bots, settings, seats, host changes, PIN, votes, kicks, Start, End game, Play again and room invites are refused ("This is a cup match: the cup decides who plays"). Once every player is seated and connected the game starts by itself; a best-of series, a replay or the decider starts in the same room a few seconds after the last game. A result counts only for the game its table is on, once; a game that ends early counts against those who left (chess: the side that never moved), else it is played again (twice), then the coin decides.
+- **Teams**: a team match plays its game one of four ways (`cupTeamPlay`): one 2v2 room (`duo`), one room of 4 adding up places (`four`), two one-v-one boards then maybe the captains' decider (`boards`), or, with **Pair up** on (`CupSettings.pairs`, team cups only; missing: off; `cupPairsOn`), one game for 2 where each team shares one seat (`pairs`: turn-based games that take 2, `cupPairsFits`; the others play the usual way). A Pair up room has `pairs: true` (2v2 off); its sides follow the cup (`cupMatch.players` A0, B0, A1, B1: team A on side 0, B on side 1, the captains own the seats), so `room:side`, `room:pairs` and swaps are refused. Either partner moves; both partners of the winning seat win (places by account count every person of a seat, live or from the record's `side`), draws tie. A team with one person here is here at the time to join, and once that time has run out (or after the match's first game) its seat starts with whoever is connected (`seatsFor`); partners sharing a seat need an app with `auth.pairs` (else "... must update the app (reload it) to play shared seats" and they sit out once the time has run out).
 - **Time to join**: when a match is ready its players get `cup:ready` (and a push when they aren't in its room). At the deadline the sides whose players are all seated (connected, or seen in the last minute) play; the others lose this match; nobody there is void in a points table, and in a knockout the host decides. A player still in another cup's live match holds the clock. A live table whose room is gone (or no longer playing) for 3 minutes goes back to waiting.
 
 ## Rules worth knowing
@@ -884,7 +889,7 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 | `src/socket.ts` | Socket events, per-player state, login token check, saving finished games |
 | `src/http/` | Express app, CORS (GET, POST, PUT, DELETE, OPTIONS for the allowed app origins), rate limit, `/api` routes |
 | `src/services/` | `UserService` (accounts, sessions, coins, admin), `GameRecorder` (games + stats), `MissionService` (missions), `LeagueService` (weekly friends league), `RivalService` (records between friends) and `RankedService` (rank points, seasons) |
-| `src/cups/` | Cups (tournaments outside rooms): `engine/` (pure rules shared with both apps), `runner.ts` (every unfinished cup: queued changes, match rooms, deadlines, notices, the champion), `store.ts` (the `cups` collection, trophies), `lobby.ts`, `rooms.ts` (match-room settings, seats, results by account), `view.ts`, `socket.ts` (`cup:*` events), `text.ts`, `model.ts` |
+| `src/cups/` | Cups (tournaments outside rooms): `engine/` (pure rules shared with both apps), `runner.ts` (every unfinished cup: queued changes, match rooms, deadlines, notices, the champion), `store.ts` (the `cups` collection, trophies), `lobby.ts`, `rooms.ts` (match-room settings, seats, Pair up tables, results by account), `view.ts`, `socket.ts` (`cup:*` events), `text.ts`, `model.ts` |
 | `src/rating.ts` | The ranked skill rating (Plackett-Luce) |
 | `src/secrets.ts` | Secret mission cards: dealing and progress |
 | `src/db/` | MongoDB connection, indexes, document shapes |
@@ -921,8 +926,8 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 | `room:host` | `{ memberId }` (host, lobby only: make an online member the host) |
 | `room:teams` | – (host, lobby, 2v2 with 4 players: give slot 1 a different partner) |
 | `room:slot` | `{ slot: 0–3 }` (2v2 lobby: move yourself to a free slot; 🔵 0 & 2, 🟠 1 & 3) |
-| `room:swap` | `{ memberId }` (2v2 lobby: ask someone to swap places) |
-| `room:swapAnswer` | `{ memberId, accept }` (answer a swap request from `memberId`) |
+| `room:swap` | `{ memberId }` (2v2 lobby: ask someone to swap places; Pair up lobby: ask someone on another side to swap sides, "You're already on the same side"; bots say yes at once; notes "Asha asked Ravi to swap sides" / "Asha and Ravi swapped sides"; refused in cup rooms) |
+| `room:swapAnswer` | `{ memberId, accept }` (answer a swap request from `memberId`; "Ravi said no to swapping"; Pair up asks are forgotten on side moves, shuffles, Pair up off, leaving and the start) |
 | `room:side` | `{ side: 0–4 }` (shared seats lobby: move yourself to a side with room; "Sides can only change in the lobby", "Turn on Pair up first", "You're watching. Switch to Play to take a seat", "Invalid side", "That side is full", "Your side would be left empty"). A bot now owning a seat may lower the stake (room note) |
 | `room:pairs` | – (host, shared seats lobby: deal everyone onto the sides again at random, a new pairing when there is one; "Pairs need at least 3 players"; note "Asha shuffled the pairs") |
 | `room:watch` | `{ watching: boolean, memberId? }` (lobby only: sit out and watch, or take a free seat; with `memberId` the host moves someone else; chosen watchers aren't seated automatically) |
@@ -959,7 +964,7 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 | `friend:gift` | `{ memberId \| userId, amount }` (logged in, friends only; amount from `GIFT_STEPS`; at most `DAILY_GIFT_LIMIT` = 100 coins given per IST day in total) → `{ coins, giftLeft }` |
 | `room:kick` | `{ memberId }` (host only; mid-game the player's cards leave the game, nothing paid). Refused while a staked, ranked or rated chess game runs and the target is still in it (`VOTE_ERROR_TEXT.strictKick`); watchers and players already out are fine |
 | `friend:invite` | `{ userId }` (logged in, friends only, not already in a room; once per friend per 30 s) → `{}` when online (popup), `{ pushed: true }` when offline and a notification went to their phone(s). The `invite` event (`InviteEvent`) carries the room's `game` |
-| `cup:create` | `{ settings: CupSettings }` → `{ cup: CupView }` (logged in; 20 a minute with `cup:join` and `cup:invite`): a lobby with me in it, a 5-letter code; refused with the first of `cupSettingsProblems` (switched-off games too), `CUP_TEXT.hostLimit` (2 cups hosted) / `.memberLimit` (in 6), maintenance. The socket follows the cup (`cup:update`) |
+| `cup:create` | `{ settings: CupSettings }` → `{ cup: CupView }` (logged in; 20 a minute with `cup:join` and `cup:invite`): a lobby with me in it, a 5-letter code; `settings.pairs` (Pair up) counts only in team cups (solo or missing: off; not true or false: "Turn Pair up on or off"); refused with the first of `cupSettingsProblems` (switched-off games too), `CUP_TEXT.hostLimit` (2 cups hosted) / `.memberLimit` (in 6), maintenance. The socket follows the cup (`cup:update`) |
 | `cup:open` | `{ code }` → `{ cup }` and follow it (send again after a reconnect: followers are per connection); `cup:close` `{ id }` stops following |
 | `cup:join` | `{ code }` → `{ cup }` (lobby only, room for `maxSides` × (teams ? 2 : 1) people, member limit; already in: the cup) |
 | `cup:leave` | `{ id }`: the lobby lets me go (host: the earliest joined takes over; alone, the cup ends); a running cup counts me out (my team too): my matches ahead are walkovers and a game I'm in is my forfeit |

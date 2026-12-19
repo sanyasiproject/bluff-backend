@@ -1817,6 +1817,8 @@ export interface CupSettings {
   format: CupFormat;
   /** pairs: every side is a team of 2, and every match is team against team */
   teams: boolean;
+  /** team cups: Pair up, so each team shares one seat in a game for 2 (either partner may play; cupPairsFits); games that can't be shared play the usual way. Older cups: missing (off) */
+  pairs?: boolean;
   /** most sides that can join: players, or teams when teams is on */
   maxSides: number;
   games: CupGamesPlan;

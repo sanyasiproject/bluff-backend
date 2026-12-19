@@ -1,5 +1,5 @@
 // Cup settings: defaults, which games fit which match sizes, player ranges, plain problems, and the cup's phases and shape.
-import { CUPS, CUP_TROPHIES, GAME_CATALOG, type CupFormat, type CupGameMode, type CupGamePick, type CupPlayoff, type CupPointsRule, type CupSettings, type GameKind } from '../../types.js';
+import { CUPS, CUP_TROPHIES, GAME_CATALOG, pairsAllowed, type CupFormat, type CupGameMode, type CupGamePick, type CupPlayoff, type CupPointsRule, type CupSettings, type GameKind } from '../../types.js';
 import { CUP_PLAYOFF_INFO, ordinal, phaseName, waitText } from './labels.js';
 import { cupRounds, planShape } from './plan.js';
 
@@ -16,6 +16,7 @@ export function defaultCupSettings(hostName: string, game?: GameKind): CupSettin
     trophy: 'gold',
     format: 'knockout',
     teams: false,
+    pairs: false,
     maxSides: 8,
     games: { mode: 'one', list: [{ game: game ?? 'ludo' }] },
     koSize: 2,
@@ -49,8 +50,18 @@ export function cupGameSizes(pick: CupGamePick): number[] {
   return out;
 }
 
-/** how a team match plays this game: one 2v2 room, one room of 4 adding up places, or two one-v-one boards at once */
-export function cupTeamPlay(pick: CupGamePick): 'duo' | 'four' | 'boards' {
+/** a team cup with Pair up can play this game shared: turn-based, and a game for 2 */
+export function cupPairsFits(pick: CupGamePick): boolean {
+  const info = GAME_CATALOG.find((g) => g.kind === pick.game);
+  return !!info && pairsAllowed(info) && cupGameSizes(pick).includes(2);
+}
+
+/** the cup plays Pair up: a team cup with it on (solo cups ignore it) */
+export const cupPairsOn = (s: Pick<CupSettings, 'teams' | 'pairs'>): boolean => s.teams === true && s.pairs === true;
+
+/** how a team match plays this game: Pair up (one game for 2, each team sharing a seat), one 2v2 room, one room of 4 adding up places, or two one-v-one boards at once */
+export function cupTeamPlay(pick: CupGamePick, pairs = false): 'pairs' | 'duo' | 'four' | 'boards' {
+  if (pairs && cupPairsFits(pick)) return 'pairs';
   if (GAME_CATALOG.find((g) => g.kind === pick.game)?.teams) return 'duo';
   return cupGameSizes(pick).includes(4) ? 'four' : 'boards';
 }
@@ -188,6 +199,7 @@ export function cupSettingsProblems(s: CupSettings, sides: number | null, gameAl
   if (!CUP_TROPHIES.some((t) => t.id === s.trophy)) out.push('Pick a trophy');
   if (!FORMATS.includes(s.format)) out.push('Pick knockout, points table or groups');
   if (typeof s.teams !== 'boolean') out.push('Pick solo or teams of 2');
+  if (s.pairs !== undefined && typeof s.pairs !== 'boolean') out.push('Turn Pair up on or off');
   if (!isIn(s.koSize, [2, 3, 4])) out.push('Knockout games take 2, 3 or 4 players');
   if (!isIn(s.koAdvance, [1, 2])) out.push('Pick top 1 or top 2 to go on from each game');
   if (typeof s.koDuelFinals !== 'boolean') out.push('Turn one-v-one semi-finals on or off');

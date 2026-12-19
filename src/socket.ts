@@ -1185,20 +1185,30 @@ export function registerHandlers(
     on('room:swap', (p) => {
       const { room, member } = current();
       const target = room.askSwap(member.id, parseMemberId(p.memberId));
+      // 2v2 swaps places, Pair up swaps sides
+      const what = room.pairsOn ? 'sides' : 'places';
       // bots always say yes
       if (target.bot) {
+        const stake = room.config.stake;
         room.answerSwap(target.id, member.id, true);
-        publish(room, [room.note('room', `${member.name} and ${target.name} swapped places`)]);
+        const notes = [room.note('room', `${member.name} and ${target.name} swapped ${what}`)];
+        if (room.config.stake < stake) notes.push(room.note('room', stakeLoweredText(room)));
+        publish(room, notes);
         return;
       }
-      publish(room, [room.note('room', `${member.name} asked ${target.name} to swap places`)]);
+      publish(room, [room.note('room', `${member.name} asked ${target.name} to swap ${what}`)]);
     });
 
     on('room:swapAnswer', (p) => {
       const { room, member } = current();
       const accept = parseFlag(p.accept, 'Answer');
+      const what = room.pairsOn ? 'sides' : 'places';
+      const stake = room.config.stake;
       const from = room.answerSwap(member.id, parseMemberId(p.memberId), accept);
-      publish(room, [room.note('room', accept ? `${from.name} and ${member.name} swapped places` : `${member.name} said no to swapping`)]);
+      const notes = [room.note('room', accept ? `${from.name} and ${member.name} swapped ${what}` : `${member.name} said no to swapping`)];
+      // Pair up: a bot may now play a seat of its own
+      if (room.config.stake < stake) notes.push(room.note('room', stakeLoweredText(room)));
+      publish(room, notes);
     });
 
     // shared seats: move yourself to a side with room

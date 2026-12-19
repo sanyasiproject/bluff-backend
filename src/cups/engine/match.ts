@@ -1,6 +1,6 @@
 // A match's parts: its sides and their players, the game it plays, its tables (rooms), who is through in a game of 3 or more, and the coin.
 import type { CupCore, CupGamePick, CupHow, CupMatchView, CupTable, GameKind } from '../../types.js';
-import { cupTeamPlay, gameFits } from './settings.js';
+import { cupPairsOn, cupTeamPlay, gameFits } from './settings.js';
 
 /** what changed, for notes, alerts and pushes; 'ready' comes again before every further game of a match (series, replays, deciders, tiebreaks) */
 export type CupEvent =
@@ -80,11 +80,14 @@ export function choose(cup: CupCore, m: CupMatchView, k: number, rand: Rand, all
 }
 
 /** a team match of a 2-player game: two boards at once (then maybe the captains' decider) */
-export const playsBoards = (cup: CupCore, m: CupMatchView): boolean => cup.settings.teams && !!m.game && cupTeamPlay(m.game) === 'boards';
+export const playsBoards = (cup: CupCore, m: CupMatchView): boolean => cup.settings.teams && !!m.game && cupTeamPlay(m.game, cupPairsOn(cup.settings)) === 'boards';
+
+/** a team match played with Pair up: one game for 2 at one table, each team sharing a seat */
+export const playsPairs = (cup: Pick<CupCore, 'settings'>, m: Pick<CupMatchView, 'game'>): boolean => !!m.game && cupTeamPlay(m.game, cupPairsOn(cup.settings)) === 'pairs';
 
 const newTable = (board: number, players: string[]): CupTable => ({ board, players, room: null, status: 'waiting', places: null, gameId: null, here: [] });
 
-/** the tables a game needs: one room (solo in slot order; teams seated A0, B0, A1, B1, so partners sit 0 & 2 and 1 & 3), two boards, or the decider (board 3) */
+/** the tables a game needs: one room (solo in slot order; teams seated A0, B0, A1, B1, so partners sit 0 & 2 and 1 & 3; Pair up the same, team A sharing seat 0 and B seat 1), two boards, or the decider (board 3) */
 export function tablesFor(cup: CupCore, m: CupMatchView, sides: string[], decider = false): CupTable[] {
   if (!cup.settings.teams || sides.length !== 2) return [newTable(0, sides.flatMap((s) => membersOf(cup, s)))];
   const [a, b] = sides.map((s) => membersOf(cup, s));

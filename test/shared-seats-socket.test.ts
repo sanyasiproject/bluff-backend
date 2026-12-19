@@ -231,3 +231,59 @@ describe('shared seats over sockets: the remove vote', () => {
     expect(p3.state!.players.map((p) => p.id)).toEqual([ids[0], ids[1]]);
   }, 60_000);
 });
+
+describe('shared seats over sockets: asking to swap sides', () => {
+  const sidesOf = (c: Client) => JSON.stringify(c.state!.sides);
+
+  it('asks, no and yes with "sides" notes; the same side is refused; a bot says yes at once; the start forgets asks', async () => {
+    const all = await lobby(3, 'uttt');
+    const [p0, p1, p2] = all;
+    const ids = all.map((c) => c.state!.meId);
+    await until(() => sidesOf(p0) === JSON.stringify([[ids[0], ids[2]], [ids[1]]]));
+    expect(await send(p0, 'room:swap', { memberId: ids[2] })).toEqual({ ok: false, error: "You're already on the same side" });
+    expect(await send(p2, 'room:swap', { memberId: ids[1] })).toEqual({ ok: true });
+    await until(() => p1.state!.swapAsks.length === 1 && p1.notes.some((n) => n.text === 'P2 asked P1 to swap sides'));
+    expect(p1.state!.swapAsks).toEqual([{ fromId: ids[2], toId: ids[1] }]);
+    expect(await send(p1, 'room:swapAnswer', { memberId: ids[2], accept: false })).toEqual({ ok: true });
+    await until(() => p0.notes.some((n) => n.text === 'P1 said no to swapping') && p0.state!.swapAsks.length === 0);
+    expect(sidesOf(p0)).toBe(JSON.stringify([[ids[0], ids[2]], [ids[1]]]));
+    expect(await send(p2, 'room:swap', { memberId: ids[1] })).toEqual({ ok: true });
+    await until(() => p1.state!.swapAsks.length === 1);
+    expect(await send(p1, 'room:swapAnswer', { memberId: ids[2], accept: true })).toEqual({ ok: true });
+    await until(() => p0.notes.some((n) => n.text === 'P2 and P1 swapped sides'));
+    await until(() => sidesOf(p0) === JSON.stringify([[ids[0], ids[1]], [ids[2]]]));
+    // a bot partner says yes at once
+    expect(await send(p0, 'room:addBot')).toMatchObject({ ok: true });
+    await until(() => (p0.state!.sides?.[1].length ?? 0) === 2);
+    const bot = p0.state!.sides![1][1];
+    const botName = p0.state!.players.find((p) => p.id === bot)!.name;
+    expect(await send(p0, 'room:swap', { memberId: bot })).toEqual({ ok: true });
+    await until(() => p2.notes.some((n) => n.text === `P0 and ${botName} swapped sides`));
+    await until(() => sidesOf(p2) === JSON.stringify([[ids[1], bot], [ids[0], ids[2]]]));
+    expect(p0.state!.swapAsks).toEqual([]);
+    // an ask open at the start is gone
+    expect(await send(p1, 'room:swap', { memberId: ids[2] })).toEqual({ ok: true });
+    await until(() => p2.state!.swapAsks.length === 1);
+    expect(await send(p0, 'room:start')).toEqual({ ok: true });
+    await until(() => p2.state!.phase === 'playing' && p2.state!.swapAsks.length === 0);
+    expect(await send(p2, 'room:swapAnswer', { memberId: ids[1], accept: true })).toEqual({ ok: false, error: 'That swap request has expired' });
+  }, 60_000);
+
+  it('a person leaving forgets their asks; 2v2 keeps its "places" words', async () => {
+    const all = await lobby(4, 'nim');
+    const [p0, p1, p2, p3] = all;
+    const ids = all.map((c) => c.state!.meId);
+    expect(await send(p2, 'room:swap', { memberId: ids[1] })).toEqual({ ok: true });
+    await until(() => p1.state!.swapAsks.length === 1);
+    expect(await send(p2, 'room:leave')).toMatchObject({ ok: true });
+    await until(() => p1.state!.swapAsks.length === 0 && p1.state!.players.length === 3);
+    // 2v2 teams: places, as before
+    const teams = await lobby(4, 'bluff', { teams: true, pairs: false });
+    const tids = teams.map((c) => c.state!.meId);
+    expect(await send(teams[0], 'room:swap', { memberId: tids[1] })).toEqual({ ok: true });
+    await until(() => teams[1].notes.some((n) => n.text === 'P0 asked P1 to swap places'));
+    expect(await send(teams[1], 'room:swapAnswer', { memberId: tids[0], accept: true })).toEqual({ ok: true });
+    await until(() => teams[2].notes.some((n) => n.text === 'P0 and P1 swapped places'));
+    expect([p0, p3].every((c) => c.state!.sides!.length === 2)).toBe(true);
+  }, 60_000);
+});

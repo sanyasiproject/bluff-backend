@@ -71,10 +71,10 @@ export async function register(app: Parameters<typeof request>[0], username: str
 
 const GAMES: GameKind[] = ['gomoku', 'uttt', 'chess', 'ludo', 'dots', 'fruit'];
 
-/** a logged-in player's socket that keeps what the server sends */
-export async function player(url: string, app: Parameters<typeof request>[0], username: string, displayName = username, games: GameKind[] = GAMES): Promise<Player> {
+/** a logged-in player's socket that keeps what the server sends (more: extra app flags, e.g. pairs) */
+export async function player(url: string, app: Parameters<typeof request>[0], username: string, displayName = username, games: GameKind[] = GAMES, more: object = {}): Promise<Player> {
   const acct = await register(app, username, displayName);
-  const socket = connect(url, { transports: ['websocket'], forceNew: true, auth: { token: acct.token, ready: true, rang: true, games } });
+  const socket = connect(url, { transports: ['websocket'], forceNew: true, auth: { token: acct.token, ready: true, rang: true, games, ...more } });
   const p: Player = { name: displayName, username, id: acct.id, token: acct.token, socket, state: null, cup: null, updates: [], readies: [], invites: [], mine: [], kicked: [] };
   socket.on('state', (s: RoomView) => (p.state = s));
   socket.on('cup:update', (c: CupView) => {

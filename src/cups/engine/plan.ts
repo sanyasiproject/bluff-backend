@@ -65,6 +65,8 @@ function sane(s: CupSettings): CupSettings {
   s.groupAdvance = oneOf(s.groupAdvance, [1, 2], 1);
   s.bestOf = oneOf(s.bestOf, [1, 3], 1);
   s.finalBestOf = oneOf(s.finalBestOf, [1, 3, 5], 1);
+  // Pair up is for team cups only
+  s.pairs = s.teams === true && s.pairs === true;
   return s;
 }
 

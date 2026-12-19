@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { cupGameSizes, cupPhases, cupRounds, cupSettingsProblems, cupShape, cupSideRange, cupTeamPlay, defaultCupSettings, matchSides, waitText } from '../src/cups/engine/index.js';
+import { CUP_PAIRS_INFO, CUP_TEAM_PLAY_INFO, cupGameSizes, cupPairsOn, cupPhases, cupRounds, cupSettingsProblems, cupShape, cupSideRange, cupTeamPlay, defaultCupSettings, matchSides, waitText } from '../src/cups/engine/index.js';
+import { parseCupSettings } from '../src/validate.js';
 import { CUPS, GAME_CATALOG, type CupSettings, type GameKind } from '../src/types.js';
 import { roundSides, rules, start } from './cups-helpers.js';
 
@@ -32,6 +33,16 @@ describe('cup settings', () => {
     for (const game of ['ludo', 'sikka', 'carrom', 'bluff', 'rang'] as GameKind[]) expect(cupTeamPlay({ game })).toBe('duo');
     for (const game of ['crazy7', 'rmcs', 'rasta', 'dots', 'snakes'] as GameKind[]) expect(cupTeamPlay({ game })).toBe('four');
     for (const game of ['chess', 'goti', 'nava', 'uttt'] as GameKind[]) expect(cupTeamPlay({ game })).toBe('boards');
+  });
+
+  it('Pair up: team cups share a seat in turn-based games that take 2; real-time games and games only for 4 play the usual way', () => {
+    expect(defaultCupSettings('Ravi').pairs).toBe(false);
+    for (const game of ['uttt', 'chess', 'ludo', 'bluff', 'carrom', 'nim', 'crazy7', 'snakes'] as GameKind[]) expect(cupTeamPlay({ game }, true)).toBe('pairs');
+    for (const game of ['fruit', 'spikes', 'sprint', 'bomb', 'ank', 'wordhunt', 'rmcs'] as GameKind[]) expect(cupTeamPlay({ game }, true)).toBe('four');
+    expect(cupTeamPlay({ game: 'uttt' }, false)).toBe('boards');
+    expect([cupPairsOn({ teams: true, pairs: true }), cupPairsOn({ teams: false, pairs: true }), cupPairsOn({ teams: true })]).toEqual([true, false, false]);
+    expect(Object.keys(CUP_TEAM_PLAY_INFO).sort()).toEqual(['boards', 'duo', 'four', 'pairs']);
+    expect(CUP_PAIRS_INFO.short).toBe('Pair up · each team shares one seat');
   });
 
   it('sets the side range by format', () => {
@@ -93,7 +104,22 @@ describe('problems in plain words', () => {
       'Pick who plays whom: random, or you arrange it',
     ]);
     expect(problems({ format: 'x' as CupSettings['format'] })).toEqual(['Pick knockout, points table or groups']);
+    // Pair up: true or false (older cups: missing); a game list that can't all be shared is fine
+    expect(problems({ teams: true, maxSides: 8, pairs: 'yes' as unknown as boolean })).toEqual(['Turn Pair up on or off']);
+    expect(problems({ teams: true, maxSides: 8, pairs: true, games: { mode: 'rotate', list: [{ game: 'uttt' }, { game: 'fruit' }] } })).toEqual([]);
+    expect(problems({ teams: true, maxSides: 8, pairs: undefined })).toEqual([]);
     expect(problems({ format: 'league', teams: true, playoff: 'table3', maxSides: 8 })).toEqual(['A final table is for solo cups. Pick another playoff']);
+  });
+
+  it("reads Pair up from the app: team cups only, a boolean, missing is off", () => {
+    const base = { ...rules(), teams: true };
+    expect(parseCupSettings({ ...base, pairs: true }).pairs).toBe(true);
+    expect(parseCupSettings({ ...base, pairs: false }).pairs).toBe(false);
+    expect(parseCupSettings({ ...base, pairs: undefined }).pairs).toBe(false);
+    expect(cupSettingsProblems(parseCupSettings({ ...base, maxSides: 8, pairs: 'yes' }), null)).toEqual(['Turn Pair up on or off']);
+    // solo cups: off, whatever was sent
+    expect(parseCupSettings({ ...rules(), pairs: true }).pairs).toBe(false);
+    expect(parseCupSettings({ ...rules(), pairs: 'yes' }).pairs).toBe(false);
   });
 
   it('checks how many can play', () => {

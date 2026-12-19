@@ -51,7 +51,7 @@ import {
 } from './engine/index.js';
 import { addEntrant, dropEntrant, newCupDoc, newCupId, nextHost, nounOf, seatsOf, setPairs, setRules, setSeeds, startCup } from './lobby.js';
 import type { CupApp, CupGameEnd, CupRunnerDeps, CupTimes, CupUser } from './model.js';
-import { absentAccounts, accountPlaces, appHas, arrangeSeats, connectedAt, CUP_SEEN_MS, finishedGame, isDuo, linkFor, matchConfig, memberOf, missingApp, presentAt } from './rooms.js';
+import { absentAccounts, accountPlaces, appHas, arrangeSeats, connectedAt, CUP_SEEN_MS, finishedGame, isDuo, isPairs, linkFor, matchConfig, memberOf, missingApp, missingPairs, presentAt } from './rooms.js';
 import { CUP_APPLIED_KEEP, CUP_KEEP_MS } from './store.js';
 import { CUP_FEED_TEXT, CUP_PUSH_TEXT, CUP_ROOM_TEXT, CUP_TEXT } from './text.js';
 import { activeEntrants, cardOf, coreOf, decidedText, myCounts, nameOf, playerName, viewOf } from './view.js';
@@ -320,6 +320,20 @@ export class CupRunner {
     return room ? t.players.filter((id) => connectedAt(room, id)) : [];
   }
 
+  /**
+   * who sits when a waiting table starts now (null: not yet): every player, all connected; a Pair up table, once its first
+   * game was played or its time to join ran out, those connected with an app that can play it, when each team has one
+   */
+  private seatsFor(d: CupDoc, m: CupMatchView, t: CupTable, room: Room): string[] | null {
+    const late = isPairs(d, m, t) && (m.games.length > 0 || (m.readyAt !== null && d.settings.turnUpMin > 0 && Date.now() >= m.readyAt + d.settings.turnUpMin * this.times.minuteMs));
+    const on = t.players.filter((id) => connectedAt(room, id) && !(late && this.noApp.has(id)));
+    if (t.players.length >= 2 && on.length === t.players.length) return on;
+    if (!late) return null;
+    const core = coreOf(d);
+    const sides = [...new Set(t.players.map((a) => accountSide(core, a)))];
+    return sides.every((s) => on.some((a) => accountSide(core, a) === s)) ? on : null;
+  }
+
   /** cup:update to everyone following the cup, at most once per UPDATE_GAP_MS (the newest view) */
   private broadcast(d: CupDoc): void {
     this.dirty.set(d._id, d);
@@ -489,7 +503,7 @@ export class CupRunner {
       return;
     }
     if (changed) this.deps.ops.publish(room, notes);
-    this.armRoom(room, m, t);
+    this.armRoom(d, room, m, t);
   }
 
   /** a room its cup no longer plays in: a game on stops, then the room closes (a finished game's screen stays) */
@@ -540,7 +554,7 @@ export class CupRunner {
   }
 
   /** a waiting table's room: the next game after a short wait, or (lobby) a countdown once every player is here and connected */
-  private armRoom(room: Room, m: CupMatchView, t: CupTable): void {
+  private armRoom(d: CupDoc, room: Room, m: CupMatchView, t: CupTable): void {
     const code = room.code;
     const timer = this.roomTimers.get(code);
     const open = (m.status === 'ready' || m.status === 'live') && !m.hold && t.status === 'waiting';
@@ -550,7 +564,7 @@ export class CupRunner {
       if (at !== undefined && timer?.kind !== 'next') this.setRoomTimer(code, 'next', at - Date.now(), () => this.nextGameNow(code));
       return;
     }
-    const all = t.players.length >= 2 && t.players.every((id) => connectedAt(room, id));
+    const all = this.seatsFor(d, m, t, room) !== null;
     if (!all) {
       if (timer?.kind === 'auto') this.clearRoomTimer(code);
       return;
@@ -587,8 +601,9 @@ export class CupRunner {
     safe(room, 'cup next game', () => {
       room.backToLobby(room.hostId);
       const d = this.cups.get(room.cupMatch!.cupId);
-      const t = d?.matches.find((x) => x.id === room.cupMatch!.matchId)?.tables.find((x) => x.room === code && x.status === 'waiting');
-      if (t && t.players.every((id) => connectedAt(room, id))) this.startTable(code);
+      const m = d?.matches.find((x) => x.id === room.cupMatch!.matchId);
+      const t = m?.tables.find((x) => x.room === code && x.status === 'waiting');
+      if (d && m && t && this.seatsFor(d, m, t, room)) this.startTable(code);
       else this.deps.ops.publish(room, []);
     });
   }
@@ -613,7 +628,8 @@ export class CupRunner {
     const t = m?.tables.find((x) => x.room === code && x.status === 'waiting');
     if (!m || !t || m.hold || !m.game || (m.status !== 'ready' && m.status !== 'live')) return;
     safe(room, 'cup start', () => {
-      if (!t.players.every((id) => connectedAt(room, id))) return this.deps.ops.publish(room, []);
+      const seats = this.seatsFor(d, m, t, room);
+      if (!seats) return this.deps.ops.publish(room, []);
       const game = m.game!.game;
       const refused = (notes: string[]) => {
         this.noStartUntil.set(code, Date.now() + Math.max(REFUSED_WAIT_MS, this.times.autoStartMs));
@@ -625,16 +641,24 @@ export class CupRunner {
         this.repick(d._id, m.id);
         return;
       }
-      const old = missingApp(room, t.players, game);
+      const old = missingApp(room, seats, game);
       if (old.length > 0) {
         for (const x of old) if (x.userId) this.noApp.add(x.userId);
         return refused(old.map((x) => CUP_ROOM_TEXT.updateApp(x.name, gameName(game))));
       }
-      for (const id of t.players) this.noApp.delete(id);
+      // Pair up: partners sharing a seat need an app that shows it
+      const core = coreOf(d);
+      const shared = isPairs(d, m, t) && seats.some((a, i) => seats.findIndex((b) => accountSide(core, b) === accountSide(core, a)) !== i);
+      const oldPairs = shared ? missingPairs(room, seats) : [];
+      if (oldPairs.length > 0) {
+        for (const x of oldPairs) if (x.userId) this.noApp.add(x.userId);
+        return refused(oldPairs.map((x) => CUP_ROOM_TEXT.updateApp(x.name, 'shared seats')));
+      }
+      for (const id of seats) this.noApp.delete(id);
       const config = matchConfig(d, m, t, this.deps.switches);
       if (JSON.stringify(room.config) !== JSON.stringify(config)) room.config = config;
       if (game === 'wordhunt') warmDictionary();
-      arrangeSeats(room, t.players, isDuo(d, m, t));
+      arrangeSeats(room, seats, isDuo(d, m, t));
       if (!room.members.some((x) => x.id === room.hostId)) room.hostId = room.players()[0]?.id ?? '';
       const key = tableKey(d._id, m.id, t.board);
       const started = this.deps.ops.start(room, this.startLabel(m, t));
@@ -858,10 +882,12 @@ export class CupRunner {
     if (!changed) tx.skip = true;
   }
 
-  /** sides at a match's waiting tables: here (every player seated, and connected or seen in the last minute) or away; busy: an away player is playing another cup's match */
+  /** sides at a match's waiting tables: here (every player seated, and connected or seen in the last minute; Pair up: one of the team) or away; busy: an away player is playing another cup's match */
   private judge(d: CupDoc, m: CupMatchView, now: number): { here: string[]; away: string[]; busy: boolean } {
     const core = coreOf(d);
     const waiting = m.tables.filter((t) => t.status === 'waiting');
+    // Pair up: one partner here can play the team's seat alone
+    const shared = waiting.some((t) => isPairs(d, m, t));
     const isHere = (t: CupTable, a: string) => {
       const room = this.roomOf(d, t);
       return !!room && presentAt(room, a, now) && !this.noApp.has(a);
@@ -872,8 +898,9 @@ export class CupRunner {
     for (const side of nextSides(core, m)) {
       const seats = waiting.flatMap((t) => t.players.filter((a) => accountSide(core, a) === side).map((a) => ({ t, a })));
       const missing = seats.filter(({ t, a }) => !isHere(t, a));
-      (missing.length === 0 ? here : away).push(side);
-      if (missing.some(({ a }) => this.liveElsewhere(a, d._id, m.id))) busy = true;
+      const gone = shared ? seats.length > 0 && missing.length === seats.length : missing.length > 0;
+      (gone ? away : here).push(side);
+      if (gone && missing.some(({ a }) => this.liveElsewhere(a, d._id, m.id))) busy = true;
     }
     return { here, away, busy };
   }

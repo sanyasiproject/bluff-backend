@@ -6,7 +6,7 @@ import type { Room } from '../rooms.js';
 import type { Switches } from '../switches.js';
 import { GAME_CATALOG, gameInfo, isPlugged, type CupGamePick, type CupMatchLink, type CupMatchView, type CupTable, type GameConfig } from '../types.js';
 import { parseConfig } from '../validate.js';
-import { cupKindOf, cupTeamPlay, matchSides } from './engine/index.js';
+import { cupKindOf, cupPairsOn, cupTeamPlay, matchSides, playsPairs } from './engine/index.js';
 import type { CupApp } from './model.js';
 import { decidedText, nameOf, playerName } from './view.js';
 
@@ -26,21 +26,25 @@ export function typedOpts(pick: CupGamePick): Record<string, string | number | b
 
 /** a 2v2 table: one team game in one room (partners at seats 0 & 2) */
 export const isDuo = (doc: CupDoc, m: CupMatchView, t: CupTable): boolean =>
-  doc.settings.teams && t.board === 0 && t.players.length === 4 && !!m.game && cupTeamPlay(m.game) === 'duo';
+  doc.settings.teams && t.board === 0 && t.players.length === 4 && !!m.game && cupTeamPlay(m.game, cupPairsOn(doc.settings)) === 'duo';
+
+/** a Pair up table: one game for 2 in one room, team A sharing seat 0 and team B seat 1 (players A0, B0, A1, B1) */
+export const isPairs = (doc: CupDoc, m: CupMatchView, t: CupTable): boolean => t.board === 0 && playsPairs(doc, m);
 
 /** a match room's settings: free, unranked, turn timer on, the cup's options over the admin's defaults */
 export function matchConfig(doc: CupDoc, m: CupMatchView, t: CupTable, switches: Switches): GameConfig {
   const pick = m.game!;
   const duo = isDuo(doc, m, t);
+  const pairs = isPairs(doc, m, t);
   const opts = {
     ...switches.defaultsOf(pick.game),
     ...typedOpts(pick),
     ...(pick.game === 'chess' ? { rated: 'no' } : {}),
     ...(pick.game === 'carrom' && duo ? { mode: 'classic' } : {}),
   };
-  // Classic carrom with 4 is always partners; a solo table of 4 needs 4 places, so it plays Points (freestyle)
-  if (pick.game === 'carrom' && !duo && t.players.length > 2 && opts.mode !== 'freestyle') opts.mode = 'freestyle';
-  return parseConfig({ decks: 1, bluffRule: 'one', game: pick.game, stake: 0, ranked: false, teams: duo, turnTimer: true, opts });
+  // Classic carrom with 4 is always partners; a solo table of 4 needs 4 places, so it plays Points (freestyle); Pair up has 2 seats
+  if (pick.game === 'carrom' && !duo && !pairs && t.players.length > 2 && opts.mode !== 'freestyle') opts.mode = 'freestyle';
+  return parseConfig({ decks: 1, bluffRule: 'one', game: pick.game, stake: 0, ranked: false, teams: duo, pairs, turnTimer: true, opts });
 }
 
 /** board points so far in this round of a boards match (a win 1, a draw ½) */
@@ -100,6 +104,9 @@ export function missingApp(room: Room, players: string[], game: GameConfig['game
   });
 }
 
+/** Pair up: the players whose app can't show a shared seat */
+export const missingPairs = (room: Room, players: string[]): Member[] => players.flatMap((id) => memberOf(room, id) ?? []).filter((m) => !m.hasPairs);
+
 /** an app that can play this game (cup:play) */
 export const appHas = (app: CupApp, game: GameConfig['game']): boolean => (game === 'rang' ? app.hasRang : isPlugged(game) ? app.games.includes(game) : true);
 
@@ -127,17 +134,27 @@ interface SeatResult {
   outAt: number;
 }
 
-/** each player's result, from the room's table while it still has this game, else from the saved record */
+/** each player's result, from the room's table while it still has this game, else from the saved record; a shared seat's people all get the seat's result */
 function seatsOf(room: Room, record: GameRecord): { seats: SeatResult[]; teams: boolean } {
   const account = new Map(record.players.map((p) => [p.memberId, p.userId]));
   const g = room.table;
   if (g && room.gameId && room.gameId === record.gameId) {
     const winners = new Set(g.winners());
     const gone = [...g.kicked, ...g.forfeited];
-    const seats = g.order.map((id) => ({ account: account.get(id) ?? null, won: winners.has(id), place: g.placeOf(id), out: gone.includes(id), outAt: gone.indexOf(id) }));
+    // g.order has only seat owners; a partner who left while the seat played on still counts with it
+    const seats = g.order.flatMap((seat) =>
+      room.seatMembers(seat).map((id) => ({ account: account.get(id) ?? null, won: winners.has(seat), place: g.placeOf(seat), out: gone.includes(seat), outAt: gone.indexOf(seat) })),
+    );
     return { seats, teams: !!g.teams };
   }
-  return { seats: record.players.map((p) => ({ account: p.userId, won: p.won, place: p.place, out: p.kicked, outAt: 0 })), teams: !!record.config.teams && gameInfo(record.config.game).teams };
+  // the record has one player per person; a shared seat's line is the one of a person who stayed (side: the seat's index)
+  const seatLine = new Map<number, GameRecord['players'][number]>();
+  for (const p of record.players) if (p.side !== undefined && !p.kicked && (p.won || p.place !== null) && !seatLine.has(p.side)) seatLine.set(p.side, p);
+  const lineOf = (p: GameRecord['players'][number]) => (p.side !== undefined ? (seatLine.get(p.side) ?? p) : p);
+  return {
+    seats: record.players.map((p) => ({ account: p.userId, won: lineOf(p).won, place: lineOf(p).place, out: lineOf(p).kicked, outAt: 0 })),
+    teams: !!record.config.teams && gameInfo(record.config.game).teams,
+  };
 }
 
 /** a finished game's places by account id, best first (ties grouped; 2v2: the winning pair first; walk-outs last, the first to go lowest) */

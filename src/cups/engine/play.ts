@@ -2,7 +2,7 @@
 import { CUPS, type CupCore, type CupGameResult, type CupHow, type CupMatchView, type CupTable } from '../../types.js';
 import { refresh } from './flow.js';
 import { accountSide, choose, coinCut, coinDecide, cutOf, decide, isDuel, liveSides, matchSides, nextSides, playsBoards, setTables, shuffled, syncTables, tablesFor, withDropped, type CupEvent, type Rand } from './match.js';
-import { cupTeamPlay } from './settings.js';
+import { cupPairsOn, cupTeamPlay } from './settings.js';
 
 const isOpen = (m: CupMatchView | undefined): m is CupMatchView => !!m && (m.status === 'ready' || m.status === 'live');
 
@@ -47,14 +47,14 @@ function tableSides(cup: CupCore, m: CupMatchView, t: CupTable): string[] {
   return out;
 }
 
-/** a table's places by account → by side: solo as they are; teams 2v2 and boards by who came first; a game of 4 by team points 4/3/2/1, then the better best place */
+/** a table's places by account → by side: solo as they are; teams 2v2, Pair up and boards by who came first; a game of 4 by team points 4/3/2/1, then the better best place */
 function bySide(cup: CupCore, m: CupMatchView, t: CupTable, places: string[][]): { places: string[][]; pts?: Record<string, number> } {
   const sides = tableSides(cup, m, t);
   const seats = keepTo(places, t.players).map((g) => g.map((a) => accountSide(cup, a)).filter((s): s is string => !!s && sides.includes(s)));
   if (!cup.settings.teams) return { places: keepTo(seats, sides) };
   const [a, b] = sides;
   if (!b) return { places: [sides] };
-  if (t.board === 0 && m.game && cupTeamPlay(m.game) === 'four') {
+  if (t.board === 0 && m.game && cupTeamPlay(m.game, cupPairsOn(cup.settings)) === 'four') {
     const pts: Record<string, number> = { [a]: 0, [b]: 0 };
     const best: Record<string, number> = { [a]: Infinity, [b]: Infinity };
     let place = 1;
@@ -68,7 +68,7 @@ function bySide(cup: CupCore, m: CupMatchView, t: CupTable, places: string[][]):
     const diff = pts[a] - pts[b] || best[b] - best[a];
     return { places: diff > 0 ? [[a], [b]] : diff < 0 ? [[b], [a]] : [[a, b]], pts };
   }
-  // 2v2 in one room, a board or the decider: the side that came first wins; both there is a draw
+  // 2v2 in one room, Pair up (both partners of a seat), a board or the decider: the side that came first wins; both there is a draw
   const top = new Set(seats.find((g) => g.length) ?? []);
   return { places: top.size === 1 ? [[...top], sides.filter((s) => !top.has(s))] : [[a, b]] };
 }

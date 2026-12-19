@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountSide, cupTeamPlay, matchSides, membersOf, readyMatches, replayTable, reportTable, standings, stopTable, tableStarted } from '../src/cups/engine/index.js';
+import { accountSide, cupTeamPlay, matchSides, membersOf, playsBoards, playsPairs, readyMatches, replayTable, reportTable, standings, stopTable, tableStarted } from '../src/cups/engine/index.js';
 import { CUPS, type CupCore, type CupMatchView, type CupSettings, type GameKind } from '../src/types.js';
 import { match, rules, start, table } from './cups-helpers.js';
 
@@ -112,6 +112,48 @@ describe('match tables by how the game is played', () => {
     finish(cup, m, 3, [[membersOf(cup, A)[0], membersOf(cup, B)[0]]]);
     expect(m.result).toEqual({ places: [[A, B]], how: 'played' });
     expect(standings(cup, 'league').filter((r) => r.played).map((r) => [r.points, r.drawn])).toEqual([[1, 1], [1, 1]]);
+  });
+});
+
+describe('team cups with Pair up', () => {
+  it('a shareable game (Ultimate Tic-Tac-Toe): one table seated A0, B0, A1, B1; both partners of the winning seat win; a draw is played again', () => {
+    const { cup, m, A, B, a0, a1, b0, b1 } = teamFinal('uttt', { pairs: true, finalBestOf: 3 });
+    expect(cupTeamPlay(m.game!, true)).toBe('pairs');
+    expect([playsPairs(cup, m), playsBoards(cup, m)]).toEqual([true, false]);
+    expect(m.tables.map((t) => [t.board, t.players])).toEqual([[0, [a0, b0, a1, b1]]]);
+    expect(finish(cup, m, 0, [[b0, b1], [a0, a1]])).toEqual([{ kind: 'ready', match: m.id }]);
+    expect(m.games[0].places).toEqual([[B], [A]]);
+    // a seat played alone (the partner never came): the partner still counts with the team
+    finish(cup, m, 0, [[a0], [b0, b1]]);
+    expect(m.games[1].places).toEqual([[A], [B]]);
+    expect(finish(cup, m, 0, [[a0, a1, b0, b1]])[0]).toEqual({ kind: 'replay', match: m.id, why: 'draw' });
+    finish(cup, m, 0, [[a1, a0], [b1, b0]]);
+    expect(m.result).toEqual({ places: [[A], [B]], how: 'played' });
+    expect(m.score).toEqual({ [A]: 2, [B]: 1 });
+  });
+
+  it("a seat given up loses the match for its team; the team still at its seat doesn't lose", () => {
+    const { cup, rand, m, A, a0, a1, b0, b1 } = teamFinal('uttt', { pairs: true });
+    tableStarted(cup, m.id, 0, 'g1');
+    // both partners of B's seat out (forfeit): B loses
+    expect(stopTable(cup, m.id, 0, [b0, b1], rand).some((e) => e.kind === 'decided')).toBe(true);
+    expect(m.result?.places[0]).toEqual([A]);
+    expect([a0, a1].every((id) => accountSide(cup, id) === A)).toBe(true);
+  });
+
+  it('Pair up off, a solo cup, or a game that can\'t be shared (real-time, or only for 4) plays the usual way', () => {
+    expect(teamFinal('uttt').m.tables.map((t) => t.board)).toEqual([1, 2]);
+    const fruit = teamFinal('fruit', { pairs: true });
+    expect([cupTeamPlay(fruit.m.game!, true), playsPairs(fruit.cup, fruit.m)]).toEqual(['four', false]);
+    expect(fruit.m.tables.map((t) => [t.board, t.players])).toEqual([[0, [fruit.a0, fruit.b0, fruit.a1, fruit.b1]]]);
+    // a game of 4 still adds up places
+    finish(fruit.cup, fruit.m, 0, [[fruit.a0], [fruit.b0], [fruit.b1], [fruit.a1]]);
+    expect(fruit.m.games[0]).toMatchObject({ places: [[fruit.A], [fruit.B]], pts: { [fruit.A]: 5, [fruit.B]: 5 } });
+    expect(cupTeamPlay({ game: 'rmcs' }, true)).toBe('four');
+    // a solo cup ignores the switch
+    const { cup } = start(rules({ format: 'knockout', pairs: true, games: one('uttt') }), 4);
+    expect(cup.settings.pairs).toBe(false);
+    expect(playsPairs(cup, cup.matches[0])).toBe(false);
   });
 });
 

@@ -45,6 +45,21 @@ export const CUP_POINTS_INFO: Record<CupPointsRule, { name: string; short: strin
   winner: { name: 'Winner only', short: 'Only 1st scores: 3 points. A shared 1st gets 1' },
 };
 
+/** how a team match plays a game (cupTeamPlay's answer), as a badge and a hint */
+export const CUP_TEAM_PLAY_INFO: Record<'pairs' | 'duo' | 'four' | 'boards', { badge: string; hint: string }> = {
+  pairs: { badge: 'Pair up', hint: 'Each team shares one seat' },
+  duo: { badge: '2v2', hint: 'Partners play one 2v2 game' },
+  four: { badge: '4 in one game', hint: 'Both pairs in one game, places add up' },
+  boards: { badge: '2 boards', hint: 'Two 1v1 games at once' },
+};
+
+/** team cups' Pair up switch (CupSettings.pairs) */
+export const CUP_PAIRS_INFO = {
+  name: 'Pair up',
+  short: 'Pair up · each team shares one seat',
+  howTo: "Either partner plays the team's seat. Games that can't be shared play the usual way",
+} as const;
+
 /** who plays whom: picked at random when the cup starts, or arranged by the host */
 export const CUP_DRAW_INFO: Record<CupSettings['draw'], { name: string; short: string }> = {
   random: { name: 'Random', short: 'Who plays whom is picked at random' },

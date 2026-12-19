@@ -434,11 +434,14 @@ export function parseCupSettings(value: unknown): CupSettings {
   const g = asPayload(p.games);
   const list = Array.isArray(g.list) ? g.list.slice(0, GAME_CATALOG.length + 1) : [];
   const byPhase = asPayload(g.byPhase);
+  const teams = cupBool(p.teams);
   return {
     name: cupText(p.name, CUPS.nameMax + 8),
     trophy: cupText(p.trophy, 12) as CupSettings['trophy'],
     format: cupText(p.format, 12) as CupSettings['format'],
-    teams: cupBool(p.teams),
+    teams,
+    // Pair up: team cups only (solo cups and older apps: off); anything but true or false is refused by the cup's checks
+    pairs: teams !== true || p.pairs === undefined ? false : typeof p.pairs === 'boolean' ? p.pairs : (null as unknown as boolean),
     maxSides: cupNum(p.maxSides),
     games: {
       mode: cupText(g.mode, 12) as CupSettings['games']['mode'],
