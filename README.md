@@ -682,6 +682,172 @@ always lists everyone in seat order; in the pile games an out player gets their 
   marks, ask where it splits the candidates best, dig at 50%+ (Expert) / 40%+ (Hard) odds; Normal digs with 3 or fewer
   cells left.
 
+### Barsaat (`config.game: 'barsaat'`, `src/games/barsaat/`)
+
+- 2–5 players, lock-in. `opts.mode`: `nadi` (Nadi Chor, default) or `baandh`. Unlocked seats at the deadline get the
+  weakest bot's choice (`auto`); equal points share a place; leavers keep their points and score no more.
+- Nadi Chor: a round island (`barsaatIsland`), heights 0–9, high inland; the fairest of 24 draws (most even starting
+  drainage) is kept. 10 rounds at 2–3 players, 8 at 4–5. Each round every seat locks one action on a land square that
+  isn't rock within 20 s: dig −1, pile +1 or dam +3 (once a game). All actions apply together (summed, clamped 0–9); 3
+  changes turn a square to rock. Rain after every round: each seat scores `barsaatDrain` for its coast (to one decimal).
+- Baandh: a 6/7/8/8 square hillside, heights 0–3 with four-fold symmetry, the edge drains. Snake-order field draft from
+  the starter (3 fields each, 2 at five; turns, `turnId`), then 8 lock-in rounds of 2 mud blocks (+1 each, repeats stack,
+  cap 9); everyone tied for last at a round's start gets 3 (not when all are tied). Monsoons after rounds 3, 6, 8 score
+  `barsaatFieldWater` ×1, ×2, ×3.
+
+### Hadd (`config.game: 'hadd'`, `src/games/hadd/`)
+
+- 2–5 players, lock-in (after AtCoder AHC061). Board 8 × 8 (2–3 players) / 9 × 9 (4–5), cell values 1–5 mirrored on
+  both axes (3 players: the bottom start gets the top-left start's 3 × 3; 5: the centre 3 × 3 is all 1). Each seat
+  starts on its `haddStarts` cell at level 1.
+- 24/28/30/30 turns; each turn every seat locks one cell from `haddReach` (own land joined to the piece, or one step
+  outside) within 8 s. `haddResolve` plays all picks together: clashes bounce (except the cell's owner); empty = claim at
+  level 1; own = +1 level (3 at most, then just move); a rival cell with a piece = blocked; else −1 level, captured at 0.
+- Score = value × level; ties go to more cells, then share. Unlocked seats get the weakest bot's pick (`auto`). A
+  leaver's piece is removed; their cells stay and can be chipped.
+
+### Hawa Ka Rukh (`config.game: 'hawa'`, `src/games/hawa/`)
+
+- 2–5 players, lock-in. Balloons can't steer. A strip 8 rows high that wraps east–west (24 columns at 2–4 players, 30 at
+  five) with three wind layers: a fast eastbound jet up high, cross-winds in the middle, slow eddies low down round the
+  villages. One sector of wind and 4 villages (worth 1–3) is copied once per seat; each seat's balloons (3 in a duel,
+  else 2) start in its own sector on the middle layer.
+- 12 rounds, each a 10 s lock-in: up, hold or down per balloon (`set`, private to the seat, unset = hold), then lock. At
+  the deadline a seat that set choices plays its sets, one that set nothing gets the weakest bot's choice (both auto).
+- Reveal: each balloon changes layer (kept to 0..2), then moves by that layer's wind (`hawaStep`). From round 7 the high
+  jet blows west. A balloon blown off the north or south edge scores nothing that round and relaunches at home.
+- Every round each village goes to the nearest balloon within 2 cells (king distance, wrapping); rival balloons tied
+  nearest jam it. After round 12 the top score wins, equal scores share. A leaver keeps their score, places below
+  everyone still in, and their balloons leave the sky.
+- Bots: Normal one round ahead with noise, Hard two rounds with rivals holding, Expert three rounds against holding and
+  greedy rivals, valuing jams (120 duels: Hard beat Normal 91–24, Expert beat Hard 81–18).
+
+### Jhoomar (`config.game: 'jhoomar'`, `src/games/jhoomar/`)
+
+- 2–5 players, turns (partisan Hackenbush). A chandelier of beads on threads: a 6 × 5 lattice at 2–3 players, 7 × 6 at
+  4–5, with 4 / 3 / 6 / 2 gold beads (2 / 3 / 4 / 5 players), the rest shared evenly; threads join lattice neighbours
+  and top-row beads to the ceiling. Mirror-symmetric (2 or 4 players: the mirror swaps seat pairs); the fairest of 40
+  tries hangs.
+- A turn: snip one alive thread touching one of your alive beads (no such thread or no snips left: skipped). Every bead
+  no longer joined to the ceiling falls: rival beads +1 each, gold +2 into your basket; your own fallen beads are lost.
+- Snips each 8 / 7 / 6 / 6; the game ends when nobody can snip. Score = basket + 1 per own bead still hanging; equal
+  points share. Leavers' beads stay (others can still drop them) and they place last; one player left wins.
+- `opts.duel` (2 players): `score` (default) or `lastcut`: no snip limit, every cut +1, no hanging points; who can't snip
+  loses. Bots: Normal greedy with noise, Hard Best-Reply Search depth 2, Expert depth 3 with alpha-beta (120 ms); Last
+  cut by negamax.
+
+### Khota Sikka (`config.game: 'khotasikka'`, `src/games/khotasikka/`)
+
+- 2–5 players. Coins 1..12 (2–3 players) or 1..15 (4–5); each player is dealt 3 secret coins and forges one heavy or
+  light (a 20 s lock-in; timed out: a random forge). Then turns from the starter: load 1–4 coins on each pan (same count,
+  none caught) and weigh; the needle moves one notch toward each heavy forgery on a pan and away from each light one
+  (`khotaReading`), public in `history`.
+- After every weighing an 8 s claim lock-in for everyone: name one coin heavy or light, or pass (timed out: pass). A
+  hidden forgery named right is caught (`caught`): +3 to a lone right claimer, +2 each if several; every other claim −1.
+  Not your own coin, not a caught one.
+- Ends after a claim window when nobody still in has weighings left (4 each at 2 players, 3 at 3–4, 2 at 5) or every
+  forgery is caught; each forgery never caught pays its forger +4. Equal points share a place.
+- `opts.expert`: `off` | `jugaad` | `scales` | `both`. Jugaad: one armed flip reads the forger's coin the other way on
+  the next weighing it is on (hidden until the end, `history[].flipped`). Scales: twice a game, three equal pans asking
+  `heaviest` or `middle` (`khotaThreePan`); uses a weighing.
+- Secrets (dealt coins, forgery, Jugaad, my lock) go to the seat only; watchers see none before the end. A leaver is
+  out; their forgery stays (it can still be caught) and pays nothing. Bots: Normal random, Hard lists every rival forgery
+  set that fits (claims at ≥ 70 %), Expert weighs by expected information minus a leak penalty (claims at ≥ 42 %).
+
+### Bandar Aaya! (`config.game: 'bandar'`, `src/games/bandar/`)
+
+- 2–5 players, lock-in. A 9 × 9 courtyard (11 × 11 at 4–5) with tree trunks; each kid starts at its own gate; one more
+  monkey than players at the monkey homes in the middle; 2n + 5 mangoes on free squares (topped up every round).
+- Each round (12 s) everyone locks one of nine moves (eight directions or stay) and may throw their one banana; at the
+  deadline a stand-in move (Normal bot), marked auto.
+- Reveal: bananas pin every monkey within 4 squares for this step and the next; kids move; a kid stepping onto a monkey
+  is caught; each unpinned monkey takes one straight step strictly closer to its nearest uncaught kid (ties: more
+  mangoes, then lower seat); monkeys sharing a square squabble (all but the lowest climb home); a monkey on a kid catches
+  it; a kid alone on a mango takes it. A caught kid loses up to 3 mangoes (scattered within 2) and restarts at its gate.
+- After rounds 4, 8, 12, 16 one more monkey joins while there are fewer than 2 per player. After 20 rounds the most
+  mangoes wins; equal scores share. A leaver's kid leaves the yard; they place below everyone still in.
+
+### Mirchi Maidan (`config.game: 'mirchi'`, `src/games/mirchi/`)
+
+- 2–5 players, lock-in. Field 8 × 8 / 9 × 9 / 10 × 10 (2 / 3 / 4–5 players); the bottom row is home, the 3 × 3 centre
+  starts open; gold cells (4/5/6/6) are shown, never hide a chilli and yield 3 baskets.
+- Plant (20 s lock-in): everyone secretly picks `MIRCHI_PLANT` closed cells (not home, centre or gold); a clash moves both
+  chillies to random free cells. Then 3/4/4/5 wild chillies join and home and centre open with their numbers.
+- 25 rounds of 15 s: each digger (3 at 2 players, else 2) gets one order; orders resolve together (pickups and plants,
+  sniffs, digs, walks, then dropped-basket pickups and banking). Walk up to 2 king steps over open cells; dig a closed
+  neighbour (safe: it opens with its frozen number, +1 basket, gold 3, carry 3 at most); a chilli burns the digger (its
+  baskets drop, it goes home, a rival planter gets +2). Pick up a spare (2 a game) on the home row and plant it later;
+  sniff once a game (only the owner learns which closed neighbours hide chillies).
+- A digger ending a round on the home row banks what it carries (1 point a basket). After 25 rounds the most points
+  wins; equal scores share. Leavers keep their score; unlocked seats get the weakest bot's choice (auto). Pair up:
+  partners set separate diggers (`set`), the first lock counts.
+
+### Raat Bazaar (`config.game: 'raatbazaar'`, `src/games/raatbazaar/`)
+
+- 2–5 players, lock-in. A night market of junctions and lanes, new each market, a rotated copy round the centre for
+  every seat; `RAAT_JUNCTIONS` (14/16/16/18) plus one gate per seat, `RAAT_STALLS` (10/12/14/14) stalls rated 2–9 (7+
+  never next to each other or a gate). Two runners each start at the seat's gate.
+- Every minute (1..20) is a lock-in of up to 4 s: a standing order per runner (a stall or junction); both runners
+  ordered = locked, and orders can change until the minute resolves. Each runner walks one lane toward its order, or
+  opens its unopened stall. A stall opened at minute t pays rate × (20 − t); seats opening one stall together split it.
+- `opts.advanced` (setup stalls): about a third take 2 minutes of work and pay double; walking away resets. A market
+  ends after minute 20 or when every stall is open; `opts.markets` 3 (default, scores add up) or 1. Equal totals share.
+- Unlocked seats get a stand-in (Normal brain fills runners with no order). A leaver's runners leave; their score stays,
+  placed last. Bots: Normal rate per lane, Hard splits runners over the best stalls, Expert plays plans out to the end.
+
+### Hissa (`config.game: 'hissa'`, `src/games/hissa/`)
+
+- 2–5 players, turns. Each round a new strip of 7 / 9 / 12 / 15 tiles (2 / 3 / 4 / 5 players): a good (mango, chilli,
+  onion, coconut, banana) with 1–3 baskets, or spoiled (about 13 %, at most a third). The cutter rotates from the
+  starter: 6 rounds at 2–3 players, 4 at 4, 5 at 5.
+- `opts.split`: `strip` (Knives, default: players − 1 knives in distinct gaps) or `free` (one non-empty pile per player).
+  Everyone else still in takes one piece in seat order from the cutter's left; the cutter keeps the last.
+- Score (`hissaScores`): per good, everyone tied on the most baskets gets 6, the next value 3; each spoiled tile −2.
+  Equal points share. A cut has 45 s (`HISSA_CUT_MS`, then the Normal bot's cut, `auto`); takes use the turn timer; a
+  2.5 s pause (`HISSA_DEAL_MS`) between rounds. Nothing is secret (no `watchView`).
+- Leavers' baskets still count for majorities; they take no more and place last. A cutter leaving before cutting passes
+  the strip on; a leaving chooser is skipped (two or more pieces left: the cutter takes one).
+
+### Imli Daana (`config.game: 'imli'`, `src/games/imli/`)
+
+- 2–5 players, turns. One shared ring of pits (`IMLI_SETUP`: 7 pits / 20 seeds at 2, 9 / 27 at 3, 10 / 32 at 4,
+  12 / 40 at 5), every pit dealt 2–4 seeds (`imliDeal`). A turn: sow any non-empty pit clockwise with the shared
+  `imliSow` (types.ts; the apps preview with it): while more than one seed is in hand a pit holding 5 pays the seed to the
+  sower (a toll); the last seed captures a pit holding 1–4 (those seeds + itself + the kitty), on 0 or 5 it strays (2
+  players: to the rival's bank; 3–5: into the kitty). A game ends when the ring is empty; a kitty left over is lost.
+- `opts.games` match (default): one game per seat, the first mover rotating from the starter; the empty ring holds
+  `IMLI_DEAL_MS` (2.5 s, `auto()`) before the next deal; banks add up. single: one game. Most seeds wins, ties share.
+- Leavers go into `ImliView.out`, keep their banked seeds and place after everyone still in; turns skip them. Bots:
+  Normal greedy with noise, Hard net gain minus 0.8 × the next reply, Expert solves 2 players exactly, else three sows
+  ahead.
+
+### Dhoop Chhaon (`config.game: 'dhoop'`, `src/games/dhoop/`)
+
+- 2–5 players, lock-in, no options. A solar park 7 × 7 at 2–3 players, 8 × 8 at 4–5 (`DHOOP_SIZE`); heights 0 pole, 1
+  panel, 2 array, 3 tower. Each seat starts with an array and a pole beside it (`dhoopStarts`) and 4 sunshine; the
+  tariff starts at 20.
+- 12 phases (4 days of morning, noon, evening), each a 20 s lock-in (`DHOOP_LOCK_MS`): 0–2 actions on different cells
+  paid from sunshine in order (`dhoopCost`): plant a pole within 2 king steps of a piece (cost = own poles), grow a piece
+  (1 / 3 / 7 + own pieces already at that height), sell a tower (4). Locking nothing waits.
+- Resolve: every sale scores the same tariff (+2 on a centre cell), then the tariff drops by the number of sales; grows;
+  plants (a clash plants nothing, pays nothing). Then the phase's shadow (`DHOOP_SHADOW`: morning west, noon north,
+  evening east): a piece of height h shades the next h cells, darkening pieces no taller; unshaded pieces earn their
+  height in sunshine.
+- After phase 12 everyone still in adds floor(sunshine / 3). Equal scores share. A leaver keeps their score and places
+  below everyone still in; their pieces stay (still shading) and earn nothing.
+- Bots: Normal loose random, Hard the Spring Challenge heuristics, Expert plays the best dozen pairs out with every seat
+  on Hard (60 duels: Expert beat Hard 60–0).
+
+### Mela Maidan (`config.game: 'mela'`, `src/games/mela/`)
+
+- 2–5 players, turns (Snort / Col). A fairground of 16/21/28/35 plots (`MELA_SHAPE` grid minus slots, jittered, redrawn
+  if not connected); paths right/down plus one diagonal per grid square; coins from `MELA_COINS`.
+- `opts.rule`: `snort` (Mela, default: no rival stall next to yours), `col` (Bikhre: your own stalls may not touch),
+  `ekrang` (Ek Rang: no stalls touch). A player with no legal plot is passed by the server (`auto()`, 0.9 s); the game
+  ends when nobody still in can place.
+- 3+ players: the i-th mover from the starter gets min(i, 2) bonus coins. 2 players: pie rule, the second player's first
+  turn may `swap`. Score = coins under own stalls + bonus; ties share. Leavers' stalls stay.
+
 ## Shared seats ("Pair up", `config.pairs`)
 
 Two people can play one game seat (a side of up to 2) in every turn-based game; either of them makes the side's moves.
@@ -950,6 +1116,18 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 | `game:move` (mind games) | Nim `{ kind: 'nim', move: { type: 'take', pile, count } }`; Wythoff `{ type: 'take', from: 'a' \| 'b' \| 'both', count }`; Fibonacci Nim `{ type: 'take', count }`; Grundy Split `{ type: 'split', pile, take }`; Staircase Nim `{ type: 'move', step, count }` (step 1-based); Coins in a Row `{ type: 'take', end: 'left' \| 'right', count }`; Row of Piles `{ type: 'take', count }`; Chomp `{ type: 'eat', row, col }`; Domineering `{ type: 'place', cell }` (the top or left square) or, with corners on, `{ type: 'corner', cell, corner }` (cell: the top-left square of the 2 × 2 box; corner: its empty square, 0 top-left, 1 top-right, 2 bottom-right, 3 bottom-left). The same payloads in every format (2 vs 2, knockout); during a knockout hold (`turnId` null) moves are refused ("Not your turn") |
 | `game:move` (Aaina Mahal) | `{ kind: 'aaina', move: { type: 'push', side: 'T' \| 'R' \| 'B' \| 'L', index: 1 \| 3 \| 5, tile: 0 \| 1 \| 2 } }` (tile: the spare as it goes in; a mirror may be flipped) |
 | `game:move` (Khazana Khoj) | `{ kind: 'khazana', move: { type: 'ask', cell, of, jeep? } }`, `{ type: 'dig', cell, jeep? }` (jeep: drive there first), `{ type: 'leak', cell }` (after a no) |
+| `game:move` (Barsaat) | Nadi Chor `{ kind: 'barsaat', move: { type: 'lock', action: { cell, act: 'dig' \| 'pile' \| 'dam' } } }`; Baandh `{ type: 'lock', blocks: number[] }` (length = `blocks[me]`) or `{ type: 'field', cell }` (the draft, on your turn). Errors: "Already locked", "Pick a land square", "That square has turned to rock", "Dig, pile or dam", "You have used your dam", "Drop N mud blocks", "Pick squares on the hillside", "Pick your fields first", "The fields are already picked", "Not your turn", "That square is a field already" |
+| `game:move` (Hadd) | `{ kind: 'hadd', move: { type: 'lock', cell } }` ("Already locked", "Pick a cell in your land or one step outside it") |
+| `game:move` (Hawa Ka Rukh) | `{ kind: 'hawa', move: { type: 'set', balloon, d: -1 \| 0 \| 1 } }` (one balloon's choice, not locked; the seat's partner sees it) or `{ type: 'lock', d? }` (one per balloon, overrides the sets). Errors: "Already locked", "Pick up, hold or down", "Pick one of your balloons", "Pick a choice for each of your N balloons" |
+| `game:move` (Jhoomar) | `{ kind: 'jhoomar', move: { type: 'snip', thread } }` (index into `JhoomarView.threads`; "Not your turn", "That thread is already cut", "Snip a thread touching one of your beads", "Pick a thread to snip") |
+| `game:move` (Khota Sikka) | `{ kind: 'khotasikka', move: { type: 'forge', coin, dir: 1 \| -1 } }` (forge step, one of my dealt coins), `{ type: 'weigh', left, right }` (my turn), `{ type: 'scales', pans, ask: 'heaviest' \| 'middle' }` (my turn, expert scales/both), `{ type: 'claim', coin, dir }` or `{ type: 'pass' }` (claim window), `{ type: 'jugaad', armed }` (any time while unused). Errors include "Forge your coin first", "Claims first", "Put 1 to 4 coins on each pan", "Every pan needs the same number of coins", "You can't claim your own fake", "That coin is already caught", "Your Jugaad is used up" |
+| `game:move` (Bandar Aaya!) | `{ kind: 'bandar', move: { type: 'lock', move: 0..8, banana? } }` (indexes `BANDAR_MOVES`, 4 = stay; "You can't go there", "Pick one of the nine moves", "Your banana is already thrown", "Already locked") |
+| `game:move` (Mirchi Maidan) | `{ kind: 'mirchi', move: { type: 'plant', cells } }` (exactly `MIRCHI_PLANT` cells), `{ type: 'set', digger, order }` (a draft, not locked), `{ type: 'lock', orders? }` (overrides the drafts); `MirchiOrder` `{ kind: 'wait' \| 'pickup' \| 'sniff' }`, `{ kind: 'walk', to }`, `{ kind: 'dig' \| 'plant', cell }`. Errors include "Plant exactly N chillies", "Plant your chillies first", "Your digger can't walk there", "Dig a closed cell next to your digger", "No spare chillies left", "Your sniff is used up", "Give every digger an order" |
+| `game:move` (Raat Bazaar) | `{ kind: 'raatbazaar', move: { type: 'order', runner: 0 \| 1, node } }` (a standing order; `null` stops; own junction waits or opens) or `{ type: 'lock' }` (done this minute). Errors: "Pick one of your runners", "Pick a junction on the map", "That stall is already open", "The next market is opening" |
+| `game:move` (Hissa) | `{ kind: 'hissa', move: { type: 'cut', knives } }` (Knives: distinct gap indexes, players still in − 1), `{ type: 'split', pieces }` (Free split: one non-empty pile per player still in, every tile once), `{ type: 'take', piece }` (index into `view.pieces`, on your turn). Errors include "Not your turn", "The strip is already cut", "Drop exactly N knives", "One knife per gap", "Make exactly N piles", "Wait for the cut", "That piece is taken" |
+| `game:move` (Imli Daana) | `{ kind: 'imli', move: { type: 'sow', pit } }` (pit: index on the ring, any pit with seeds) |
+| `game:move` (Dhoop Chhaon) | `{ kind: 'dhoop', move: { type: 'lock', actions: [{ kind: 'plant' \| 'grow' \| 'sell', cell }] } }` (0–2 on different cells; none = wait). Errors: "Already locked", "At most 2 actions a phase", "Two actions on one cell", "Plant on an empty cell near your pieces", "Grow one of your pieces below a tower", "Sell one of your towers", "Not enough sunshine", "Lock in up to 2 actions", "Pick a cell in the park" |
+| `game:move` (Mela Maidan) | `{ kind: 'mela', move: { type: 'place', plot } }` or `{ type: 'swap' }` (2 players: the second player's first turn). Errors: "Not your turn", "Pick a plot on the fairground", "That plot already has a stall", "A rival's stall is next to that plot" / "Your own stall is next to that plot" / "A stall is next to that plot" (by rule), "You can swap only on your first turn after the first stall" |
 | game:move (Rasta Rok) | `{ kind: 'rasta', move: { type: 'step', to } }` (a cell from `RastaView.steps`; "You can't step there") or `{ type: 'wall', r, c, o }` (`o` `'h'` / `'v'`; "No walls left", "That wall doesn't fit there", "That wall would shut someone in") |
 | `game:move` (Sadak Sprint) | `{ kind: 'sprint', move: { type: 'input', tick, lane, boost, gas, use } }` (my controls from race step `tick` on, `use: true` presses Power on that step; clamped to the server step, at most `SPRINT_BACKDATE` back and never before my last input; "Invalid move", "You're not in this race", "You've already finished", "The race is over"). Counts against `moveRate` 120 per 10 s |
 | `chat:send` | `{ kind: 'reaction' \| 'message', index, on? }` (`on: 'pile'`, reactions only, while a game is on: the emoji lands on the last play instead of floating up; a Quick Chat line also goes into the room's chat list) |

@@ -182,7 +182,53 @@ export type GameEvent =
   | { kind: 'chomp'; ev: ChompEvent }
   | { kind: 'domineering'; ev: DomineeringEvent }
   | { kind: 'aaina'; ev: AainaEvent }
-  | { kind: 'khazana'; ev: KhazanaEvent };
+  | { kind: 'khazana'; ev: KhazanaEvent }
+  | { kind: 'imli'; ev: ImliEvent }
+  | { kind: 'hissa'; ev: HissaEvent }
+  | { kind: 'jhoomar'; ev: JhoomarEvent }
+  | { kind: 'khotasikka'; ev: KhotaSikkaEvent }
+  | { kind: 'mirchi'; ev: MirchiEvent }
+  | { kind: 'hawa'; ev: HawaEvent }
+  | { kind: 'bandar'; ev: BandarEvent }
+  | { kind: 'raatbazaar'; ev: RaatBazaarEvent }
+  | { kind: 'dhoop'; ev: DhoopEvent }
+  | { kind: 'barsaat'; ev: BarsaatEvent }
+  | { kind: 'hadd'; ev: HaddEvent }
+  | { kind: 'mela'; ev: MelaEvent };
+
+/** Barsaat: a seat locked, a Baandh field drafted, a round revealed (gained by player; monsoon: Baandh's multiplier, 0 for none) */
+export type BarsaatEvent = ContestLockEvent | { type: 'start' } | { type: 'field'; playerId: string; cell: number; auto: boolean } | { type: 'reveal'; round: number; gained: Record<string, number>; monsoon: number };
+/** Hadd: a seat locked, a turn revealed (takes: cells captured from a rival) */
+export type HaddEvent = ContestLockEvent | { type: 'start' } | { type: 'reveal'; turn: number; takes: { by: string; from: string; cell: number }[] };
+/** Mela Maidan: a stall placed, a pass (no legal plot), the pie-rule swap */
+export type MelaEvent = { type: 'start' } | { type: 'place'; playerId: string; plot: number; coin: number; auto: boolean } | { type: 'pass'; playerId: string } | { type: 'swap'; playerId: string; plot: number; auto: boolean };
+
+/** Dhoop Chhaon: a phase revealed (sold: points per seller, income: sunshine per player) */
+export type DhoopEvent = ContestLockEvent | { type: 'reveal'; phase: number; sold: Record<string, number>; income: Record<string, number> };
+
+/** contest lock-in games: a seat locked (auto: a stand-in at the deadline) */
+export type ContestLockEvent = { type: 'lock'; playerId: string; auto: boolean };
+/** Hissa: a cut (pieces as tile indexes), a piece taken or kept by the cutter, a new round's strip */
+export type HissaEvent =
+  | { type: 'cut'; playerId: string; pieces: number[][]; auto: boolean }
+  | { type: 'take'; playerId: string; piece: number; tiles: number[]; kept: boolean; auto: boolean }
+  | { type: 'round'; round: number; cutter: string };
+/** Jhoomar: a thread snipped (fell: bead indexes; gained to the snipper's basket, lost own beads) */
+export type JhoomarEvent = { type: 'snip'; playerId: string; thread: number; fell: number[]; gained: number; lost: number; auto: boolean };
+/** Khota Sikka: forging done, a weighing (tilt or three pans), a claim window revealed (caught: coins caught now) */
+export type KhotaSikkaEvent =
+  | ContestLockEvent
+  | { type: 'forged' }
+  | { type: 'weigh'; playerId: string; ask: 'tilt' | 'heaviest' | 'middle'; pans: number[][]; reading: number; result: number[]; auto: boolean }
+  | { type: 'claims'; claims: { by: string; coin: number; dir: 1 | -1; right: boolean; points: number }[]; caught: number[] };
+/** Mirchi Maidan: planting done, a round revealed (burns, baskets banked by player) */
+export type MirchiEvent = ContestLockEvent | { type: 'planted' } | { type: 'reveal'; round: number; burns: { seat: number; k: number; cell: number; planter: number }[]; banked: Record<string, number> };
+/** Hawa Ka Rukh: a round revealed (gained by player, balloons blown off) */
+export type HawaEvent = ContestLockEvent | { type: 'reveal'; round: number; gained: Record<string, number>; lost: number };
+/** Bandar Aaya!: a round revealed (caught: players whose kid a monkey caught; bananas: who threw) */
+export type BandarEvent = ContestLockEvent | { type: 'reveal'; round: number; caught: string[]; bananas: string[]; newMonkey: boolean };
+/** Raat Bazaar: a minute played (stalls opened), a new market laid out */
+export type RaatBazaarEvent = ContestLockEvent | { type: 'minute'; market: number; minute: number; opened: { stall: number; seats: string[]; each: number }[] } | { type: 'market'; market: number };
 
 /** Sadak Sprint: the lights go green, a person's controls (live, coalesced into views), a finish settled (tick: the step it crossed the line), time ran out with cars still on the road */
 export type SprintEvent =
@@ -352,3 +398,8 @@ export type KhazanaEvent =
   | { type: 'ask'; playerId: string; of: string; cell: number; answer: 'yes' | 'no'; auto: boolean }
   | { type: 'dig'; playerId: string; cell: number; found: boolean; stoppedBy: string | null; auto: boolean }
   | { type: 'leak'; playerId: string; cell: number; auto: boolean };
+/** Imli Daana: a sow (land: where the last seed fell; toRival: two players, who got a stray seed), a game's ring emptied (lost: the kitty left), the next game of a match dealt */
+export type ImliEvent =
+  | { type: 'sow'; playerId: string; pit: number; seeds: number; land: number; toll: number; capture: number; stray: boolean; kittyWon: number; toRival: string | null; auto: boolean }
+  | { type: 'gameEnd'; game: number; banks: Record<string, number>; lost: number }
+  | { type: 'deal'; game: number; firstId: string };

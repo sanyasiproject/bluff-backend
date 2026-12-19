@@ -28,6 +28,18 @@ import { ChompGame } from '../games/chomp/game.js';
 import { DomineeringGame } from '../games/domineering/game.js';
 import { AainaGame } from '../games/aaina/game.js';
 import { KhazanaGame } from '../games/khazana/game.js';
+import { HawaGame } from '../games/hawa/game.js';
+import { BandarGame } from '../games/bandar/game.js';
+import { HissaGame } from '../games/hissa/game.js';
+import { ImliGame } from '../games/imli/game.js';
+import { JhoomarGame } from '../games/jhoomar/game.js';
+import { KhotaSikkaGame } from '../games/khotasikka/game.js';
+import { MirchiGame } from '../games/mirchi/game.js';
+import { DhoopGame } from '../games/dhoop/game.js';
+import { RaatBazaarGame } from '../games/raatbazaar/game.js';
+import { BarsaatGame } from '../games/barsaat/game.js';
+import { HaddGame } from '../games/hadd/game.js';
+import { MelaGame } from '../games/mela/game.js';
 import { LudoGame } from '../games/ludo/game.js';
 import { NavaGame } from '../games/nava/game.js';
 import { RastaGame } from '../games/rasta/game.js';
@@ -97,6 +109,18 @@ export const ROOM_CLASSES: ClassSpec[] = [
   { name: 'DomineeringGame', ctor: DomineeringGame, revive: (o) => DomineeringGame.revive(o as unknown as DomineeringGame) },
   plain('AainaGame', AainaGame),
   plain('KhazanaGame', KhazanaGame),
+  plain('HawaGame', HawaGame),
+  plain('BandarGame', BandarGame),
+  plain('HissaGame', HissaGame),
+  plain('ImliGame', ImliGame),
+  plain('JhoomarGame', JhoomarGame),
+  plain('KhotaSikkaGame', KhotaSikkaGame),
+  plain('MirchiGame', MirchiGame),
+  plain('DhoopGame', DhoopGame),
+  plain('RaatBazaarGame', RaatBazaarGame),
+  plain('BarsaatGame', BarsaatGame),
+  plain('HaddGame', HaddGame),
+  plain('MelaGame', MelaGame),
   plain('Position', Position as unknown as ClassSpec['ctor']),
   plain('Board', Board),
   chessHistory,

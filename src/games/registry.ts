@@ -34,6 +34,18 @@ import { chompModule } from './chomp/module.js';
 import { domineeringModule } from './domineering/module.js';
 import { aainaModule } from './aaina/module.js';
 import { khazanaModule } from './khazana/module.js';
+import { barsaatModule } from './barsaat/module.js';
+import { haddModule } from './hadd/module.js';
+import { hawaModule } from './hawa/module.js';
+import { jhoomarModule } from './jhoomar/module.js';
+import { khotasikkaModule } from './khotasikka/module.js';
+import { bandarModule } from './bandar/module.js';
+import { mirchiModule } from './mirchi/module.js';
+import { raatbazaarModule } from './raatbazaar/module.js';
+import { hissaModule } from './hissa/module.js';
+import { imliModule } from './imli/module.js';
+import { dhoopModule } from './dhoop/module.js';
+import { melaModule } from './mela/module.js';
 import type { GameModule, PluggedGame } from './module.js';
 
 /** every registry game; a new game adds its folder and one line here */
@@ -74,6 +86,18 @@ export const MODULES: Record<PluggedKind, GameModule<any>> = {
   domineering: domineeringModule,
   aaina: aainaModule,
   khazana: khazanaModule,
+  barsaat: barsaatModule,
+  hadd: haddModule,
+  hawa: hawaModule,
+  jhoomar: jhoomarModule,
+  khotasikka: khotasikkaModule,
+  bandar: bandarModule,
+  mirchi: mirchiModule,
+  raatbazaar: raatbazaarModule,
+  hissa: hissaModule,
+  imli: imliModule,
+  dhoop: dhoopModule,
+  mela: melaModule,
 };
 
 export const moduleOf = (kind: PluggedKind): GameModule<PluggedGame> => MODULES[kind];

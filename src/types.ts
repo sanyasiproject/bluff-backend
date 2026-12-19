@@ -106,7 +106,7 @@ export const SHIELD_MAX_CARDS = 2;
 export const BET_STEPS = [50, 100, 250, 500, 1_000, 5_000, 10_000, 50_000, 100_000, 500_000] as const;
 
 /** which game a room plays */
-export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt' | 'sikka' | 'goti' | 'kanche' | 'bingo' | 'nava' | 'rasta' | 'ank' | 'tapu' | 'sprint' | 'nim' | 'wythoff' | 'fibnim' | 'grundy' | 'staircase' | 'coinrow' | 'stonerow' | 'chomp' | 'domineering' | 'aaina' | 'khazana';
+export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt' | 'sikka' | 'goti' | 'kanche' | 'bingo' | 'nava' | 'rasta' | 'ank' | 'tapu' | 'sprint' | 'nim' | 'wythoff' | 'fibnim' | 'grundy' | 'staircase' | 'coinrow' | 'stonerow' | 'chomp' | 'domineering' | 'aaina' | 'khazana' | 'barsaat' | 'hadd' | 'hawa' | 'jhoomar' | 'khotasikka' | 'bandar' | 'mirchi' | 'raatbazaar' | 'hissa' | 'imli' | 'dhoop' | 'mela';
 
 /** how well Bluff bots play; the host picks it in the lobby (Crazy 7 bots always play their best) */
 export const BOT_LEVELS = ['normal', 'hard', 'expert'] as const;
@@ -967,6 +967,79 @@ export const KHAZANA_CHAT: ChatSet = mindSet(['💰', '🗺️', '🚙', '🤔',
   ['Galat khoda! 😂', 'ग़लत खोदा!', 'cheeky'],
 ]);
 
+export const BARSAAT_CHAT: ChatSet = mindSet(['🌧️', '💧', '⛰️', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Paani mera! 💧', 'पानी मेरा!', 'excited'],
+  ['Meri ghaati mat chhedo 🙏', 'मेरी घाटी मत छेड़ो!', 'plead'],
+  ['Baandh bandh gaya 🧱', 'बाँध बँध गया!', 'cheeky'],
+  ['Barsaat aane do 🌧️', 'बरसात आने दो!', 'calm'],
+]);
+export const HADD_CHAT: ChatSet = mindSet(['🚩', '🏰', '⚔️', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Yeh zameen meri! 🚩', 'यह ज़मीन मेरी!', 'excited'],
+  ['Meri hadd mein mat aao 🙏', 'मेरी हद में मत आओ!', 'plead'],
+  ['Takra gaye! 💥', 'टकरा गए!', 'cheeky'],
+  ['Pakki deewar 🏰', 'पक्की दीवार!', 'calm'],
+]);
+export const HAWA_CHAT: ChatSet = mindSet(['🎈', '🌬️', '🏘️', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Hawa mere saath hai 🌬️', 'हवा मेरे साथ है!', 'excited'],
+  ['Mera gaon mat chheeno 🙏', 'मेरा गाँव मत छीनो!', 'plead'],
+  ['Udd gaya balloon 😂', 'उड़ गया बैलून!', 'cheeky'],
+  ['Upar chalo ⬆️', 'ऊपर चलो!', 'calm'],
+]);
+export const JHOOMAR_CHAT: ChatSet = mindSet(['📿', '✂️', '💎', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Sab gir gaya! ✂️', 'सब गिर गया!', 'excited'],
+  ['Mera dhaaga mat kaato 🙏', 'मेरा धागा मत काटो!', 'plead'],
+  ['Tokri bhar gayi 🧺', 'टोकरी भर गई!', 'cheeky'],
+  ['Abhi latka hai 😅', 'अभी लटका है!', 'calm'],
+]);
+export const KHOTASIKKA_CHAT: ChatSet = mindSet(['⚖️', '🪙', '🕵️', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Pakad liya! 🕵️', 'पकड़ लिया!', 'excited'],
+  ['Mera sikka asli hai 🙏', 'मेरा सिक्का असली है!', 'plead'],
+  ['Kaanta jhuk gaya ⚖️', 'काँटा झुक गया!', 'calm'],
+  ['Galat sikka chuna 😂', 'ग़लत सिक्का चुना!', 'cheeky'],
+]);
+export const BANDAR_CHAT: ChatSet = mindSet(['🐒', '🥭', '🍌', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Bandar aaya! 🐒', 'बंदर आया!', 'excited'],
+  ['Bachao bachao 🙏', 'बचाओ बचाओ!', 'plead'],
+  ['Kela le lo 🍌', 'केला ले लो!', 'cheeky'],
+  ['Aam mere 🥭', 'आम मेरे!', 'calm'],
+]);
+export const MIRCHI_CHAT: ChatSet = mindSet(['🌶️', '⛏️', '🧺', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Mirchi lag gayi! 🌶️', 'मिर्ची लग गई!', 'excited'],
+  ['Wahan mat khodo 🙏', 'वहाँ मत खोदो!', 'plead'],
+  ['Fasal ghar pahunchi 🧺', 'फ़सल घर पहुँची!', 'calm'],
+  ['Khaali haath? 😏', 'ख़ाली हाथ?', 'cheeky'],
+]);
+export const RAATBAZAAR_CHAT: ChatSet = mindSet(['🏮', '🛒', '🏃', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Dukaan khul gayi! 🏮', 'दुकान खुल गई!', 'excited'],
+  ['Meri dukaan chhodo 🙏', 'मेरी दुकान छोड़ो!', 'plead'],
+  ['Pehle pahuncha 🏃', 'पहले पहुँचा!', 'cheeky'],
+  ['Waqt kam hai ⏰', 'वक़्त कम है!', 'calm'],
+]);
+export const HISSA_CHAT: ChatSet = mindSet(['🔪', '🥭', '🧺', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Mera hissa! 🧺', 'मेरा हिस्सा!', 'excited'],
+  ['Barabar kaato 🙏', 'बराबर काटो!', 'plead'],
+  ['Sabse achha tukda 😎', 'सबसे अच्छा टुकड़ा!', 'cheeky'],
+  ['Bacha hua mera 🤷', 'बचा हुआ मेरा!', 'calm'],
+]);
+export const IMLI_CHAT: ChatSet = mindSet(['🫘', '🕳️', '🌰', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Saare daane mere! 🫘', 'सारे दाने मेरे!', 'excited'],
+  ['Woh gaddha chhodo 🙏', 'वह गड्ढा छोड़ो!', 'plead'],
+  ['Aakhri daana gira 😂', 'आख़िरी दाना गिरा!', 'cheeky'],
+  ['Gin ke chalo 🤔', 'गिन के चलो!', 'calm'],
+]);
+export const DHOOP_CHAT: ChatSet = mindSet(['☀️', '🌥️', '🗼', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Dhoop meri! ☀️', 'धूप मेरी!', 'excited'],
+  ['Chhaon mat daalo 🙏', 'छाँव मत डालो!', 'plead'],
+  ['Tower bik gaya 💰', 'टावर बिक गया!', 'cheeky'],
+  ['Shaam ho rahi hai 🌇', 'शाम हो रही है!', 'calm'],
+]);
+export const MELA_CHAT: ChatSet = mindSet(['🎪', '🍢', '🪙', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Meri dukaan lag gayi! 🎪', 'मेरी दुकान लग गई!', 'excited'],
+  ['Thodi jagah do 🙏', 'थोड़ी जगह दो!', 'plead'],
+  ['Raasta band 😏', 'रास्ता बंद!', 'cheeky'],
+  ['Mela abhi baaki hai 🍢', 'मेला अभी बाक़ी है!', 'calm'],
+]);
+
 export const SIKKA_CHAT: ChatSet = spokenSet(
   ['🪙', '🟡', '🔥', '😱', '🤔', '😭', '😂', '👏'],
   [
@@ -1241,6 +1314,18 @@ const CHAT_SETS: Record<GameKind, ChatSet> = {
   domineering: DOMINEERING_CHAT,
   aaina: AAINA_CHAT,
   khazana: KHAZANA_CHAT,
+  barsaat: BARSAAT_CHAT,
+  hadd: HADD_CHAT,
+  hawa: HAWA_CHAT,
+  jhoomar: JHOOMAR_CHAT,
+  khotasikka: KHOTASIKKA_CHAT,
+  bandar: BANDAR_CHAT,
+  mirchi: MIRCHI_CHAT,
+  raatbazaar: RAATBAZAAR_CHAT,
+  hissa: HISSA_CHAT,
+  imli: IMLI_CHAT,
+  dhoop: DHOOP_CHAT,
+  mela: MELA_CHAT,
 };
 
 /** the emoji and quick lines a table uses (no game yet: Bluff's) */
@@ -1249,7 +1334,7 @@ export function chatSetOf(game: GameKind | undefined | null): ChatSet {
 }
 
 /** quick lines are spoken aloud at these tables (no announcer there, so the voice is free); each has voice lines */
-const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint', 'nim', 'wythoff', 'fibnim', 'grundy', 'staircase', 'coinrow', 'stonerow', 'chomp', 'domineering', 'aaina', 'khazana'];
+const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint', 'nim', 'wythoff', 'fibnim', 'grundy', 'staircase', 'coinrow', 'stonerow', 'chomp', 'domineering', 'aaina', 'khazana', 'barsaat', 'hadd', 'hawa', 'jhoomar', 'khotasikka', 'bandar', 'mirchi', 'raatbazaar', 'hissa', 'imli', 'dhoop', 'mela'];
 export const speaksQuickChat = (game: GameKind | undefined | null): boolean => !!game && SPOKEN_GAMES.includes(game);
 
 export type ChatKind = 'reaction' | 'message';
@@ -3715,7 +3800,7 @@ export interface RoomMessage {
 export const APP_NAME = 'Game Baithak';
 
 /** games built on the game registry (one folder per game on each side); Bluff, Crazy 7 and Rang are wired by hand */
-export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint', 'nim', 'wythoff', 'fibnim', 'grundy', 'staircase', 'coinrow', 'stonerow', 'chomp', 'domineering', 'aaina', 'khazana'] as const;
+export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint', 'nim', 'wythoff', 'fibnim', 'grundy', 'staircase', 'coinrow', 'stonerow', 'chomp', 'domineering', 'aaina', 'khazana', 'barsaat', 'hadd', 'hawa', 'jhoomar', 'khotasikka', 'bandar', 'mirchi', 'raatbazaar', 'hissa', 'imli', 'dhoop', 'mela'] as const;
 export type PluggedKind = (typeof PLUGGED_GAMES)[number];
 export const isPlugged = (k: GameKind | undefined | null): k is PluggedKind => (PLUGGED_GAMES as readonly string[]).includes(k ?? '');
 
@@ -3870,6 +3955,40 @@ export const LUDO_MODES = ['classic', 'quick', 'timed', 'master'] as const;
 export type LudoMode = (typeof LUDO_MODES)[number];
 
 export const GAME_CATALOG: readonly GameInfo[] = [
+  { kind: 'barsaat', name: 'Barsaat', emoji: '🌧️', tagline: 'Dig or pile one square in secret. The monsoon decides who owns each valley', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#1565c0', '#2e7d32'],
+    options: [
+      { id: 'mode', label: 'Mode', default: 'nadi', choices: [{ value: 'nadi', label: 'Nadi Chor', hint: 'Squares that drain to your coast score' }, { value: 'baandh', label: 'Baandh', hint: 'Your fields score the water standing on them' }] },
+    ] },
+  { kind: 'hadd', name: 'Hadd', emoji: '🚩', tagline: 'One piece each: claim, fortify or raid, all at once', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#6d4c41', '#f9a825'], options: [] },
+  { kind: 'hawa', name: 'Hawa Ka Rukh', emoji: '🎈', tagline: "Balloons can't steer. Pick the wind, win the villages", category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#0288d1', '#ffb300'], options: [] },
+  { kind: 'jhoomar', name: 'Jhoomar', emoji: '📿', tagline: 'Snip a thread by your bead. What falls is yours', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#8e24aa', '#ffd54f'],
+    options: [
+      { id: 'duel', label: 'Two players', default: 'score', choices: [{ value: 'score', label: 'Basket', hint: 'Same scoring as 3 to 5 players' }, { value: 'lastcut', label: 'Last cut', hint: 'No snip limit, +1 a cut, last cut wins' }] },
+    ] },
+  { kind: 'khotasikka', name: 'Khota Sikka', emoji: '⚖️', tagline: 'Everyone forges one coin. One balance weighs them all', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#795548', '#ffca28'],
+    options: [
+      { id: 'expert', label: 'Expert', default: 'off', choices: [{ value: 'off', label: 'Off' }, { value: 'jugaad', label: 'Jugaad', hint: 'Each forger may flip their coin once' }, { value: 'scales', label: 'Three pans', hint: 'Two weighings that name the heaviest or middle pan' }, { value: 'both', label: 'Both' }] },
+    ] },
+  { kind: 'bandar', name: 'Bandar Aaya!', emoji: '🐒', tagline: 'Monkeys chase the nearest kid. Lure them onto your friends', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#558b2f', '#ff8f00'], options: [] },
+  { kind: 'mirchi', name: 'Mirchi Maidan', emoji: '🌶️', tagline: 'Plant chillies, dig the field, carry the crop home', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#c62828', '#33691e'], options: [] },
+  { kind: 'raatbazaar', name: 'Raat Bazaar', emoji: '🏮', tagline: 'Open stalls first: each pays its rate for every minute left', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#283593', '#ff7043'],
+    options: [
+      { id: 'advanced', label: 'Setup stalls', default: false, choices: [{ value: false, label: 'Off' }, { value: true, label: 'On', hint: 'Some stalls take 2 minutes to open but pay double' }] },
+      { id: 'markets', label: 'Markets', default: 3, choices: [{ value: 1, label: '1' }, { value: 3, label: '3', hint: 'Scores add up' }] },
+    ] },
+  { kind: 'hissa', name: 'Hissa', emoji: '🔪', tagline: 'You cut, they choose, you keep the last piece', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#ef6c00', '#7cb342'],
+    options: [
+      { id: 'split', label: 'Cut', default: 'strip', choices: [{ value: 'strip', label: 'Knives', hint: 'Cut the strip into pieces side by side' }, { value: 'free', label: 'Free split', hint: 'Sort the tiles into any piles' }] },
+    ] },
+  { kind: 'imli', name: 'Imli Daana', emoji: '🫘', tagline: 'Sow any pit on one shared ring. The last seed captures', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#5d4037', '#a1887f'],
+    options: [
+      { id: 'games', label: 'Games', default: 'match', choices: [{ value: 'match', label: 'Match', hint: 'One game per player, each starts one' }, { value: 'single', label: 'One game' }] },
+    ] },
+  { kind: 'dhoop', name: 'Dhoop Chhaon', emoji: '☀️', tagline: 'Build tall, shade rivals, sell before the tariff falls', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#f9a825', '#455a64'], options: [] },
+  { kind: 'mela', name: 'Mela Maidan', emoji: '🎪', tagline: 'Rival stalls may never touch. Grab the busy plots', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#d81b60', '#00897b'],
+    options: [
+      { id: 'rule', label: 'Rule', default: 'snort', choices: [{ value: 'snort', label: 'Mela', hint: 'Your stalls may touch, rivals may not' }, { value: 'col', label: 'Bikhre', hint: 'Your own stalls may not touch' }, { value: 'ekrang', label: 'Ek Rang', hint: 'No two stalls may touch' }] },
+    ] },
   { kind: 'aaina', name: 'Aaina Mahal', emoji: '🪞', tagline: 'Slide the mirrors, bend the light onto your murals', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#5e35b1', '#00acc1'],
     options: [
       { id: 'rounds', label: 'Rounds', default: 8, choices: [{ value: 6, label: '6' }, { value: 8, label: '8' }, { value: 10, label: '10' }] },
@@ -4097,7 +4216,19 @@ export type PluggedView =
   | { kind: 'chomp'; chomp: ChompView }
   | { kind: 'domineering'; domineering: DomineeringView }
   | { kind: 'aaina'; aaina: AainaView }
-  | { kind: 'khazana'; khazana: KhazanaView };
+  | { kind: 'khazana'; khazana: KhazanaView }
+  | { kind: 'barsaat'; barsaat: BarsaatView }
+  | { kind: 'hadd'; hadd: HaddView }
+  | { kind: 'hawa'; hawa: HawaView }
+  | { kind: 'jhoomar'; jhoomar: JhoomarView }
+  | { kind: 'khotasikka'; khotasikka: KhotaSikkaView }
+  | { kind: 'bandar'; bandar: BandarView }
+  | { kind: 'mirchi'; mirchi: MirchiView }
+  | { kind: 'raatbazaar'; raatbazaar: RaatBazaarView }
+  | { kind: 'hissa'; hissa: HissaView }
+  | { kind: 'imli'; imli: ImliView }
+  | { kind: 'dhoop'; dhoop: DhoopView }
+  | { kind: 'mela'; mela: MelaView };
 
 /** a registry game's move, sent with game:move */
 export type PluggedMove =
@@ -4135,7 +4266,19 @@ export type PluggedMove =
   | { kind: 'chomp'; move: ChompMoveInput }
   | { kind: 'domineering'; move: DomineeringMoveInput }
   | { kind: 'aaina'; move: AainaMoveInput }
-  | { kind: 'khazana'; move: KhazanaMoveInput };
+  | { kind: 'khazana'; move: KhazanaMoveInput }
+  | { kind: 'barsaat'; move: BarsaatMoveInput }
+  | { kind: 'hadd'; move: HaddMoveInput }
+  | { kind: 'hawa'; move: HawaMoveInput }
+  | { kind: 'jhoomar'; move: JhoomarMoveInput }
+  | { kind: 'khotasikka'; move: KhotaSikkaMoveInput }
+  | { kind: 'bandar'; move: BandarMoveInput }
+  | { kind: 'mirchi'; move: MirchiMoveInput }
+  | { kind: 'raatbazaar'; move: RaatBazaarMoveInput }
+  | { kind: 'hissa'; move: HissaMoveInput }
+  | { kind: 'imli'; move: ImliMoveInput }
+  | { kind: 'dhoop'; move: DhoopMoveInput }
+  | { kind: 'mela'; move: MelaMoveInput };
 
 /** per-account numbers for one game (stats.perGame[kind]); counters are the game's own (Ludo: kills, home, sixes, killed) */
 export type GameTally = { played: number; wins: number } & Partial<Record<string, number>>;
@@ -7281,3 +7424,1322 @@ export type KhazanaMoveInput =
   | { type: 'ask'; cell: number; of: string; jeep?: number }
   | { type: 'dig'; cell: number; jeep?: number }
   | { type: 'leak'; cell: number };
+
+// ─── Contest mind games (2–5 seats, from coding contests): shared pieces ───────────────────────
+// Barsaat, Hadd, Hawa Ka Rukh, Jhoomar, Khota Sikka, Bandar Aaya!, Mirchi Maidan, Raat Bazaar, Hissa, Imli Daana, Dhoop Chhaon, Mela Maidan
+
+/** a step every seat plays at once (lock-in games): who has locked, never what */
+export interface LockStep {
+  /** seats that have locked this step; a lock is final (a shared seat's first lock counts) */
+  locked: string[];
+  /** when the step resolves anyway; seats still choosing get a stand-in (server ms); null while no step is open */
+  endsAt: number | null;
+  /** server time when this view was made, so the app can line up its clock */
+  now: number;
+}
+
+/** what every contest table shares */
+export interface ContestTable {
+  /** players in seat order; seat indexes in boards and arrays point into this */
+  seats: string[];
+  scores: Record<string, number>;
+  /** players who left or were removed: no more moves or points */
+  out: string[];
+  /** steps played (lock-in steps and turns) */
+  moves: number;
+  over: boolean;
+  /** everyone sharing the best result once over, else [] */
+  winnerIds: string[];
+  /** finishing places once over (ties share a place) */
+  places: Record<string, number>;
+}
+
+/** keys picked by more than one seat in one step: under the clash rule (AoC 2022 Day 23) every one of those picks bounces; -1 is ignored */
+export function lockClashes(picks: readonly number[]): Set<number> {
+  const seen = new Set<number>();
+  const twice = new Set<number>();
+  for (const k of picks) {
+    if (k < 0) continue;
+    if (seen.has(k)) twice.add(k);
+    seen.add(k);
+  }
+  return twice;
+}
+
+/** a cell's 4 neighbours on a size x size board (up, left, right, down) */
+export function gridNear4(size: number, i: number): number[] {
+  const r = Math.floor(i / size);
+  const c = i % size;
+  const out: number[] = [];
+  if (r > 0) out.push(i - size);
+  if (c > 0) out.push(i - 1);
+  if (c < size - 1) out.push(i + 1);
+  if (r < size - 1) out.push(i + size);
+  return out;
+}
+
+/** a cell's 8 neighbours on a size x size board, row by row */
+export function gridNear8(size: number, i: number): number[] {
+  const r = Math.floor(i / size);
+  const c = i % size;
+  const out: number[] = [];
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      const nr = r + dr;
+      const nc = c + dc;
+      if ((dr || dc) && nr >= 0 && nc >= 0 && nr < size && nc < size) out.push(nr * size + nc);
+    }
+  }
+  return out;
+}
+
+/** king-move distance between two cells of a size x size board */
+export const gridKing = (size: number, a: number, b: number): number => Math.max(Math.abs(Math.floor(a / size) - Math.floor(b / size)), Math.abs((a % size) - (b % size)));
+
+// ─── Barsaat (monsoon) ───────────────────────────────────────────────────────────────
+
+/** nadi: Nadi Chor, squares draining to your coast score every round; baandh: Baandh, your fields score the water on them */
+export type BarsaatMode = 'nadi' | 'baandh';
+export const BARSAAT_MAX_HEIGHT = 9;
+export const BARSAAT_LOCK_MS = 20_000;
+/** Nadi Chor: board side (sea ring included) and island radius by players: about 80 land squares at 2–3, 110 at 4–5 */
+export const BARSAAT_NADI_SIZE: Readonly<Record<number, number>> = { 2: 12, 3: 12, 4: 14, 5: 14 };
+export const BARSAAT_NADI_RADIUS: Readonly<Record<number, number>> = { 2: 5, 3: 5, 4: 6, 5: 6 };
+export const BARSAAT_NADI_ROUNDS: Readonly<Record<number, number>> = { 2: 10, 3: 10, 4: 8, 5: 8 };
+/** a square changed this many times (every dig, pile or dam counts) turns to rock: no more changes */
+export const BARSAAT_ROCK_AFTER = 3;
+/** each player's one dam raises a square this much */
+export const BARSAAT_DAM = 3;
+/** Baandh: board side, fields each, rounds, blocks a round (last place gets one more), start heights 0–3 */
+export const BARSAAT_BAANDH_SIZE: Readonly<Record<number, number>> = { 2: 6, 3: 7, 4: 8, 5: 8 };
+export const BARSAAT_BAANDH_FIELDS: Readonly<Record<number, number>> = { 2: 3, 3: 3, 4: 3, 5: 2 };
+export const BARSAAT_BAANDH_ROUNDS = 8;
+export const BARSAAT_BAANDH_BLOCKS = 2;
+export const BARSAAT_BAANDH_LAST_BLOCKS = 3;
+export const BARSAAT_BAANDH_START_MAX = 3;
+/** Baandh: the monsoon scores each field's water depth times mult after these rounds */
+export const BARSAAT_BAANDH_MONSOONS: readonly { after: number; mult: number }[] = [{ after: 3, mult: 1 }, { after: 6, mult: 2 }, { after: 8, mult: 3 }];
+/** how much each action changes a square's height (a Baandh block is a pile) */
+export const BARSAAT_DELTA: Readonly<Record<'dig' | 'pile' | 'dam', number>> = { dig: -1, pile: 1, dam: BARSAAT_DAM };
+
+/** Nadi Chor's island (no randomness): land squares, and whose coast each sea square is (seat index; two players own four arcs A-B-A-B) */
+export function barsaatIsland(players: number): { size: number; land: boolean[]; coast: number[] } {
+  const size = BARSAAT_NADI_SIZE[players] ?? 12;
+  const rad = BARSAAT_NADI_RADIUS[players] ?? 5;
+  const c0 = (size - 1) / 2;
+  const arcs = players === 2 ? 4 : players;
+  const land: boolean[] = [];
+  const coast: number[] = [];
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const isLand = Math.hypot(r - c0, c - c0) <= rad;
+      land.push(isLand);
+      const a = (Math.atan2(r - c0, c - c0) + Math.PI * 2.5) % (Math.PI * 2);
+      coast.push(isLand ? -1 : Math.floor(a / ((Math.PI * 2) / arcs)) % players);
+    }
+  }
+  return { size, land, coast };
+}
+
+/** Priority-Flood: the level each square's water fills to (a lake where level > height); sea (height < 0) and the board's edge drain at -1 */
+export function barsaatLevels(height: readonly number[], size: number): number[] {
+  const level = height.map(() => Infinity);
+  const done = height.map(() => false);
+  const buckets: number[][] = Array.from({ length: BARSAAT_MAX_HEIGHT + 2 }, () => []);
+  const push = (i: number, l: number) => {
+    if (l < level[i]) {
+      level[i] = l;
+      buckets[l + 1].push(i);
+    }
+  };
+  for (let i = 0; i < height.length; i++) {
+    const r = Math.floor(i / size);
+    const c = i % size;
+    if (height[i] < 0) push(i, -1);
+    else if (r === 0 || c === 0 || r === size - 1 || c === size - 1) push(i, height[i]);
+  }
+  for (const q of buckets) {
+    for (let k = 0; k < q.length; k++) {
+      const i = q[k];
+      if (done[i]) continue;
+      done[i] = true;
+      for (const j of gridNear4(size, i)) if (!done[j] && height[j] >= 0) push(j, Math.max(height[j], level[i]));
+    }
+  }
+  return level;
+}
+
+/**
+ * Nadi Chor's monsoon: how each land square's water splits between the coasts (by seat index).
+ * Order squares by (level, steps across their flat to a lower edge); each square sends its water to the lowest-ordered
+ * neighbours below it (sea: its coast's owner), equally low ones splitting it evenly. drained[seat] = points this monsoon.
+ */
+export function barsaatDrain(height: readonly number[], coast: readonly number[], size: number, players: number): { share: number[][]; drained: number[]; level: number[] } {
+  const level = barsaatLevels(height, size);
+  const n = height.length;
+  const flat = new Array<number>(n).fill(0);
+  const queue: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (height[i] < 0) continue;
+    if (gridNear4(size, i).some((j) => level[j] < level[i])) {
+      flat[i] = 1;
+      queue.push(i);
+    }
+  }
+  for (let k = 0; k < queue.length; k++) {
+    const i = queue[k];
+    for (const j of gridNear4(size, i)) {
+      if (height[j] >= 0 && !flat[j] && level[j] === level[i]) {
+        flat[j] = flat[i] + 1;
+        queue.push(j);
+      }
+    }
+  }
+  const before = (a: number, b: number) => level[a] < level[b] || (level[a] === level[b] && flat[a] < flat[b]);
+  const share: number[][] = height.map((h, i) => {
+    const v = new Array<number>(players).fill(0);
+    if (h < 0 && coast[i] >= 0) v[coast[i]] = 1;
+    return v;
+  });
+  const order = queue.slice().sort((a, b) => level[a] - level[b] || flat[a] - flat[b]);
+  const drained = new Array<number>(players).fill(0);
+  for (const i of order) {
+    const lower = gridNear4(size, i).filter((j) => before(j, i));
+    const best = lower.filter((j) => !lower.some((k) => before(k, j)));
+    for (const j of best) for (let p = 0; p < players; p++) share[i][p] += share[j][p] / best.length;
+    for (let p = 0; p < players; p++) drained[p] += share[i][p];
+  }
+  return { share, drained, level };
+}
+
+/** Baandh: water standing on each seat's fields (sum of level - height over its fields), by seat index */
+export function barsaatFieldWater(height: readonly number[], fields: readonly number[], size: number, players: number): number[] {
+  const level = barsaatLevels(height, size);
+  const out = new Array<number>(players).fill(0);
+  fields.forEach((f, i) => {
+    if (f >= 0) out[f] += level[i] - height[i];
+  });
+  return out;
+}
+
+/** one Nadi Chor action (one per seat per round; a dam once a game) */
+export interface BarsaatAction {
+  cell: number;
+  act: 'dig' | 'pile' | 'dam';
+}
+
+/** Barsaat: everyone secretly reshapes one shared island each round, then the rain scores what the water does */
+export interface BarsaatView extends ContestTable {
+  mode: BarsaatMode;
+  size: number;
+  /** size * size heights 0–9, row-major; -1 for sea (Nadi Chor's ring round the island) */
+  height: number[];
+  /** Nadi Chor: the seat index whose coast each sea square is (-1 for land); Baandh: all -1 (the board's edge drains) */
+  coast: number[];
+  /** times each square has changed; rock once it reaches BARSAAT_ROCK_AFTER (Nadi Chor only) */
+  changes: number[];
+  /** the level each square fills to now (barsaatLevels): lake where level > height */
+  level: number[];
+  /** Nadi Chor: what each seat's coast drains now, by seat index (barsaatDrain); Baandh: water on each seat's fields now */
+  draining: number[];
+  /** Baandh: the seat index whose field each square is, -1 for none; Nadi Chor: all -1 */
+  fields: number[];
+  /** draft: Baandh's snake-order field draft (turnId picks); build: lock-in rounds */
+  phase: 'draft' | 'build' | 'over';
+  /** draft only: who picks a field now */
+  turnId: string | null;
+  /** 1-based round of the build phase */
+  round: number;
+  rounds: number;
+  /** Nadi Chor: players who still have their dam */
+  damLeft: string[];
+  /** Baandh: blocks each player drops this round (last place gets BARSAAT_BAANDH_LAST_BLOCKS) */
+  blocks: Record<string, number>;
+  lock: LockStep;
+  /** my locked choice this round (null until I lock): one Nadi Chor action, or my Baandh block cells */
+  myLock: { action: BarsaatAction | null; blocks: number[] } | null;
+  /** the last reveal: everyone's choices, what each seat gained, and whether a Baandh monsoon scored */
+  last: { round: number; actions: Record<string, BarsaatAction | null>; blocks: Record<string, number[]>; gained: Record<string, number>; monsoon: boolean } | null;
+}
+/** lock: Nadi Chor sends action (cell on land, not rock; dam only while you have it); Baandh sends blocks (cells, as many as your blocks, repeats stack). field: Baandh's draft pick */
+export type BarsaatMoveInput = { type: 'lock'; action?: BarsaatAction; blocks?: number[] } | { type: 'field'; cell: number };
+
+// ─── Hadd (boundary; AtCoder AHC061 Multi-Player Territory Game) ───────────────────────────────
+
+export const HADD_SIZE: Readonly<Record<number, number>> = { 2: 8, 3: 8, 4: 9, 5: 9 };
+export const HADD_TURNS: Readonly<Record<number, number>> = { 2: 24, 3: 28, 4: 30, 5: 30 };
+/** fence rings: a cell's level runs 1..HADD_MAX_LEVEL; cell values 1..HADD_MAX_VALUE (grain sacks) */
+export const HADD_MAX_LEVEL = 3;
+export const HADD_MAX_VALUE = 5;
+export const HADD_LOCK_MS = 12_000;
+
+/** each seat's starting cell (it starts owned at level 1); five players add a centre start whose 3 x 3 block is worth 1 a cell */
+export function haddStarts(players: number): number[] {
+  const size = HADD_SIZE[players] ?? 8;
+  const rc: [number, number][] =
+    players === 2 ? [[1, 1], [6, 6]]
+    : players === 3 ? [[1, 1], [1, 6], [6, 3]]
+    : players === 4 ? [[1, 1], [1, 7], [7, 1], [7, 7]]
+    : [[1, 1], [1, 7], [7, 1], [7, 7], [4, 4]];
+  return rc.map(([r, c]) => r * size + c);
+}
+
+/** cells a seat may pick: its own land connected (4 ways) to its piece, plus every cell one step outside that land */
+export function haddReach(owner: readonly number[], size: number, piece: number, seat: number): number[] {
+  if (piece < 0) return [];
+  const land = new Set<number>([piece]);
+  const q = [piece];
+  for (let k = 0; k < q.length; k++) {
+    for (const j of gridNear4(size, q[k])) {
+      if (!land.has(j) && owner[j] === seat) {
+        land.add(j);
+        q.push(j);
+      }
+    }
+  }
+  const out = new Set<number>(q);
+  for (const i of q) for (const j of gridNear4(size, i)) out.add(j);
+  return [...out].sort((a, b) => a - b);
+}
+
+export type HaddResult = 'claim' | 'fortify' | 'move' | 'chip' | 'capture' | 'bounce' | 'blocked' | 'none';
+
+/**
+ * One Hadd turn, all at once (by seat index; pick -1 = none). Collisions first: seats that picked the same cell all bounce,
+ * except that cell's owner. Then from the turn's start: empty -> claimed at level 1; own -> one level up (cap: just move);
+ * a rival's cell with any piece on it -> blocked; else one level down, captured at zero (yours at level 1). The piece moves
+ * onto claimed, fortified and captured cells; after a bounce, block or chip it stays where it was.
+ */
+export function haddResolve(owner: readonly number[], level: readonly number[], pos: readonly number[], picks: readonly number[]): { owner: number[]; level: number[]; pos: number[]; results: HaddResult[] } {
+  const no = owner.slice();
+  const nl = level.slice();
+  const np = pos.slice();
+  const count = new Map<number, number>();
+  for (const t of picks) if (t >= 0) count.set(t, (count.get(t) ?? 0) + 1);
+  const results = picks.map((t, s): HaddResult => {
+    if (t < 0 || pos[s] < 0) return 'none';
+    const o = owner[t];
+    if ((count.get(t) ?? 0) > 1 && o !== s) return 'bounce';
+    if (o === s) {
+      np[s] = t;
+      if (level[t] >= HADD_MAX_LEVEL) return 'move';
+      nl[t] = level[t] + 1;
+      return 'fortify';
+    }
+    if (o < 0) {
+      no[t] = s;
+      nl[t] = 1;
+      np[s] = t;
+      return 'claim';
+    }
+    if (pos.includes(t)) return 'blocked';
+    if (level[t] <= 1) {
+      no[t] = s;
+      nl[t] = 1;
+      np[s] = t;
+      return 'capture';
+    }
+    nl[t] = level[t] - 1;
+    return 'chip';
+  });
+  return { owner: no, level: nl, pos: np, results };
+}
+
+/** each seat's score (value x level over its cells) and cell count (the tie-break), by seat index */
+export function haddScores(owner: readonly number[], level: readonly number[], value: readonly number[], players: number): { score: number[]; cells: number[] } {
+  const score = new Array<number>(players).fill(0);
+  const cells = new Array<number>(players).fill(0);
+  owner.forEach((o, i) => {
+    if (o < 0) return;
+    score[o] += value[i] * level[i];
+    cells[o]++;
+  });
+  return { score, cells };
+}
+
+/** Hadd: one surveyor piece each; every turn everyone secretly picks one cell (haddReach) and all resolve together (haddResolve) */
+export interface HaddView extends ContestTable {
+  size: number;
+  /** size * size cell values 1..5, mirrored so every start sees the same field */
+  value: number[];
+  /** owner seat index per cell, -1 empty */
+  owner: number[];
+  /** level per cell (0 when empty) */
+  level: number[];
+  /** each seat's piece cell, -1 once out */
+  pos: number[];
+  /** owned cells per player (ties on score go to more cells) */
+  cells: Record<string, number>;
+  /** 1-based turn */
+  turn: number;
+  turns: number;
+  lock: LockStep;
+  /** cells I may pick now (haddReach); [] for watchers */
+  reach: number[];
+  /** my locked cell this turn, null until I lock */
+  myLock: number | null;
+  /** the last reveal, for the hop animation */
+  last: { turn: number; picks: Record<string, number>; results: Record<string, HaddResult> } | null;
+}
+export type HaddMoveInput = { type: 'lock'; cell: number };
+
+// ─── Hawa Ka Rukh (which way the wind blows; Hash Code 2015 final) ──────────────────────────────
+
+export const HAWA_ROWS = 8;
+/** columns of the strip (it wraps east-west); every seat gets one identical sector of cols / players */
+export const HAWA_COLS: Readonly<Record<number, number>> = { 2: 24, 3: 24, 4: 24, 5: 30 };
+/** wind layers: 0 slow eddies (low), 1 cross-winds (middle), 2 the fast jet (high); balloons start at layer 1 */
+export const HAWA_LAYERS = 3;
+export const HAWA_BALLOONS: Readonly<Record<number, number>> = { 2: 3, 3: 2, 4: 2, 5: 2 };
+export const HAWA_ROUNDS = 12;
+/** from this round on the high jet blows the other way (shown on the timeline from the start) */
+export const HAWA_SHIFT_ROUND = 7;
+/** a village within this many cells (king moves, wrapping east-west) of a balloon can score */
+export const HAWA_REACH = 2;
+/** villages in each seat's sector, worth 1..HAWA_MAX_VALUE */
+export const HAWA_VILLAGES = 4;
+export const HAWA_MAX_VALUE = 3;
+export const HAWA_LOCK_MS = 15_000;
+
+/** the wind at a layer and cell for a round: [dx, dy] with |dx| <= 2, |dy| <= 1; the high jet's dx flips from HAWA_SHIFT_ROUND */
+export function hawaWind(wind: readonly (readonly (readonly [number, number])[])[], layer: number, cell: number, round: number): [number, number] {
+  const [dx, dy] = wind[layer][cell];
+  return layer === 2 && round >= HAWA_SHIFT_ROUND ? [-dx, dy] : [dx, dy];
+}
+
+export interface HawaBalloon {
+  seat: number;
+  /** the balloon's number for its seat, 0-based */
+  k: number;
+  row: number;
+  col: number;
+  layer: number;
+  /** blown off the north or south edge: back at home (layer 1) at the next reveal, no score until then */
+  out: boolean;
+  /** where it starts and relaunches */
+  homeRow: number;
+  homeCol: number;
+}
+
+/** where a balloon ends after a choice: change layer by d (kept to 0..2), then drift by that layer's wind at the cell it is on */
+export function hawaStep(b: { row: number; col: number; layer: number }, d: number, wind: readonly (readonly (readonly [number, number])[])[], round: number, cols: number): { row: number; col: number; layer: number; lost: boolean } {
+  const layer = Math.max(0, Math.min(HAWA_LAYERS - 1, b.layer + d));
+  const [dx, dy] = hawaWind(wind, layer, b.row * cols + b.col, round);
+  const row = b.row + dy;
+  return { row, col: (((b.col + dx) % cols) + cols) % cols, layer, lost: row < 0 || row >= HAWA_ROWS };
+}
+
+/** who holds each village: the seat of the nearest balloon in reach (squared distance, wrapping), -1 none, -2 jammed (rivals tie) */
+export function hawaHolders(villages: readonly { cell: number }[], balloons: readonly HawaBalloon[], cols: number): number[] {
+  return villages.map((v) => {
+    const vr = Math.floor(v.cell / cols);
+    const vc = v.cell % cols;
+    let best = Infinity;
+    const seats = new Set<number>();
+    for (const b of balloons) {
+      if (b.out) continue;
+      const dx = Math.min(Math.abs(b.col - vc), cols - Math.abs(b.col - vc));
+      const dy = Math.abs(b.row - vr);
+      if (dx > HAWA_REACH || dy > HAWA_REACH) continue;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < best) {
+        best = d2;
+        seats.clear();
+      }
+      if (d2 === best) seats.add(b.seat);
+    }
+    return seats.size === 0 ? -1 : seats.size > 1 ? -2 : [...seats][0];
+  });
+}
+
+/** Hawa Ka Rukh: each round set every balloon up, hold or down; the wind at its new layer carries it; villages score for the nearest balloon */
+export interface HawaView extends ContestTable {
+  rows: number;
+  cols: number;
+  /** sector width (cols / players): the wind and villages repeat once per sector */
+  sector: number;
+  /** wind[layer][row * cols + col] = [dx, dy] before the shift (read it with hawaWind) */
+  wind: [number, number][][];
+  /** cell = row * cols + col */
+  villages: { cell: number; value: number }[];
+  balloons: HawaBalloon[];
+  /** 1-based */
+  round: number;
+  rounds: number;
+  shiftRound: number;
+  /** each village's holder after the last reveal (hawaHolders), for the rings */
+  holders: number[];
+  lock: LockStep;
+  /** my seat's choices so far this round (-1 down, 0 hold, 1 up, by balloon k; a partner sees the other's sets); null for watchers */
+  myDraft: number[] | null;
+  /** my locked choices, null until I lock */
+  myLock: number[] | null;
+  /** the last reveal: choices by player, points gained, balloons blown off */
+  last: { round: number; choices: Record<string, number[]>; gained: Record<string, number>; lost: { seat: number; k: number }[] } | null;
+}
+/** set: one balloon's choice (not locked; a partner may fly the other); lock: locks my seat, d (all balloons) overrides the sets */
+export type HawaMoveInput = { type: 'set'; balloon: number; d: -1 | 0 | 1 } | { type: 'lock'; d?: (-1 | 0 | 1)[] };
+
+// ─── Jhoomar (chandelier; partisan Hackenbush) ───────────────────────────────────────────────
+
+/** bead lattice [cols, rows] and gold beads by players; the rest are split evenly (30 beads at 2–3, 42 at 4–5) */
+export const JHOOMAR_GRID: Readonly<Record<number, [number, number]>> = { 2: [6, 5], 3: [6, 5], 4: [7, 6], 5: [7, 6] };
+export const JHOOMAR_GOLD: Readonly<Record<number, number>> = { 2: 4, 3: 3, 4: 6, 5: 2 };
+/** snips each (basket scoring) */
+export const JHOOMAR_SNIPS: Readonly<Record<number, number>> = { 2: 8, 3: 7, 4: 6, 5: 6 };
+/** a rival bead falling on your snip, a gold bead, each own bead still hanging at the end; lastcut: each cut */
+export const JHOOMAR_RIVAL = 1;
+export const JHOOMAR_GOLD_POINTS = 2;
+export const JHOOMAR_HANGING = 1;
+export const JHOOMAR_CUT = 1;
+
+export interface JhoomarBead {
+  /** row * cols + col on the lattice */
+  cell: number;
+  /** seat index, -1 for gold */
+  owner: number;
+  alive: boolean;
+}
+export interface JhoomarThread {
+  /** bead index, -1 for the ceiling bar */
+  a: number;
+  b: number;
+  alive: boolean;
+}
+
+/** which beads hang from the ceiling (through alive threads) if thread `cut` were snipped (-1: none) */
+export function jhoomarHanging(beads: readonly JhoomarBead[], threads: readonly JhoomarThread[], cut = -1): boolean[] {
+  const adj: number[][] = beads.map(() => []);
+  const hang = beads.map(() => false);
+  const q: number[] = [];
+  threads.forEach((t, k) => {
+    if (!t.alive || k === cut || !beads[t.b]?.alive) return;
+    if (t.a < 0) {
+      if (!hang[t.b]) {
+        hang[t.b] = true;
+        q.push(t.b);
+      }
+    } else if (beads[t.a]?.alive) {
+      adj[t.a].push(t.b);
+      adj[t.b].push(t.a);
+    }
+  });
+  for (let k = 0; k < q.length; k++) {
+    for (const j of adj[q[k]]) {
+      if (!hang[j]) {
+        hang[j] = true;
+        q.push(j);
+      }
+    }
+  }
+  return hang;
+}
+
+/** alive beads that fall if thread `cut` is snipped */
+export function jhoomarFalls(beads: readonly JhoomarBead[], threads: readonly JhoomarThread[], cut: number): number[] {
+  const hang = jhoomarHanging(beads, threads, cut);
+  return beads.flatMap((b, i) => (b.alive && !hang[i] ? [i] : []));
+}
+
+/** threads a seat may snip: alive threads touching one of its alive beads */
+export function jhoomarLegal(beads: readonly JhoomarBead[], threads: readonly JhoomarThread[], seat: number): number[] {
+  const mine = (i: number) => i >= 0 && beads[i].alive && beads[i].owner === seat;
+  return threads.flatMap((t, k) => (t.alive && (mine(t.a) || mine(t.b)) ? [k] : []));
+}
+
+/**
+ * Jhoomar: turns in seat order (skipping players with no legal snip); snip a thread touching your bead; everything no longer
+ * hanging falls: rival beads +1, gold +2 to your basket, your own are lost. Ends when snips run out or nobody can snip;
+ * score = basket + each own bead still hanging. lastcut (2 players): no snip limit, +1 a cut, whoever cuts last wins
+ */
+export interface JhoomarView extends ContestTable {
+  cols: number;
+  rows: number;
+  duel: 'score' | 'lastcut';
+  beads: JhoomarBead[];
+  threads: JhoomarThread[];
+  turnId: string | null;
+  /** snips left per player (lastcut: null, no limit) */
+  snipsLeft: Record<string, number> | null;
+  /** points from snips */
+  basket: Record<string, number>;
+  /** own beads still hanging */
+  hanging: Record<string, number>;
+  /** threads I may snip now ([] when it is not my turn) */
+  legal: number[];
+  last: (MindLast & { thread: number; fell: number[]; gained: number; lost: number }) | null;
+}
+export type JhoomarMoveInput = { type: 'snip'; thread: number };
+
+// ─── Khota Sikka (counterfeit coin; 12-coin puzzle, IOI 2015 Scales) ────────────────────────────
+
+/** jugaad: each forger may flip their coin's effect once; scales: two one-shot three-pan weighings each; both: both */
+export type KhotaExpert = 'off' | 'jugaad' | 'scales' | 'both';
+/** coins numbered 1..KHOTA_COINS */
+export const KHOTA_COINS: Readonly<Record<number, number>> = { 2: 12, 3: 12, 4: 15, 5: 15 };
+/** secret coin numbers dealt to each player (no two players share one); each forges one of them */
+export const KHOTA_DEALT = 3;
+/** weighings each (a three-pan weighing uses one of them) */
+export const KHOTA_WEIGHINGS: Readonly<Record<number, number>> = { 2: 4, 3: 3, 4: 3, 5: 2 };
+/** coins on each pan: 1..KHOTA_PAN_MAX, the same count on every pan */
+export const KHOTA_PAN_MAX = 4;
+export const KHOTA_SCALES_USES = 2;
+/** a right claim (alone / shared), a wrong claim, each forgery never caught (to its forger) */
+export const KHOTA_CATCH = 3;
+export const KHOTA_CATCH_SHARED = 2;
+export const KHOTA_WRONG = -1;
+export const KHOTA_HIDDEN = 4;
+export const KHOTA_FORGE_MS = 20_000;
+export const KHOTA_CLAIM_MS = 8_000;
+
+/** a forged coin: dir 1 heavy, -1 light */
+export interface KhotaForgery {
+  coin: number;
+  dir: 1 | -1;
+}
+
+/** a two-pan reading: one notch toward a pan per heavy forgery on it, away per light one; > 0 the left pan is down (dirs already flipped by Jugaad) */
+export function khotaReading(left: readonly number[], right: readonly number[], forgeries: readonly KhotaForgery[]): number {
+  let r = 0;
+  for (const f of forgeries) {
+    if (left.includes(f.coin)) r += f.dir;
+    if (right.includes(f.coin)) r -= f.dir;
+  }
+  return r;
+}
+
+/** a three-pan reading: each pan's weight is the sum of its forgeries' dirs; returns the pans holding the heaviest (or the middle) weight; all three = level */
+export function khotaThreePan(pans: readonly (readonly number[])[], forgeries: readonly KhotaForgery[], ask: 'heaviest' | 'middle'): number[] {
+  const w = pans.map((p) => forgeries.reduce((s, f) => s + (p.includes(f.coin) ? f.dir : 0), 0));
+  const sorted = w.slice().sort((a, b) => a - b);
+  const target = ask === 'heaviest' ? sorted[sorted.length - 1] : sorted[1];
+  return w.flatMap((x, i) => (x === target ? [i] : []));
+}
+
+/** one public weighing; tilt: two pans and a reading; heaviest/middle: three pans and the pans named */
+export interface KhotaWeighing {
+  by: string;
+  pans: number[][];
+  ask: 'tilt' | 'heaviest' | 'middle';
+  /** tilt: > 0 left pan down, < 0 right pan down, 0 level */
+  reading: number;
+  /** three pans: pan indexes named (all three: level) */
+  result: number[];
+  /** once over: players whose Jugaad flipped this weighing (null while playing) */
+  flipped: string[] | null;
+}
+
+/** one claim as revealed after a claim window */
+export interface KhotaClaim {
+  by: string;
+  coin: number;
+  dir: 1 | -1;
+  right: boolean;
+  points: number;
+}
+
+/**
+ * Khota Sikka: forge (lock-in: pick one of your dealt coins, heavy or light) -> turns: the weigher loads equal pans and weighs ->
+ * claim window (lock-in: name one coin heavy or light, or pass) -> next weigher with weighings left. A caught coin turns face-up
+ * and may not go on the pans again. Ends when weighings run out or every forgery is caught; hidden ones pay KHOTA_HIDDEN
+ */
+export interface KhotaSikkaView extends ContestTable {
+  expert: KhotaExpert;
+  coins: number;
+  phase: 'forge' | 'weigh' | 'claim' | 'over';
+  /** the weigher (weigh phase only) */
+  turnId: string | null;
+  weighsLeft: Record<string, number>;
+  /** three-pan weighings left (scales or both; else 0) */
+  scalesLeft: Record<string, number>;
+  history: KhotaWeighing[];
+  /** caught forgeries, face-up */
+  caught: (KhotaForgery & { owner: string })[];
+  /** the last claim window's claims (passes left out) */
+  lastClaims: KhotaClaim[] | null;
+  lock: LockStep;
+  /** my dealt coin numbers ([] for watchers) */
+  myDealt: number[];
+  /** my forgery once forged */
+  myForgery: KhotaForgery | null;
+  /** my one Jugaad flip (off when the option is off); armed flips the next weighing my coin is on */
+  myJugaad: 'off' | 'ready' | 'armed' | 'used';
+  /** my locked forge or claim this step (claim null + locked = I passed) */
+  myLock: { forge: KhotaForgery | null; claim: KhotaForgery | null } | null;
+  /** everyone's forgeries once over */
+  forgeries: Record<string, KhotaForgery> | null;
+}
+export type KhotaSikkaMoveInput =
+  | { type: 'forge'; coin: number; dir: 1 | -1 }
+  | { type: 'weigh'; left: number[]; right: number[] }
+  | { type: 'scales'; pans: number[][]; ask: 'heaviest' | 'middle' }
+  | { type: 'claim'; coin: number; dir: 1 | -1 }
+  | { type: 'pass' }
+  | { type: 'jugaad'; armed: boolean };
+
+// ─── Bandar Aaya! (the monkeys are here; Code of Kutulu + ICPC WF 2011 Mummy Madness) ───────────
+
+export const BANDAR_SIZE: Readonly<Record<number, number>> = { 2: 9, 3: 9, 4: 11, 5: 11 };
+export const BANDAR_ROUNDS = 20;
+/** monkeys start one more than the players; a new one after every BANDAR_GROW_EVERY rounds while below 2 per player */
+export const BANDAR_GROW_EVERY = 4;
+/** a catch snatches up to this many mangoes, scattered within BANDAR_SCATTER cells */
+export const BANDAR_SNATCH = 3;
+export const BANDAR_SCATTER = 2;
+/** a banana pins monkeys within this many cells (king moves) for BANDAR_BANANA_ROUNDS monkey steps; one per kid */
+export const BANDAR_BANANA_RADIUS = 4;
+export const BANDAR_BANANA_ROUNDS = 2;
+export const BANDAR_LOCK_MS = 12_000;
+/** kid moves by index: up-left, up, up-right, left, stay, right, down-left, down, down-right ([dr, dc]) */
+export const BANDAR_MOVES: readonly (readonly [number, number])[] = [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 0], [0, 1], [1, -1], [1, 0], [1, 1]];
+/** monkeys step one square straight (never diagonally), tried in this order: up, left, right, down */
+export const BANDAR_MONKEY_STEPS: readonly (readonly [number, number])[] = [[-1, 0], [0, -1], [0, 1], [1, 0]];
+
+/** the fixed courtyard: tree trunks, each seat's gate (kids start and respawn there), monkey homes (monkey j climbs back to homes[j % homes.length]) */
+export function bandarYard(players: number): { size: number; trees: boolean[]; gates: number[]; homes: number[] } {
+  const size = BANDAR_SIZE[players] ?? 9;
+  const mid = (size - 1) / 2;
+  const e = size - 1;
+  const trees = new Array<boolean>(size * size).fill(false);
+  const tr = size === 9 ? [[2, 2], [2, 6], [6, 2], [6, 6], [4, 4]] : [[2, 2], [2, 8], [8, 2], [8, 8], [5, 5], [5, 2], [5, 8]];
+  for (const [r, c] of tr) trees[r * size + c] = true;
+  const gates = [[e, mid], [0, mid], [mid, 0], [mid, e], [0, 0]].slice(0, players).map(([r, c]) => r * size + c);
+  const homes = [[mid - 1, mid], [mid + 1, mid], [mid, mid - 1], [mid, mid + 1], [mid - 1, mid - 1], [mid + 1, mid + 1]].map(([r, c]) => r * size + c);
+  return { size, trees, gates, homes };
+}
+
+/** where a kid's move lands, or -1 off the yard or into a tree */
+export function bandarKidStep(size: number, trees: readonly boolean[], cell: number, move: number): number {
+  const [dr, dc] = BANDAR_MOVES[move] ?? [0, 0];
+  const r = Math.floor(cell / size) + dr;
+  const c = (cell % size) + dc;
+  if (r < 0 || c < 0 || r >= size || c >= size || trees[r * size + c]) return -1;
+  return r * size + c;
+}
+
+const bandarDist = (size: number, a: number, b: number): number => Math.hypot(Math.floor(a / size) - Math.floor(b / size), (a % size) - (b % size));
+
+/** the kid a monkey chases: nearest by straight-line distance; ties go to more mangoes (the leader), then the lower seat; -1 when none */
+export function bandarTarget(size: number, monkey: number, kids: readonly { cell: number; mangoes: number }[]): number {
+  let best = -1;
+  let bd = Infinity;
+  kids.forEach((k, i) => {
+    if (k.cell < 0) return;
+    const d = bandarDist(size, monkey, k.cell);
+    if (d < bd - 1e-9 || (Math.abs(d - bd) < 1e-9 && k.mangoes > kids[best].mangoes)) {
+      bd = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
+/** a monkey's straight step toward a cell: the first of BANDAR_MONKEY_STEPS that gets strictly closest; none closer: it stays */
+export function bandarMonkeyStep(size: number, trees: readonly boolean[], monkey: number, target: number): number {
+  let to = monkey;
+  let td = bandarDist(size, monkey, target);
+  const r = Math.floor(monkey / size);
+  const c = monkey % size;
+  for (const [dr, dc] of BANDAR_MONKEY_STEPS) {
+    const nr = r + dr;
+    const nc = c + dc;
+    if (nr < 0 || nc < 0 || nr >= size || nc >= size || trees[nr * size + nc]) continue;
+    const d = bandarDist(size, nr * size + nc, target);
+    if (d < td - 1e-9) {
+      td = d;
+      to = nr * size + nc;
+    }
+  }
+  return to;
+}
+
+export interface BandarKid {
+  cell: number;
+  mangoes: number;
+  /** still has the banana */
+  banana: boolean;
+}
+export interface BandarMonkey {
+  cell: number;
+  home: number;
+  /** monkey steps it still sits out (banana) */
+  pinned: number;
+}
+
+/** each monkey's next cell for kids' cells after their moves (by seat, -1 none); kids standing on a monkey are caught and not chased; pinned monkeys stay */
+export function bandarPreview(size: number, trees: readonly boolean[], monkeys: readonly BandarMonkey[], kids: readonly { cell: number; mangoes: number }[]): number[] {
+  const chase = kids.map((k) => ({ cell: monkeys.some((m) => m.cell === k.cell) ? -1 : k.cell, mangoes: k.mangoes }));
+  return monkeys.map((m) => {
+    if (m.pinned > 0) return m.cell;
+    const t = bandarTarget(size, m.cell, chase);
+    return t < 0 ? m.cell : bandarMonkeyStep(size, trees, m.cell, chase[t].cell);
+  });
+}
+
+/**
+ * Bandar Aaya!: everyone locks one of nine moves (and maybe throws the banana); then: bananas pin, kids move, a kid stepping onto
+ * a monkey is caught, unpinned monkeys step (bandarPreview), monkeys sharing a square squabble (all but the lowest index climb
+ * home), a monkey on a kid catches it and climbs home, uncaught kids take the mango they stand on (two kids on one: nobody).
+ * A caught kid loses up to BANDAR_SNATCH mangoes (scattered) and restarts at its gate. Most mangoes after BANDAR_ROUNDS wins
+ */
+export interface BandarView extends ContestTable {
+  size: number;
+  trees: boolean[];
+  /** each seat's gate */
+  gates: number[];
+  homes: number[];
+  /** by seat index */
+  kids: BandarKid[];
+  monkeys: BandarMonkey[];
+  /** cells holding a mango */
+  mangoes: number[];
+  /** 1-based */
+  round: number;
+  rounds: number;
+  lock: LockStep;
+  /** my locked move, null until I lock */
+  myLock: { move: number; banana: boolean } | null;
+  /** the last reveal: moves, bananas thrown, mangoes picked and lost, squabbles, whether a monkey joined */
+  last: { round: number; moves: Record<string, number>; bananas: string[]; picked: Record<string, number>; caught: Record<string, number>; squabbles: number; newMonkey: boolean } | null;
+}
+/** move: index into BANDAR_MOVES (must land in the yard, not on a tree); banana: throw it this round (once a game) */
+export type BandarMoveInput = { type: 'lock'; move: number; banana?: boolean };
+
+// ─── Mirchi Maidan (chilli field; Minesweeper + CodinGame Unleash the Geek) ─────────────────────
+
+export const MIRCHI_SIZE: Readonly<Record<number, number>> = { 2: 8, 3: 9, 4: 10, 5: 10 };
+export const MIRCHI_DIGGERS: Readonly<Record<number, number>> = { 2: 3, 3: 2, 4: 2, 5: 2 };
+/** chillies each player plants at the start, neutral ones the server adds, gold cells (crop x3, never a chilli) */
+export const MIRCHI_PLANT: Readonly<Record<number, number>> = { 2: 5, 3: 4, 4: 4, 5: 3 };
+export const MIRCHI_NEUTRAL: Readonly<Record<number, number>> = { 2: 3, 3: 4, 4: 4, 5: 5 };
+export const MIRCHI_GOLD: Readonly<Record<number, number>> = { 2: 4, 3: 5, 4: 6, 5: 6 };
+export const MIRCHI_ROUNDS = 25;
+/** a digger walks up to this many king steps over open cells */
+export const MIRCHI_STEPS = 2;
+/** baskets a digger can carry; a safe dig yields 1 (gold MIRCHI_GOLD_YIELD), extra is lost */
+export const MIRCHI_CARRY = 3;
+export const MIRCHI_GOLD_YIELD = 3;
+/** a digger burnt on a rival's chilli pays its planter this */
+export const MIRCHI_BURN_PAY = 2;
+/** spare chillies each player may pick up on the home row during the game */
+export const MIRCHI_SPARES = 2;
+export const MIRCHI_PLANT_MS = 20_000;
+export const MIRCHI_LOCK_MS = 15_000;
+/** open[] codes: closed, and a burnt chilli (revealed, blocks walking) */
+export const MIRCHI_CLOSED = -1;
+export const MIRCHI_BURNT = -2;
+
+/** the field's fixed parts: the home row (bottom row, open, never a chilli), the open 3 x 3 centre, each seat's digger starts spread along the home row */
+export function mirchiField(players: number): { size: number; homeRow: number; centre: number[]; starts: number[][] } {
+  const size = MIRCHI_SIZE[players] ?? 8;
+  const per = MIRCHI_DIGGERS[players] ?? 2;
+  const mid = Math.floor(size / 2);
+  const centre: number[] = [];
+  for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) centre.push((mid + dr) * size + mid + dc);
+  const total = players * per;
+  const starts = Array.from({ length: players }, (_, s) => Array.from({ length: per }, (_, k) => (size - 1) * size + Math.floor(((k * players + s + 0.5) * size) / total)));
+  return { size, homeRow: size - 1, centre, starts };
+}
+
+/** cells a digger can walk to: up to `steps` king moves, every cell on the way open (open[i] >= 0) */
+export function mirchiReach(size: number, open: readonly number[], from: number, steps = MIRCHI_STEPS): number[] {
+  const dist = new Map<number, number>([[from, 0]]);
+  const q = [from];
+  for (let k = 0; k < q.length; k++) {
+    const d = dist.get(q[k])!;
+    if (d >= steps) continue;
+    for (const j of gridNear8(size, q[k])) {
+      if (open[j] >= 0 && !dist.has(j)) {
+        dist.set(j, d + 1);
+        q.push(j);
+      }
+    }
+  }
+  return q.slice(1).sort((a, b) => a - b);
+}
+
+/** one digger's order for a round; pickup (on the home row, while holding none) and plant (a held chilli into a closed, non-gold neighbour) show to rivals as wait */
+export type MirchiOrder = { kind: 'wait' } | { kind: 'walk'; to: number } | { kind: 'dig'; cell: number } | { kind: 'pickup' } | { kind: 'plant'; cell: number } | { kind: 'sniff' };
+
+export interface MirchiDigger {
+  seat: number;
+  k: number;
+  cell: number;
+  /** baskets carried (score once on the home row) */
+  carry: number;
+  /** its start cell on the home row; a burnt digger is sent back here */
+  home: number;
+}
+
+/**
+ * Mirchi Maidan: plant (lock-in: MIRCHI_PLANT closed cells each, not home row, centre or gold; two players on one cell: both
+ * moved to random cells), then MIRCHI_ROUNDS lock-in rounds, one order per digger. Resolve: plants and pickups, then digs
+ * (several on one cell all count), then walks. A safe dig opens the cell with its number (a 0 opens its neighbours too, not
+ * gold cells; only the dug cell yields). A chilli burns the digger: its baskets drop on its cell, the cell turns MIRCHI_BURNT,
+ * the digger goes home, a rival planter gets MIRCHI_BURN_PAY. Walking onto dropped baskets picks them up (to MIRCHI_CARRY);
+ * ending on the home row banks all baskets. A number shows the chillies around when the cell opened (later plants don't change it).
+ * Sniff (once a game): the owner alone learns which closed neighbours hide chillies
+ */
+export interface MirchiView extends ContestTable {
+  size: number;
+  homeRow: number;
+  phase: 'plant' | 'play' | 'over';
+  /** per cell: MIRCHI_CLOSED, MIRCHI_BURNT, or the number shown (0–8) */
+  open: number[];
+  /** gold cells (crop x3), shown from the start */
+  gold: boolean[];
+  /** burnt chillies: cell and planter seat (-1 neutral) */
+  burnt: { cell: number; planter: number }[];
+  /** baskets lying where a burnt digger dropped them */
+  dropped: { cell: number; baskets: number }[];
+  diggers: MirchiDigger[];
+  /** players who still have their sniff */
+  sniffLeft: string[];
+  /** 1-based round of the play phase */
+  round: number;
+  rounds: number;
+  lock: LockStep;
+  /** my live chillies (planted at the start or later) */
+  myChillies: number[];
+  /** by my digger k: holds a spare chilli */
+  myHolding: boolean[];
+  mySpares: number;
+  /** closed cells my sniff read: chilli or not */
+  mySniffed: { cell: number; chilli: boolean }[];
+  /** my seat's orders so far this round by digger k (a partner sees the other's), null for watchers */
+  myDraft: MirchiOrder[] | null;
+  myLock: MirchiOrder[] | null;
+  /** the last reveal: public orders by player and digger (pickup and plant shown as wait), burns, baskets banked */
+  last: { round: number; orders: Record<string, MirchiOrder[]>; burns: { seat: number; k: number; cell: number; planter: number }[]; banked: Record<string, number> } | null;
+}
+/** plant: the opening plant (exactly MIRCHI_PLANT cells); set: one digger's order (not locked); lock: locks my seat, orders (all diggers) override the sets */
+export type MirchiMoveInput = { type: 'plant'; cells: number[] } | { type: 'set'; digger: number; order: MirchiOrder } | { type: 'lock'; orders?: MirchiOrder[] };
+
+// ─── Raat Bazaar (night market; Advent of Code 2022 Day 16) ─────────────────────────────────────
+
+export const RAAT_MINUTES = 20;
+export const RAAT_RUNNERS = 2;
+export const RAAT_STALLS: Readonly<Record<number, number>> = { 2: 10, 3: 12, 4: 14, 5: 14 };
+export const RAAT_JUNCTIONS: Readonly<Record<number, number>> = { 2: 14, 3: 16, 4: 16, 5: 18 };
+/** stall rates run RAAT_MIN_RATE..RAAT_MAX_RATE; big stalls kept apart */
+export const RAAT_MIN_RATE = 2;
+export const RAAT_MAX_RATE = 9;
+/** each minute is a lock-in this long */
+export const RAAT_LOCK_MS = 4_000;
+/** advanced: setup stalls (about a third) take this many minutes of work and pay RAAT_SETUP_MULT times */
+export const RAAT_SETUP_MINUTES = 2;
+export const RAAT_SETUP_MULT = 2;
+
+/** what a stall opened at a minute (1..RAAT_MINUTES) pays in all: rate x minutes left (a rate-7 stall at minute 4 pays 112); shared openers split it, rounding down */
+export const raatPay = (rate: number, minute: number, setup: boolean): number => rate * (setup ? RAAT_SETUP_MULT : 1) * Math.max(0, RAAT_MINUTES - minute);
+
+/** lane counts between every two junctions (Floyd-Warshall; each lane takes a minute) */
+export function raatDistances(nodes: number, lanes: readonly (readonly [number, number])[]): number[][] {
+  const d = Array.from({ length: nodes }, (_, i) => Array.from({ length: nodes }, (_, j) => (i === j ? 0 : Infinity)));
+  for (const [a, b] of lanes) {
+    d[a][b] = 1;
+    d[b][a] = 1;
+  }
+  for (let k = 0; k < nodes; k++) for (let i = 0; i < nodes; i++) for (let j = 0; j < nodes; j++) if (d[i][k] + d[k][j] < d[i][j]) d[i][j] = d[i][k] + d[k][j];
+  return d;
+}
+
+/** a runner's next junction toward `to`: the lowest-numbered neighbour one lane closer (from itself when there or no way) */
+export function raatNextHop(dist: readonly (readonly number[])[], lanes: readonly (readonly [number, number])[], from: number, to: number): number {
+  let best = from;
+  for (const [a, b] of lanes) {
+    const n = a === from ? b : b === from ? a : -1;
+    if (n >= 0 && dist[n][to] === dist[from][to] - 1 && (best === from || n < best)) best = n;
+  }
+  return best;
+}
+
+/** a junction, drawn at x, y in 0..1 */
+export interface RaatNode {
+  x: number;
+  y: number;
+}
+export interface RaatStall {
+  node: number;
+  rate: number;
+  /** advanced: takes RAAT_SETUP_MINUTES and pays double */
+  setup: boolean;
+  /** seat indexes that opened it (several: split); [] while closed */
+  openedBy: number[];
+  minute: number | null;
+  /** what each opener got */
+  paid: number;
+}
+export interface RaatRunner {
+  seat: number;
+  k: number;
+  node: number;
+  /** minutes of setup work done at its junction's stall (resets when it walks) */
+  work: number;
+}
+
+/**
+ * Raat Bazaar: two runners each walk a shared market for RAAT_MINUTES; each minute (a lock-in) every runner with an order walks
+ * one lane toward it (raatNextHop) or, standing on its unopened stall, opens it (setup stalls: works a minute, opens on the last).
+ * A stall opened pays raatPay to its opener; seats opening one stall in the same minute split it. Orders to an opened stall
+ * clear. A seat whose runners all hold live orders counts as locked (orders may still change until the minute resolves).
+ * A market ends at minute RAAT_MINUTES or when every stall is open; markets (1 or 3) each use a new map, scores add up
+ */
+export interface RaatBazaarView extends ContestTable {
+  advanced: boolean;
+  /** 1-based market of `markets` */
+  market: number;
+  markets: number;
+  nodes: RaatNode[];
+  lanes: [number, number][];
+  stalls: RaatStall[];
+  /** each seat's start junction */
+  gates: number[];
+  runners: RaatRunner[];
+  /** minutes played this market (0..RAAT_MINUTES) */
+  minute: number;
+  minutes: number;
+  lock: LockStep;
+  /** my runners' orders (target junction or null), by k; null for watchers. Rivals' orders stay secret */
+  myOrders: (number | null)[] | null;
+  /** the last minute's openings */
+  last: { market: number; minute: number; opened: { stall: number; seats: string[]; each: number }[] } | null;
+}
+/** order: send a runner toward a junction (null: stop; its own junction: open the stall there); lock: I'm done this minute */
+export type RaatBazaarMoveInput = { type: 'order'; runner: number; node: number | null } | { type: 'lock' };
+
+// ─── Hissa (share; divide and choose) ─────────────────────────────────────────────────────────
+
+export const HISSA_TILES: Readonly<Record<number, number>> = { 2: 7, 3: 9, 4: 12, 5: 15 };
+/** rounds; the cutter rotates in seat order from the starter (2: 3 cuts each, 3: 2 each, 4–5: 1 each) */
+export const HISSA_ROUNDS: Readonly<Record<number, number>> = { 2: 6, 3: 6, 4: 4, 5: 5 };
+export const HISSA_GOODS: readonly { id: string; name: string; emoji: string }[] = [
+  { id: 'mango', name: 'Mango', emoji: '🥭' },
+  { id: 'chilli', name: 'Chilli', emoji: '🌶️' },
+  { id: 'onion', name: 'Onion', emoji: '🧅' },
+  { id: 'coconut', name: 'Coconut', emoji: '🥥' },
+  { id: 'banana', name: 'Banana', emoji: '🍌' },
+];
+/** most baskets of a good, second most, each spoiled tile */
+export const HISSA_FIRST = 6;
+export const HISSA_SECOND = 3;
+export const HISSA_SPOILED = -2;
+/** about this share of tiles come spoiled */
+export const HISSA_SPOILED_RATE = 0.13;
+export const HISSA_CUT_MS = 45_000;
+
+/** good: index into HISSA_GOODS, -1 spoiled; baskets 1..3 (0 when spoiled) */
+export interface HissaTile {
+  good: number;
+  baskets: number;
+}
+
+/** knives sit in gaps (gap g is between tile g and g + 1); the pieces they make, as tile indexes, left to right */
+export function hissaPieces(tiles: number, knives: readonly number[]): number[][] {
+  const cuts = [...new Set(knives)].filter((g) => g >= 0 && g < tiles - 1).sort((a, b) => a - b);
+  const out: number[][] = [];
+  let start = 0;
+  for (const g of [...cuts, tiles - 1]) {
+    out.push(Array.from({ length: g - start + 1 }, (_, i) => start + i));
+    start = g + 1;
+  }
+  return out;
+}
+
+/** what each seat holds: [baskets of each of the 5 goods..., spoiled tiles] after adding these tiles */
+export function hissaAdd(have: readonly number[], tiles: readonly HissaTile[]): number[] {
+  const out = have.slice();
+  for (const t of tiles) {
+    if (t.good < 0) out[5]++;
+    else out[t.good] += t.baskets;
+  }
+  return out;
+}
+
+/** scores by seat: per good, everyone with the most baskets (> 0) gets HISSA_FIRST, everyone with the next value below it (> 0) HISSA_SECOND; HISSA_SPOILED a spoiled tile */
+export function hissaScores(have: readonly (readonly number[])[]): number[] {
+  return have.map((h) => {
+    let s = HISSA_SPOILED * (h[5] ?? 0);
+    for (let g = 0; g < HISSA_GOODS.length; g++) {
+      const vals = have.map((x) => x[g]);
+      const top = Math.max(...vals);
+      if (top <= 0) continue;
+      const second = Math.max(0, ...vals.filter((v) => v < top));
+      if (h[g] === top) s += HISSA_FIRST;
+      else if (second > 0 && h[g] === second) s += HISSA_SECOND;
+    }
+    return s;
+  });
+}
+
+/**
+ * Hissa: each round a new strip; the cutter (turn) cuts it into one piece per player (strip: players - 1 knives in distinct gaps;
+ * free: any split into non-empty piles), then each other player in seat order from the cutter's left takes one piece (turns),
+ * and the cutter keeps the last. Scores (hissaScores) are live and final after the last round
+ */
+export interface HissaView extends ContestTable {
+  split: 'strip' | 'free';
+  /** 1-based */
+  round: number;
+  rounds: number;
+  tiles: HissaTile[];
+  phase: 'cut' | 'choose' | 'over';
+  cutter: string;
+  turnId: string | null;
+  /** this round's pieces (tile indexes) once cut, else null */
+  pieces: number[][] | null;
+  /** who took each piece (player id), null while free */
+  taken: (string | null)[];
+  /** [5 goods' baskets..., spoiled tiles] per player */
+  have: Record<string, number[]>;
+  last: (MindLast & { type: 'cut' | 'take'; piece: number | null }) | null;
+}
+/** cut: strip mode knives (gap indexes); split: free mode piles (tile indexes, every tile once); take: a free piece's index */
+export type HissaMoveInput = { type: 'cut'; knives: number[] } | { type: 'split'; pieces: number[][] } | { type: 'take'; piece: number };
+
+// ─── Imli Daana (tamarind seed; IOI 2001 Ioiwari) ──────────────────────────────────────────────
+
+/** [pits, seeds] by players; every pit starts with IMLI_DEAL_MIN..IMLI_DEAL_MAX seeds */
+export const IMLI_SETUP: Readonly<Record<number, [number, number]>> = { 2: [7, 20], 3: [9, 27], 4: [10, 32], 5: [12, 40] };
+export const IMLI_DEAL_MIN = 2;
+export const IMLI_DEAL_MAX = 4;
+/** a pit this full takes no more: the seed goes to the sower's bank (a toll) */
+export const IMLI_FULL = 5;
+
+/**
+ * Sowing pit `from` clockwise (increasing index, wrapping): while more than one seed is in hand, a pit holding IMLI_FULL pays the
+ * seed to the sower instead. The last seed captures a pit holding 1..4 (those seeds + itself, plus the kitty); landing on 0 or
+ * IMLI_FULL it strays: to the rival's bank with two players, into the kitty with more
+ */
+export function imliSow(pits: readonly number[], from: number, players: number, kitty: number): { pits: number[]; toMover: number; toRival: number; kitty: number; land: number; toll: number; capture: number; stray: boolean } {
+  const p = pits.slice();
+  const n = p.length;
+  let hand = p[from];
+  p[from] = 0;
+  let pos = from;
+  let toll = 0;
+  while (hand > 1) {
+    pos = (pos + 1) % n;
+    if (p[pos] >= IMLI_FULL) toll++;
+    else p[pos]++;
+    hand--;
+  }
+  pos = (pos + 1) % n;
+  const before = p[pos];
+  if (hand === 1 && before >= 1 && before < IMLI_FULL) {
+    p[pos] = 0;
+    return { pits: p, toMover: toll + before + 1 + kitty, toRival: 0, kitty: 0, land: pos, toll, capture: before + 1, stray: false };
+  }
+  const two = players === 2;
+  return { pits: p, toMover: toll, toRival: two ? 1 : 0, kitty: two ? kitty : kitty + 1, land: pos, toll, capture: 0, stray: true };
+}
+
+/**
+ * Imli Daana: turns in seat order from this game's first mover; sow any non-empty pit (imliSow). A game ends when the ring is
+ * empty (the kitty left is lost). match: one game per player, the first mover rotating; banks add up across games
+ */
+export interface ImliView extends ContestTable {
+  /** seeds per pit, clockwise */
+  pits: number[];
+  /** this game's banks */
+  banks: Record<string, number>;
+  kitty: number;
+  /** 1-based game of `games` (scores = banks of every game so far) */
+  game: number;
+  games: number;
+  firstId: string;
+  turnId: string | null;
+  last: (MindLast & { from: number; land: number; toll: number; capture: number; stray: boolean; kittyWon: number }) | null;
+}
+export type ImliMoveInput = { type: 'sow'; pit: number };
+
+// ─── Dhoop Chhaon (sun and shade; CodinGame Spring Challenge 2021, re-designed) ─────────────────
+
+export const DHOOP_SIZE: Readonly<Record<number, number>> = { 2: 7, 3: 7, 4: 8, 5: 8 };
+/** 4 days of 3 phases (morning, noon, evening) */
+export const DHOOP_PHASES = 12;
+export const DHOOP_PHASE_NAMES = ['Morning', 'Noon', 'Evening'] as const;
+/** where shadows fall each phase ([dr, dc]): morning west, noon north, evening east */
+export const DHOOP_SHADOW: readonly (readonly [number, number])[] = [[0, -1], [-1, 0], [0, 1]];
+/** heights: 0 pole, 1 panel, 2 array, 3 tower */
+export const DHOOP_KINDS = ['pole', 'panel', 'array', 'tower'] as const;
+export const DHOOP_MAX_HEIGHT = 3;
+/** growing to height h costs DHOOP_GROW_BASE[h] + your pieces already at h; planting a pole costs your poles; selling a tower costs DHOOP_SELL_COST */
+export const DHOOP_GROW_BASE: readonly number[] = [0, 1, 3, 7];
+export const DHOOP_SELL_COST = 4;
+/** the grid tariff a sale scores, dropping 1 per sale (never below 0); centre cells add DHOOP_CENTRE_BONUS */
+export const DHOOP_TARIFF = 20;
+export const DHOOP_CENTRE_BONUS = 2;
+/** actions per phase (distinct cells, paid from sunshine in order) */
+export const DHOOP_ACTIONS = 2;
+/** a pole may go on an empty cell this close (king moves) to one of your pieces */
+export const DHOOP_PLANT_RANGE = 2;
+export const DHOOP_START_SUN = 4;
+/** leftover sunshine at the end scores 1 point per this much */
+export const DHOOP_SUN_PER_POINT = 3;
+export const DHOOP_LOCK_MS = 20_000;
+
+/** each seat's start: an array (height 2) and a pole beside it, toward the middle */
+export function dhoopStarts(players: number): { array: number; pole: number }[] {
+  const size = DHOOP_SIZE[players] ?? 7;
+  const m = size - 2;
+  const rc = [[m, 1], [1, m], [1, 1], [m, m], [Math.floor(size / 2), 0]].slice(0, players);
+  return rc.map(([r, c]) => ({ array: r * size + c, pole: (r + (r < size / 2 ? 1 : -1)) * size + c }));
+}
+
+/** centre cells (rows and columns 2..size-3) add DHOOP_CENTRE_BONUS to a sale */
+export function dhoopCentre(size: number, cell: number): boolean {
+  const r = Math.floor(cell / size);
+  const c = cell % size;
+  return r >= 2 && c >= 2 && r <= size - 3 && c <= size - 3;
+}
+
+/** pieces in shade this phase: a piece of height h >= 1 shades the next h cells in the phase's shadow direction, darkening pieces no taller than it */
+export function dhoopShaded(owner: readonly number[], height: readonly number[], size: number, phase: number): boolean[] {
+  const [dr, dc] = DHOOP_SHADOW[phase % 3];
+  const shaded = owner.map(() => false);
+  owner.forEach((o, i) => {
+    if (o < 0 || height[i] < 1) return;
+    const r = Math.floor(i / size);
+    const c = i % size;
+    for (let k = 1; k <= height[i]; k++) {
+      const rr = r + k * dr;
+      const cc = c + k * dc;
+      if (rr < 0 || cc < 0 || rr >= size || cc >= size) break;
+      const t = rr * size + cc;
+      if (owner[t] >= 0 && height[t] <= height[i]) shaded[t] = true;
+    }
+  });
+  return shaded;
+}
+
+/** sunshine each seat earns this phase: every unshaded piece of height >= 1 earns its height */
+export function dhoopIncome(owner: readonly number[], height: readonly number[], size: number, phase: number, players: number): number[] {
+  const sh = dhoopShaded(owner, height, size, phase);
+  const inc = new Array<number>(players).fill(0);
+  owner.forEach((o, i) => {
+    if (o >= 0 && height[i] >= 1 && !sh[i]) inc[o] += height[i];
+  });
+  return inc;
+}
+
+export type DhoopAction = { kind: 'plant' | 'grow' | 'sell'; cell: number };
+
+/** an action's cost for a seat on this board, or null when not allowed (plant: empty cell in range; grow: own piece below a tower; sell: own tower) */
+export function dhoopCost(owner: readonly number[], height: readonly number[], size: number, seat: number, a: DhoopAction): number | null {
+  const count = (h: number) => owner.reduce((s, o, i) => s + (o === seat && height[i] === h ? 1 : 0), 0);
+  if (a.kind === 'plant') {
+    if (owner[a.cell] !== -1) return null;
+    return owner.some((o, i) => o === seat && gridKing(size, i, a.cell) <= DHOOP_PLANT_RANGE) ? count(0) : null;
+  }
+  if (owner[a.cell] !== seat) return null;
+  if (a.kind === 'grow') return height[a.cell] < DHOOP_MAX_HEIGHT ? DHOOP_GROW_BASE[height[a.cell] + 1] + count(height[a.cell] + 1) : null;
+  return height[a.cell] === DHOOP_MAX_HEIGHT ? DHOOP_SELL_COST : null;
+}
+
+/** the board after one of my actions alone (to cost a second action, and for previews) */
+export function dhoopApply(owner: readonly number[], height: readonly number[], seat: number, a: DhoopAction): { owner: number[]; height: number[] } {
+  const o = owner.slice();
+  const h = height.slice();
+  if (a.kind === 'plant') {
+    o[a.cell] = seat;
+    h[a.cell] = 0;
+  } else if (a.kind === 'grow') h[a.cell]++;
+  else {
+    o[a.cell] = -1;
+    h[a.cell] = 0;
+  }
+  return { owner: o, height: h };
+}
+
+/**
+ * Dhoop Chhaon: DHOOP_PHASES lock-in phases; each seat locks up to DHOOP_ACTIONS actions on distinct cells, costed in order
+ * (dhoopCost, the second on dhoopApply of the first) and together within its sunshine. Resolve: every sale this phase scores the
+ * same tariff (+ centre bonus), then the tariff drops by the number of sales; then grows; then plants (two seats on one cell:
+ * neither, both refunded; a cell no longer empty: refunded). Then everyone earns dhoopIncome for this phase's shadow.
+ * Score = sales + leftover sunshine / DHOOP_SUN_PER_POINT (rounded down) at the end
+ */
+export interface DhoopView extends ContestTable {
+  size: number;
+  /** owner seat index per cell, -1 empty */
+  owner: number[];
+  /** height per cell (0 pole .. 3 tower; 0 when empty) */
+  height: number[];
+  sun: Record<string, number>;
+  tariff: number;
+  /** 0-based phase now (day = floor(phase / 3) + 1; shadow DHOOP_SHADOW[phase % 3]) */
+  phase: number;
+  phases: number;
+  lock: LockStep;
+  /** my locked actions, null until I lock */
+  myLock: DhoopAction[] | null;
+  /** the last reveal: each player's actions and what came of them, sunshine earned, sales */
+  last: { phase: number; actions: Record<string, (DhoopAction & { done: boolean })[]>; income: Record<string, number>; sold: Record<string, number> } | null;
+}
+/** lock: 0 to DHOOP_ACTIONS actions (none = wait) */
+export type DhoopMoveInput = { type: 'lock'; actions: DhoopAction[] };
+
+// ─── Mela Maidan (fairground; Snort and Col) ────────────────────────────────────────────────────
+
+/** snort: rival stalls may not touch yours; col: your own stalls may not touch each other; ekrang: no two stalls may touch */
+export type MelaRule = 'snort' | 'col' | 'ekrang';
+/** the plot grid [cols, rows, slots removed] by players: 16, 21, 28 and 35 plots */
+export const MELA_SHAPE: Readonly<Record<number, [number, number, number]>> = { 2: [5, 4, 4], 3: [6, 4, 3], 4: [7, 5, 7], 5: [8, 5, 5] };
+/** each plot's coins are drawn from this bag */
+export const MELA_COINS: readonly number[] = [1, 1, 2, 2, 2, 3, 3, 4];
+/** 3+ players: the i-th to move (from the starter) gets min(i, MELA_BONUS_MAX) bonus coins; 2 players use the pie rule instead */
+export const MELA_BONUS_MAX = 2;
+
+export interface MelaPlot {
+  /** drawn at x, y in 0..1 */
+  x: number;
+  y: number;
+  coin: number;
+  /** seat index of its stall, -1 empty */
+  owner: number;
+}
+
+/** each plot's neighbours from the paths */
+export function melaNeighbours(plots: number, edges: readonly (readonly [number, number])[]): number[][] {
+  const nb: number[][] = Array.from({ length: plots }, () => []);
+  for (const [a, b] of edges) {
+    nb[a].push(b);
+    nb[b].push(a);
+  }
+  return nb;
+}
+
+/** plots a seat may take now under the rule */
+export function melaLegal(plots: readonly MelaPlot[], nb: readonly (readonly number[])[], seat: number, rule: MelaRule): number[] {
+  return plots.flatMap((p, i) => {
+    if (p.owner >= 0) return [];
+    const bad = nb[i].some((j) => {
+      const o = plots[j].owner;
+      if (o < 0) return false;
+      return rule === 'ekrang' || (rule === 'snort' ? o !== seat : o === seat);
+    });
+    return bad ? [] : [i];
+  });
+}
+
+/**
+ * Mela Maidan: turns from the starter; place a stall on a legal plot (melaLegal); a player with none passes (the server does it).
+ * Two players: after the first stall, the second player's first turn may swap (the stall becomes theirs; the first player moves
+ * next). Ends when nobody can place; score = coins under your stalls + bonus
+ */
+export interface MelaView extends ContestTable {
+  rule: MelaRule;
+  plots: MelaPlot[];
+  /** paths between touching plots */
+  edges: [number, number][];
+  /** bonus coins per player (in scores already) */
+  bonus: Record<string, number>;
+  starter: string;
+  turnId: string | null;
+  /** plots I may take now ([] when it is not my turn) */
+  legal: number[];
+  /** two players: I may swap now */
+  canSwap: boolean;
+  last: (MindLast & { type: 'place' | 'pass' | 'swap'; plot: number | null }) | null;
+}
+export type MelaMoveInput = { type: 'place'; plot: number } | { type: 'swap' };
