@@ -93,10 +93,15 @@ async function playGame(bots: number) {
 }
 
 describe('Rasta Rok over sockets', () => {
-  it('3 players are refused', async () => {
-    const me = await room(2);
-    expect(await send(me, 'room:start')).toMatchObject({ ok: false, error: 'Rasta Rok is for 2 or 4 players' });
-  });
+  it('a person and 2 bots: bottom, top and left, walls 7 / 7 / 6, the left seat never starts', async () => {
+    const { me, first, v } = await playGame(2);
+    expect(first.sides).toEqual([0, 2, 1]);
+    expect(Object.values(first.wallsLeft)).toEqual([7, 7, 6]);
+    expect(first.starter).not.toBe(first.seats[2]);
+    expect(v.winner).not.toBeNull();
+    expect(Object.keys(v.places)).toHaveLength(3);
+    expect(me.notes.some((n) => n.kind === 'over')).toBe(true);
+  }, 120_000);
 
   it('a person and a bot race to the far side', async () => {
     const { me, first, v } = await playGame(1);

@@ -526,25 +526,30 @@ handshake; a game won't start while a seated person's app lacks it ("must update
 
 ### Rasta Rok (`config.game: 'rasta'`, `src/games/rasta/`)
 
-- 2 or 4 players (3 refused: "Rasta Rok is for 2 or 4 players"), a road-block race on a 9 × 9 board (`RASTA_SIZE`; cell =
-  row × 9 + col, row 0 at the top). Sides by seat (`rastaSideOf`): 2 players bottom and top; 4 players bottom, left, top,
+- 2 to 4 players (1 or 5 refused: "Rasta Rok is for 2 to 4 players"), a road-block race on a 9 × 9 board (`RASTA_SIZE`; cell =
+  row × 9 + col, row 0 at the top). Sides by seat (`rastaSideOf`): 2 players bottom and top; 3 players bottom, top, left
+  (nobody starts on the right edge, so the left seat's run is open: `RASTA_OPEN_SIDE`); 4 players bottom, left, top,
   right (clockwise). Each pawn starts mid-edge (`rastaStart`); the goal is the opposite edge (`rastaAtGoal`).
-- A turn: step one square (not diagonally), or place a wall (10 each with 2 players, 5 with 4: `rastaWallsOf`). A wall
+- A turn: step one square (not diagonally), or place a wall (10 each with 2 players, 5 with 4; with 3 players 7, but 6 for
+  the open-run seat: `rastaWallsOf(players, side)`, per seat). A wall
   `{ r, c, o }` is 2 squares long in a groove (r, c 0..7 the crossing at its middle); walls can't overlap or cross
   (`rastaWallFits`) and must leave every pawn on the board a way to its goal (`rastaCanWall`, pawns ignored). Next to a
   pawn: jump straight over it, or step beside it when a wall, the edge or another pawn is behind (`rastaSteps`). A pawn
   boxed in by pawns with no wall to place loses its turn.
 - First to the far side wins at once (`end` `'goal'`); the rest rank by shortest path left (`rastaDist`), ties by seat
   order after the winner. After `RASTA_TURN_LIMIT` (400) turns the game ends `'limit'`: shortest path wins, ties by seat
-  order after the starter. No draws, no resign. Random first player; on Play again the worst `lastPlace` starts.
+  order after the starter. No draws, no resign. Random first player; on Play again the worst `lastPlace` starts. With 3
+  players the open-run seat never starts (`RastaGame.openRun`): the random pick skips it, and when Play again picks it
+  the next seat starts.
   Turn timer: the room's; a timeout plays the Hard bot's move.
 - Leaving: the pawn leaves the board (`pawns[seat] = -1`), its walls stay, its turns are skipped, it ranks last (a later
   leaver higher); one player left wins (`'left'`). A kick leaving one player stops the game.
 - Bots (`brain.ts` on `core.ts`, a typed-array play/undo board checked against the shared helpers in tests): eval = the
-  rival's path (2 players) or the leader's (4) minus mine, + 0.3 × walls in hand; candidate walls block the target's
+  rival's path (2 players) or the leader's (3–4) minus mine, + 0.3 × walls in hand; candidate walls block the target's
   current shortest path and must lengthen it. Normal steps along its path, 30% of the time a wall gaining 2+, with noise;
   Hard a deterministic 2-ply (< 50 ms); Expert alpha-beta with iterative deepening (2 players) or a 2-ply half-paranoid
-  reply (4), 250 ms, and just runs a race it has won. Simulated 1v1: Hard and Expert beat Normal every game.
+  reply (3–4), 250 ms, and just runs a race it has won. Simulated 1v1: Hard and Expert beat Normal every game; with 3
+  players one Hard or Expert beats two Normals about 65% of the time.
 - Counters `stats.perGame.rasta.walls/jumps` (walls placed; steps over or beside a pawn). Announcer: "Asha has no walls
   left", "Asha is one step away! 🏁", "Asha reaches the far side and wins 🎉", "Turn limit reached. Asha is closest and
   wins 🎉".

@@ -37,7 +37,7 @@ describe('Rasta Rok bot board agrees with the shared rules', () => {
   it('fits, wall checks, distances and steps match types.ts on random boards', () => {
     const r = seeded(5);
     for (let trial = 0; trial < 60; trial++) {
-      const g = new RastaGame(trial % 2 ? ['A', 'B'] : ['A', 'B', 'C', 'D'], cfg(), () => 0);
+      const g = new RastaGame(['A', 'B', 'C', 'D'].slice(0, 2 + (trial % 3)), cfg(), () => 0);
       // random pawns on distinct cells, random legal walls
       const used = new Set<number>();
       for (let s = 0; s < g.pawns.length; s++) {
@@ -68,6 +68,7 @@ describe('Rasta Rok bot board agrees with the shared rules', () => {
 describe('Rasta Rok bots finish games', () => {
   it.each([
     ['2 players', 2],
+    ['3 players', 3],
     ['4 players', 4],
   ] as const)('%s: 200 games end with someone at the far side', (_label, n) => {
     const ids = ['A', 'B', 'C', 'D'].slice(0, n);
@@ -82,6 +83,8 @@ describe('Rasta Rok bots finish games', () => {
       expect(Object.keys(g.view().places)).toHaveLength(n);
       // walls never exceed the hand and never shut anyone in
       expect(g.walls.length).toBeLessThanOrEqual(n === 2 ? 20 : 20);
+      // with 3 players the open-run seat never starts
+      if (n === 3) expect(g.starter).not.toBe('C');
       g.pawns.forEach((p, s) => expect(rastaDist(g.walls, p, g.sides[s])).toBeGreaterThanOrEqual(0));
     }
     expect(goals).toBeGreaterThan(190);
@@ -111,7 +114,7 @@ describe('Rasta Rok bot levels', () => {
     expect(hard).toBeGreaterThan(normal);
   }, 120_000);
 
-  it.each([2, 4])('Hard (the turn timer stand-in) is deterministic and under 50 ms with %i players', (n) => {
+  it.each([2, 3, 4])('Hard (the turn timer stand-in) is deterministic and under 50 ms with %i players', (n) => {
     const ids = ['A', 'B', 'C', 'D'].slice(0, n);
     // a warm-up game first, so the clock measures the bot and not the JIT
     playOut(ids, ids.map(() => 'hard'), 11);
@@ -131,7 +134,7 @@ describe('Rasta Rok bot levels', () => {
   }, 60_000);
 
   it('Expert keeps to its 250 ms cap', () => {
-    for (const n of [2, 4]) {
+    for (const n of [2, 3, 4]) {
       const ids = ['A', 'B', 'C', 'D'].slice(0, n);
       const g = new RastaGame(ids, cfg(), () => 0, ids);
       for (let k = 0; k < 6; k++) rastaModule.move(g, g.turnId!, decide(viewOf(g, g.turnId!), g.turnId!, 'hard', Math.random));
@@ -140,6 +143,19 @@ describe('Rasta Rok bot levels', () => {
       expect(performance.now() - t0).toBeLessThan(400);
     }
   });
+
+  it.each(['hard', 'expert'] as const)('3 players: %s beats two Normals far more than a third of the time, from every side', (lv) => {
+    let won = 0;
+    for (let k = 1; k <= 60; k++) {
+      // the strong bot takes each seat in turn: bottom, top, left (the open run)
+      const levels: BotLevel[] = ['normal', 'normal', 'normal'];
+      levels[k % 3] = lv;
+      const g = playOut(['A', 'B', 'C'], levels, 3000 + k, 15);
+      if (g.winners()[0] === ['A', 'B', 'C'][k % 3]) won++;
+    }
+    // a third would be 20
+    expect(won).toBeGreaterThanOrEqual(27);
+  }, 120_000);
 
   it('bots read only their own view: a JSON copy of it gives the same move', () => {
     const g = playOut(['A', 'B'], ['hard', 'hard'], 3);

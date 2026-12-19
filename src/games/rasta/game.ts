@@ -2,6 +2,7 @@ import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, GameEvent, PlayerStats, RastaEvent, TableGame } from '../../tableTypes.js';
 import {
+  RASTA_OPEN_SIDE,
   RASTA_TURN_LIMIT,
   rastaAtGoal,
   rastaCanWall,
@@ -67,14 +68,21 @@ export class RastaGame implements TableGame<Card> {
     rand: RandomInt = secureRandom,
     botIds: string[] = [],
   ) {
-    if (order.length !== 2 && order.length !== 4) throw new GameError('Rasta Rok is for 2 or 4 players');
+    if (order.length < 2 || order.length > 4) throw new GameError('Rasta Rok is for 2 to 4 players');
     this.bots = new Set(botIds);
     this.sides = order.map((_, i) => rastaSideOf(i, order.length));
     this.pawns = this.sides.map((s) => rastaStart(s));
-    this.wallsLeft = order.map(() => rastaWallsOf(order.length));
+    this.wallsLeft = this.sides.map((s) => rastaWallsOf(order.length, s));
     for (const id of order) this.stats.set(id, emptyStats());
-    this.turnId = order[rand(order.length)];
+    // with 3 players the open-run seat never starts
+    const can = order.filter((_, i) => !this.openRun(i));
+    this.turnId = can[rand(can.length)];
     this.starter = this.turnId;
+  }
+
+  /** with 3 players: the seat whose run is open (RASTA_OPEN_SIDE) */
+  openRun(seat: number): boolean {
+    return this.order.length === 3 && this.sides[seat] === RASTA_OPEN_SIDE;
   }
 
   hand(_id: string): Card[] {
@@ -122,6 +130,9 @@ export class RastaGame implements TableGame<Card> {
   /** Play again: the player who came last in this room's previous game starts */
   startWith(id: string): void {
     if (this.moves > 0 || !this.order.includes(id)) return;
+    // the open-run seat never starts: the next seat does
+    const s = this.seatOf(id);
+    if (this.openRun(s)) id = this.order[(s + 1) % this.order.length];
     this.turnId = id;
     this.starter = id;
   }

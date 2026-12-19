@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RastaGame } from '../src/games/rasta/game.js';
 import { parseRastaMove, rastaModule } from '../src/games/rasta/module.js';
 import type { GameEvent } from '../src/tableTypes.js';
-import { RASTA_TURN_LIMIT, rastaSideOf, rastaStart, rastaWallsOf, type RastaView } from '../src/types.js';
+import { roomCodec } from '../src/persist/classes.js';
+import type { Room } from '../src/rooms.js';
+import { RASTA_OPEN_SIDE, RASTA_TURN_LIMIT, rastaSideOf, rastaStart, rastaWallsOf, type RastaView } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
+import { playing, run } from './persist/movers.js';
 
 const cfg = () => parseConfig({ decks: 1, bluffRule: 'one', game: 'rasta' });
 const name = (id: string | null) => id ?? '?';
@@ -21,11 +24,11 @@ function setUp(players: number, pawns: number[], turn = 'A', botIds: string[] = 
 }
 
 describe('Rasta Rok set-up', () => {
-  it('2 or 4 players only; sides, start cells, walls each and a random starter', () => {
-    expect(() => rastaModule.checkStart!(cfg(), 3)).toThrow('Rasta Rok is for 2 or 4 players');
-    expect(() => rastaModule.checkStart!(cfg(), 2)).not.toThrow();
-    expect(() => rastaModule.checkStart!(cfg(), 4)).not.toThrow();
-    expect(() => new RastaGame(['A', 'B', 'C'], cfg(), () => 0)).toThrow('Rasta Rok is for 2 or 4 players');
+  it('2 to 4 players; sides, start cells, walls each and a random starter', () => {
+    for (const n of [1, 5]) expect(() => rastaModule.checkStart!(cfg(), n)).toThrow('Rasta Rok is for 2 to 4 players');
+    for (const n of [2, 3, 4]) expect(() => rastaModule.checkStart!(cfg(), n)).not.toThrow();
+    expect(() => new RastaGame(['A'], cfg(), () => 0)).toThrow('Rasta Rok is for 2 to 4 players');
+    expect(() => new RastaGame([...IDS, 'E'], cfg(), () => 0)).toThrow('Rasta Rok is for 2 to 4 players');
     const two = new RastaGame(['A', 'B'], cfg(), () => 1);
     expect(two.turnId).toBe('B');
     expect(two.starter).toBe('B');
@@ -336,5 +339,144 @@ describe('Rasta Rok module', () => {
     // a bot sending auto: true is still not a stand-in
     const f = rastaModule.move(g, 'B', { ...b, auto: true });
     expect((f[0] as { ev: { auto: boolean } }).ev.auto).toBe(false);
+  });
+});
+
+describe('Rasta Rok with 3 players', () => {
+  const seat = (id: string, lastPlace: number | null) => ({ id, userId: null, name: id, bot: false, host: id === 'A', lastPlace });
+
+  it('bottom, top and left; walls 7 / 7 / 6; the open-run seat never starts', () => {
+    expect([0, 1, 2].map((s) => rastaSideOf(s, 3))).toEqual([0, 2, 1]);
+    expect([rastaWallsOf(3, 0), rastaWallsOf(3, 2), rastaWallsOf(3, RASTA_OPEN_SIDE)]).toEqual([7, 7, 6]);
+    const asked: number[] = [];
+    const g = new RastaGame(['A', 'B', 'C'], cfg(), (m) => (asked.push(m), m - 1));
+    // the starter is drawn from the two seats that may start
+    expect(asked).toEqual([2]);
+    expect(g.turnId).toBe('B');
+    expect(g.view()).toMatchObject({ sides: [0, 2, 1], pawns: [cell(8, 4), cell(0, 4), cell(4, 0)], wallsLeft: { A: 7, B: 7, C: 6 }, dist: { A: 8, B: 8, C: 8 }, starter: 'B' });
+    expect(new RastaGame(['A', 'B', 'C'], cfg(), () => 0).turnId).toBe('A');
+    expect([0, 1, 2].map((s) => g.openRun(s))).toEqual([false, false, true]);
+    expect(new RastaGame(IDS, cfg(), () => 0).openRun(1)).toBe(false);
+    // turns go round the seats: bottom, top, left
+    g.step('B', cell(1, 4));
+    expect(g.turnId).toBe('C');
+    g.step('C', cell(4, 1));
+    expect(g.turnId).toBe('A');
+    expect(g.view().steps).toEqual([cell(7, 4), cell(8, 3), cell(8, 5)]);
+  });
+
+  it('Play again: the worst last place starts, but the open-run seat hands it to the next seat', () => {
+    const order = ['A', 'B', 'C'];
+    const start = (places: (number | null)[], r = 0) => {
+      const g = new RastaGame(order, cfg(), () => r);
+      rastaModule.onStart!(g, order.map((id, i) => seat(id, places[i])));
+      return [g.turnId, g.starter];
+    };
+    expect(start([1, 2, 3])).toEqual(['A', 'A']);
+    expect(start([2, 3, 1])).toEqual(['B', 'B']);
+    expect(start([3, 1, 2])).toEqual(['A', 'A']);
+    expect(start([1, 3, 3])).toEqual(['B', 'B']);
+    // a shared place keeps the random starter, never C
+    expect(start([1, 1, 1], 1)).toEqual(['B', 'B']);
+    expect(start([null, null, null], 1)).toEqual(['B', 'B']);
+    // startWith itself never hands C the first turn
+    const g = new RastaGame(order, cfg(), () => 1);
+    g.startWith('C');
+    expect(g.turnId).toBe('A');
+  });
+
+  it('walls never cut anyone off: a wall that would close the left runner away from the right edge is refused', () => {
+    const g = setUp(3, [cell(8, 4), cell(0, 4), cell(4, 0)]);
+    // a fence between cols 3 and 4 with a gap at the bottom row
+    for (const r of [0, 2, 4, 6]) {
+      g.turnId = 'A';
+      g.wall('A', { r, c: 3, o: 'v' });
+    }
+    g.turnId = 'B';
+    g.wall('B', { r: 7, c: 2, o: 'h' });
+    expect(g.distOf('C')).toBeGreaterThan(8);
+    g.turnId = 'B';
+    expect(() => g.wall('B', { r: 7, c: 1, o: 'v' })).toThrow('That wall would shut someone in');
+    // the top and bottom runners keep their ways
+    expect([g.distOf('A'), g.distOf('B')]).toEqual([8, 8]);
+    // once C has left, the gap may be closed
+    g.leave('C');
+    g.turnId = 'B';
+    expect(() => g.wall('B', { r: 7, c: 1, o: 'v' })).not.toThrow();
+    expect(g.wallsLeft).toEqual([3, 5, 6]);
+  });
+
+  it('the first across wins; the rest by path left, ties by seat order after the winner', () => {
+    const g = setUp(3, [cell(4, 4), cell(7, 0), cell(4, 7)], 'B');
+    g.step('B', cell(8, 0));
+    expect(g.view()).toMatchObject({ winner: 'B', end: 'goal', places: { B: 1, C: 2, A: 3 } });
+    expect(g.losers()).toEqual(['A', 'C']);
+    // A and C both 1 away: C is first after the winner B
+    const t = setUp(3, [cell(1, 4), cell(7, 4), cell(4, 7)], 'B');
+    t.step('B', cell(8, 4));
+    expect(t.view().places).toEqual({ B: 1, C: 2, A: 3 });
+    // the turn limit with everyone 8 away: seat order after the starter B
+    const l = new RastaGame(['A', 'B', 'C'], cfg(), () => 1);
+    l.moves = RASTA_TURN_LIMIT - 1;
+    l.step('B', cell(0, 3));
+    expect(l.view()).toMatchObject({ end: 'limit', winner: 'B', places: { B: 1, C: 2, A: 3 } });
+  });
+
+  it('a leaver is skipped and ranks last, their walls stay; the last one left wins', () => {
+    const g = setUp(3, [cell(8, 4), cell(0, 4), cell(4, 0)], 'C');
+    g.wall('C', { r: 3, c: 3, o: 'h' });
+    expect(g.turnId).toBe('A');
+    g.step('A', cell(7, 4));
+    expect(g.leave('C')).toEqual([]);
+    expect(g.turnId).toBe('B');
+    expect(g.view()).toMatchObject({ pawns: [cell(7, 4), cell(0, 4), -1], dist: { C: -1 } });
+    expect(g.walls).toHaveLength(1);
+    g.step('B', cell(1, 4));
+    expect(g.turnId).toBe('A');
+    g.step('A', cell(6, 4));
+    expect(g.turnId).toBe('B');
+    const e = g.leave('B');
+    expect(say(g, e.at(-1)!)).toEqual(['over', 'Game over. A wins 🎉']);
+    expect(g.view()).toMatchObject({ end: 'left', winner: 'A', places: { A: 1, B: 2, C: 3 } });
+    expect(g.losers()).toEqual(['B', 'C']);
+    // a leaver on someone else's turn, then a race to the end: the leaver is last
+    const h = setUp(3, [cell(1, 4), cell(7, 0), cell(4, 2)]);
+    h.leave('B');
+    expect(h.turnId).toBe('A');
+    h.step('A', cell(0, 4));
+    expect(h.view()).toMatchObject({ winner: 'A', end: 'goal', places: { A: 1, C: 2, B: 3 } });
+  });
+
+  it('kicks go on while 2 are left, then stop the game', () => {
+    const g = setUp(3, [cell(8, 4), cell(0, 4), cell(4, 0)]);
+    g.removePlayer('A');
+    expect(g.over).toBe(false);
+    expect(g.turnId).toBe('B');
+    g.step('B', cell(1, 4));
+    expect(g.turnId).toBe('C');
+    g.removePlayer('C');
+    expect(g.aborted).toBe(true);
+    expect(g.view().places).toEqual({});
+    expect(g.winners()).toEqual([]);
+    expect(g.losers()).toEqual([]);
+  });
+
+  it('survives a save and restore, then plays on to the end', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-19T10:00:00Z') });
+    try {
+      const r = playing('rasta', 3);
+      run(r, 8);
+      expect(r.table!.over).toBe(false);
+      const back = roomCodec.decode(JSON.parse(JSON.stringify(roomCodec.encode(r)))) as Room;
+      expect(JSON.stringify(roomCodec.encode(back))).toBe(JSON.stringify(roomCodec.encode(r)));
+      for (const m of r.members) expect(back.view(m.id)).toEqual(r.view(m.id));
+      const v = (back.plugged as unknown as RastaGame).view();
+      expect(v.sides).toEqual([0, 2, 1]);
+      expect((back.plugged as unknown as RastaGame).openRun(2)).toBe(true);
+      run(back, 6000);
+      expect(back.table!.over).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

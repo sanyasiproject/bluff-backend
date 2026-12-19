@@ -17,7 +17,7 @@ describe('cup settings', () => {
   });
 
   it('knows the player counts each game takes in a cup match', () => {
-    expect(cupGameSizes({ game: 'rasta' })).toEqual([2, 4]);
+    expect(cupGameSizes({ game: 'rasta' })).toEqual([2, 3, 4]);
     expect(cupGameSizes({ game: 'rmcs' })).toEqual([4]);
     expect(cupGameSizes({ game: 'carrom' })).toEqual([2, 4]);
     expect(cupGameSizes({ game: 'carrom', opts: { mode: 'freestyle' } })).toEqual([2, 3, 4]);
@@ -52,7 +52,8 @@ describe('problems in plain words', () => {
   it('says when a game does not fit the cup, and how to fix it', () => {
     expect(problems({ koSize: 4, maxSides: 8, games: one('chess') })).toEqual(['Chess is for 2 players, but this cup has games of 4. Pick another game or make games of 2']);
     expect(problems({ games: one('rmcs'), maxSides: 8 })).toEqual(['Raja Mantri Chor Sipahi is for 4 players, but this cup has games of 2. Pick another game or make games of 4']);
-    expect(problems({ koSize: 4, maxSides: 8, games: one('rasta') }, 7)).toEqual(['Rasta Rok is for 2 or 4 players, but this cup has games of 3. Pick another game or change the number of players']);
+    expect(problems({ koSize: 4, maxSides: 8, games: one('carrom') }, 7)).toEqual(['Carrom is for 2 or 4 players, but this cup has games of 3. Pick another game or change the number of players']);
+    expect(problems({ koSize: 4, maxSides: 8, games: one('rasta') }, 7)).toEqual([]);
     expect(problems({ format: 'league', leagueSize: 0, playoff: 'none', maxSides: 5, games: one('chess') })).toEqual(['Chess is for 2 players, but this cup has games of 5. Pick another game or make games of 2']);
     expect(problems({ teams: true, maxSides: 8, games: one('chess') })).toEqual([]);
     const phase = { mode: 'phase' as const, list: [{ game: 'bluff' as const }, { game: 'chess' as const }], byPhase: { final: 1 } };

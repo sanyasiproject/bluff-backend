@@ -41,7 +41,7 @@ function describe(g: RastaGame, e: GameEvent, n: (id: string | null) => string):
 export const rastaModule: GameModule<RastaGame> = {
   kind: 'rasta',
   checkStart(_config, players) {
-    if (players !== 2 && players !== 4) throw new GameError('Rasta Rok is for 2 or 4 players');
+    if (players < 2 || players > 4) throw new GameError('Rasta Rok is for 2 to 4 players');
   },
   create: (order, config, rand, botIds) => new RastaGame(order, config, rand, botIds),
   view: (g) => ({ kind: 'rasta', rasta: g.view() }),

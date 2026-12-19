@@ -39,7 +39,7 @@ export function defaultCupSettings(hostName: string, game?: GameKind): CupSettin
 export function cupGameSizes(pick: CupGamePick): number[] {
   const info = GAME_CATALOG.find((g) => g.kind === pick.game);
   if (!info) return [];
-  if (pick.game === 'rasta') return [2, 4];
+  if (pick.game === 'rasta') return [2, 3, 4];
   if (pick.game === 'rmcs') return [4];
   // Domineering has two sides: 2 players solo (4 only as 2 vs 2, which team cups play)
   if (pick.game === 'domineering') return [2];

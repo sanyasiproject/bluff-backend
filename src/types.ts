@@ -6551,8 +6551,10 @@ export type NavaMoveInput =
 
 /** a 9 × 9 board, cell = row * 9 + col (row 0 at the top) */
 export const RASTA_SIZE = 9;
-/** walls each: 10 with 2 players, 5 with 4 */
-export const rastaWallsOf = (players: number): number => (players <= 2 ? 10 : 5);
+/** walls each: 10 with 2 players, 5 with 4; with 3 players 7, but 6 for the left side (its run to the empty right edge is open) */
+export const rastaWallsOf = (players: number, side = 0): number => (players <= 2 ? 10 : players === 3 ? (side === RASTA_OPEN_SIDE ? 6 : 7) : 5);
+/** with 3 players: the side whose run is open (left; nobody starts on the right edge). It never starts the game and has one wall fewer */
+export const RASTA_OPEN_SIDE = 1;
 /** turns in all after which the game stops and the shortest path left ranks everyone */
 export const RASTA_TURN_LIMIT = 400;
 
@@ -6563,8 +6565,8 @@ export interface RastaWall {
   o: 'h' | 'v';
 }
 
-/** the edge a seat starts on: 0 bottom (goal: top row), 1 left (goal: right col), 2 top (goal: bottom row), 3 right (goal: left col); 2 players use bottom and top */
-export const rastaSideOf = (seat: number, players: number): number => (players <= 2 ? seat * 2 : seat % 4);
+/** the edge a seat starts on: 0 bottom (goal: top row), 1 left (goal: right col), 2 top (goal: bottom row), 3 right (goal: left col); 2 players use bottom and top; 3 players bottom, top and left (seat 2 has the open run: RASTA_OPEN_SIDE) */
+export const rastaSideOf = (seat: number, players: number): number => (players <= 2 ? seat * 2 : players === 3 ? ([0, 2, 1][seat] ?? 0) : seat % 4);
 
 /** a side's start cell, the middle of its edge */
 export function rastaStart(side: number): number {

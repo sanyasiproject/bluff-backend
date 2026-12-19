@@ -44,7 +44,7 @@ export function leaderOf(b: RastaBoard, me: number): number {
   return best;
 }
 
-/** how good the board is for seat s: the opponents' path (2p) or the leader's (4p) minus mine, plus walls in hand */
+/** how good the board is for seat s: the opponents' path (2p) or the leader's (3–4p) minus mine, plus walls in hand */
 export function evaluate(b: RastaBoard, s: number): number {
   if (b.winner >= 0) return b.winner === s ? WIN : -WIN;
   const mine = distOf(b, s);
@@ -232,7 +232,7 @@ export function searchBest(root: RastaBoard, maxDepth: number, budgetMs: number,
   return best;
 }
 
-/** 4 players: my move, then the next player's reply: their own best (Hard), or blended with the one worst for me (Expert, paranoid) */
+/** 3–4 players: my move, then the next player's reply: their own best (Hard), or blended with the one worst for me (Expert, paranoid) */
 function twoPly(root: RastaBoard, me: number, rootWalls: number, innerWalls: number, paranoid: boolean, deadline: number): number {
   const b = root.clone();
   const moves = movesOf(b, leaderOf(b, me), rootWalls);
