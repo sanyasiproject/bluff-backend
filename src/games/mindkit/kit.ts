@@ -32,20 +32,22 @@ export function overLine(
   if (g.closed || !g.winner) return ['over', 'Game over. Only bots are left playing'];
   const won = g.winnerIds.map((id) => n(id));
   if (g.end === 'left') return ['over', won.length === 2 ? `Game over. ${won[0]} and ${won[1]} win 🎉` : `Game over. ${n(g.winner)} wins 🎉`];
-  if (g.format === 'knockout') return ['over', `${n(g.winner)} is the last one in and wins 🎉`];
+  // last move wins: the round winners are placed, the one left finishes last
+  if (g.format === 'knockout') return ['over', g.top.length > 0 ? `Game over. ${n(g.loser)} finishes last` : `${n(g.winner)} is the last one in and wins 🎉`];
   if (g.format === 'teams' && won.length === 2 && pair) return ['over', pair(won[0], won[1], n(g.loser))];
   return ['over', board(n(g.winner), n(g.format === 'duel' ? g.other(g.winner) : g.loser))];
 }
 
 /** a knockout out (`outLine` per game), a fresh deal, or a 2v2 partner playing on */
-export function formatLine(e: MindFormatEvent, n: (id: string | null) => string, outLine: (name: string) => string): [AnnounceKind, string] {
-  if (e.type === 'out') return ['round', outLine(n(e.playerId))];
+// out: a round win (last move wins) or a misère out, by the game's own line
+export function formatLine(e: MindFormatEvent, n: (id: string | null) => string, outLine: (name: string, round: number) => string): [AnnounceKind, string] {
+  if (e.type === 'out') return ['round', outLine(n(e.playerId), e.round)];
   if (e.type === 'deal') return ['round', `Round ${e.round}: a fresh deal for the last ${e.players}`];
   return ['play', `${n(e.playerId)} left. ${n(e.partnerId)} plays on for the team`];
 }
 
-/** knockout's out line for normal play: whoever is left with no move */
-export const noMoveOut = (name: string): string => `${name} has no move left and is out ❌`;
+/** knockout's round-win line where the last coin wins */
+export const lastCoinWins = (name: string, round: number): string => `${name} takes the last coin and wins round ${round} 🏆`;
 
 /** the pile games' start check: 2-4 players; 2v2 needs exactly 4 (as the room says) */
 export function mindCheckStart(title: string): (config: GameConfig, players: number) => void {

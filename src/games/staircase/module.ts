@@ -1,6 +1,6 @@
 import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, StaircaseMoveInput } from '../../types.js';
-import { autoOf, coins, formatLine, invalid, mindCheckStart, mindCommon, noMoveOut, num, overLine, payload } from '../mindkit/kit.js';
+import { autoOf, coins, formatLine, invalid, mindCheckStart, mindCommon, num, overLine, payload } from '../mindkit/kit.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { StaircaseGame } from './game.js';
@@ -18,7 +18,7 @@ function describe(g: StaircaseGame, e: GameEvent, n: (id: string | null) => stri
   }
   if (e.kind !== 'staircase') return null;
   const x = e.ev;
-  if (x.type !== 'move') return formatLine(x, n, noMoveOut);
+  if (x.type !== 'move') return formatLine(x, n, (name, round) => `${name} makes the last move and wins round ${round} 🏆`);
   const to = x.step === 1 ? 'off the stairs' : `from step ${x.step} to ${x.step - 1}`;
   return ['play', `${n(x.playerId)} moved ${coins(x.count)} ${to}`];
 }

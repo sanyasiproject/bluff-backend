@@ -66,7 +66,7 @@ const nimOf = (c: Client) => (c.state!.plugged as { kind: 'nim'; nim: NimView })
 const grundyOf = (c: Client) => (c.state!.plugged as { kind: 'grundy'; grundy: GrundyView }).grundy;
 
 describe('mind game formats over sockets', () => {
-  it('Nim knockout: three people, two outs, a fresh deal after each hold, the last one in wins', async () => {
+  it('Nim knockout: three people, two round winners, a fresh deal after the hold, the one left finishes last', async () => {
     const all = await room('nim', 3, 0, { opts: { piles: 2, size: 'small' } });
     expect(nimOf(all[0])).toMatchObject({ format: 'knockout', teams: null, out: [], round: 1, winnerIds: [] });
     // whoever is to move takes 1 from the first pile with coins
@@ -81,15 +81,20 @@ describe('mind game formats over sockets', () => {
       await new Promise((r) => setTimeout(r, 5));
     }
     const v = nimOf(all[0]);
-    expect(v).toMatchObject({ format: 'knockout', round: 2 });
+    expect(v).toMatchObject({ format: 'knockout', round: 2, left: [] });
     expect(v.out).toHaveLength(2);
-    expect(v.winnerIds).toEqual([v.winner]);
-    expect(v.places).toEqual({ [v.winner!]: 1, [v.out[1]]: 2, [v.out[0]]: 3 });
+    // the first round's winner wins; the one left finishes last
+    const last = v.seats.find((id) => !v.out.includes(id))!;
+    expect(v.winnerIds).toEqual([v.out[0]]);
+    expect(v.winner).toBe(v.out[0]);
+    expect(v.places).toEqual({ [v.out[0]]: 1, [v.out[1]]: 2, [last]: 3 });
     await until(() => all[0].notes.some((n) => n.kind === 'over'));
     const texts = all[0].notes.map((n) => n.text);
-    expect(texts.filter((t) => t.endsWith('has no move left and is out ❌'))).toHaveLength(2);
+    const nameOf = (id: string) => `P${all.findIndex((c) => c.state!.meId === id)}`;
+    expect(texts).toContain(`${nameOf(v.out[0])} takes the last coin and wins round 1 🏆`);
     expect(texts).toContain('Round 2: a fresh deal for the last 2');
-    expect(texts).toContain(`P${all.findIndex((c) => c.state!.meId === v.winner)} is the last one in and wins 🎉`);
+    expect(texts).toContain(`${nameOf(v.out[1])} takes the last coin and wins round 2 🏆`);
+    expect(texts).toContain(`Game over. ${nameOf(last)} finishes last`);
   }, 60_000);
 
   it('Grundy Split 2 vs 2: a person and 3 bots, the teams alternate, both partners win', async () => {

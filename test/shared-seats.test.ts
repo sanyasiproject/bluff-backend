@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { moduleOf } from '../src/games/registry.js';
 import type { MemberAccount } from '../src/models.js';
 import { Room } from '../src/rooms.js';
-import { DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, type GameKind, type NimView } from '../src/types.js';
+import { canStartRemoveVote, DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, VOTE_ERROR_TEXT, type GameKind, type NimView } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
 
 const config = (game: GameKind, more: object = {}) => parseConfig({ decks: 1, bluffRule: 'one', game, pairs: true, ...more });
@@ -254,6 +254,54 @@ describe('shared seats: leaving and removing', () => {
     expect(out.forfeit).toBe(true);
     expect(r.plugged!.over).toBe(false);
     expect(r.view(b).players[1]).toMatchObject({ id: b, name: 'Ravi', partners: [] });
+  });
+});
+
+describe('shared seats: the remove vote', () => {
+  /** a started 2-seat game: Asha (host) & Meena vs Ravi & Kabir, everyone connected */
+  const game = () => {
+    const { r, people } = lobby(['Asha', 'Ravi', 'Meena', 'Kabir']);
+    people.forEach((m, i) => (m.socketId = `s${i}`));
+    const [a, b, c, d] = people.map((m) => m.id);
+    r.start(a);
+    expect(r.plugged!.order).toEqual([a, b]);
+    return { r, a, b, c, d };
+  };
+
+  it('a partner may start a vote and vote like the seat owner; the app check agrees (mates count as seated)', () => {
+    const { r, a, b, c, d } = game();
+    const v = r.view(c);
+    expect(v.mates?.map((m) => m.id).sort()).toEqual([c, d].sort());
+    expect(canStartRemoveVote(v, b)).toBe(true);
+    expect(canStartRemoveVote(v, d)).toBe(true);
+    expect(canStartRemoveVote(v, c)).toBe(false);
+    // the host as target: 4 seated people
+    expect(canStartRemoveVote(v, a)).toBe(true);
+    r.startVote(c, b, 0);
+    // voters: everyone seated but the target and the host (the target's partner too)
+    expect(r.view(d).vote).toMatchObject({ target: b, by: c, yes: 1, no: 0, needed: 2, canVote: true });
+    expect(r.view(c).vote).toMatchObject({ myVote: true, canVote: true });
+    expect(r.view(b).vote).toMatchObject({ canVote: false });
+    r.castVote(d, true);
+    expect(r.settleVote(1)).toMatchObject({ outcome: 'approve', by: c });
+    expect(r.approveVote(a, true, 2)).toMatchObject({ outcome: 'passed' });
+    // the seat plays on with Kabir
+    r.voteOut(b);
+    expect(r.plugged!.over).toBe(false);
+    expect(r.view(d).players[1]).toMatchObject({ id: b, name: 'Kabir' });
+  });
+
+  it("a partner's no fails it; a partner can be the target; watchers still can't start one", () => {
+    const { r, a, b, c, d } = game();
+    r.startVote(b, c, 0);
+    expect(r.view(d).vote).toMatchObject({ target: c, needed: 2, canVote: true });
+    r.castVote(d, false);
+    expect(r.settleVote(1)).toMatchObject({ outcome: 'failed' });
+    const e = r.addMember('Esha');
+    e.socketId = 's9';
+    expect(() => r.startVote(e.id, d, 2)).toThrow(VOTE_ERROR_TEXT.watcher);
+    expect(canStartRemoveVote(r.view(e.id), d)).toBe(false);
+    expect(() => r.startVote(a, d, 2)).toThrow(VOTE_ERROR_TEXT.hostStarts);
   });
 });
 

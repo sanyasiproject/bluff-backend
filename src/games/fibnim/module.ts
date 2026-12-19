@@ -1,6 +1,6 @@
 import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, FibNimMoveInput } from '../../types.js';
-import { autoOf, coins, formatLine, invalid, mindCheckStart, mindCommon, noMoveOut, num, overLine, payload } from '../mindkit/kit.js';
+import { autoOf, coins, formatLine, invalid, lastCoinWins, mindCheckStart, mindCommon, num, overLine, payload } from '../mindkit/kit.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { FibNimGame } from './game.js';
@@ -16,7 +16,7 @@ function describe(g: FibNimGame, e: GameEvent, n: (id: string | null) => string)
   if (e.kind === 'gameOver') return overLine(g, n, (w) => `${w} takes the last coin and wins 🎉`, (a, b) => `${a} and ${b} take the last coin and win 🎉`);
   if (e.kind !== 'fibnim') return null;
   const x = e.ev;
-  if (x.type !== 'take') return formatLine(x, n, noMoveOut);
+  if (x.type !== 'take') return formatLine(x, n, lastCoinWins);
   if (x.left === 0) return ['play', `${n(x.playerId)} took ${coins(x.count)}`];
   return ['play', `${n(x.playerId)} took ${coins(x.count)}, ${x.left} left`];
 }

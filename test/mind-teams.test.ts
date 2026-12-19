@@ -9,11 +9,11 @@ describe.each(KITS)('$label in 2 vs 2', (k) => {
 
   it('4 with 2v2 on plays in teams, partners opposite; 4 without is a knockout, 2 a duel', () => {
     const g = team();
-    expect(viewOf(k, g)).toMatchObject({ format: 'teams', teams: [['A', 'C'], ['B', 'D']], out: [], round: 1, winnerIds: [], turnId: 'A' });
+    expect(viewOf(k, g)).toMatchObject({ format: 'teams', teams: [['A', 'C'], ['B', 'D']], out: [], left: [], round: 1, winnerIds: [], turnId: 'A' });
     expect(g.teams).toEqual([['A', 'C'], ['B', 'D']]);
     expect(viewOf(k, team(() => 3)).turnId).toBe('D');
     expect(viewOf(k, k.make(['A', 'B', 'C', 'D'], cfgOf(k), () => 0))).toMatchObject({ format: 'knockout', teams: null });
-    expect(viewOf(k, k.make(['A', 'B'], cfgOf(k, true), () => 0))).toMatchObject({ format: 'duel', teams: null, out: [], round: 1, winnerIds: [] });
+    expect(viewOf(k, k.make(['A', 'B'], cfgOf(k, true), () => 0))).toMatchObject({ format: 'duel', teams: null, out: [], left: [], round: 1, winnerIds: [] });
     expect(() => k.mod.checkStart!(cfgOf(k, true), 3)).toThrow('Teams need exactly 4 players');
     expect(() => k.mod.checkStart!(cfgOf(k), 5)).toThrow('is for 2 to 4 players');
     expect(() => k.mod.checkStart!(cfgOf(k, true), 4)).not.toThrow();
@@ -48,7 +48,7 @@ describe.each(KITS)('$label in 2 vs 2', (k) => {
     go(k, g);
     const ev = g.leave('C');
     expect(said(k, g, ev)).toEqual([['play', 'C left. A plays on for the team']]);
-    expect(viewOf(k, g)).toMatchObject({ out: ['C'], turnId: 'B' });
+    expect(viewOf(k, g)).toMatchObject({ out: ['C'], left: ['C'], turnId: 'B' });
     // a leaver is placed 2nd at once
     expect(viewOf(k, g).places).toEqual({ C: 2 });
     expect(k.mod.inPlay(g, 'C')).toBe(false);
@@ -90,7 +90,7 @@ describe.each(KITS)('$label in 2 vs 2', (k) => {
     g.leave('B');
     const ev = g.leave('D');
     expect(said(k, g, ev)).toEqual([['over', 'Game over. A and C win 🎉']]);
-    expect(viewOf(k, g)).toMatchObject({ winnerIds: ['A', 'C'], out: ['B', 'D'], places: { A: 1, C: 1, B: 2, D: 2 }, turnId: null });
+    expect(viewOf(k, g)).toMatchObject({ winnerIds: ['A', 'C'], out: ['B', 'D'], left: ['B', 'D'], places: { A: 1, C: 1, B: 2, D: 2 }, turnId: null });
     expect([g.winners(), g.losers()]).toEqual([['A', 'C'], ['B', 'D']]);
     const h = team();
     h.leave('B');

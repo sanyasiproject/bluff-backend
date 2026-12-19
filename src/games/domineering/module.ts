@@ -7,6 +7,7 @@ import { isDomCorner } from './core.js';
 import { DOM_PLAYERS_TEXT, DomineeringGame, type DomineeringTally } from './game.js';
 
 /** a game:move payload's Domineering part: { type: 'place', cell } or { type: 'corner', cell, corner }; auto marks a stand-in move */
+// place may carry dir 'down' | 'across' (needed when both ways are on)
 export function parseDomineeringMove(raw: unknown): DomineeringMoveInput & { auto: boolean } {
   const p = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   if (p.type === 'corner') {
@@ -15,7 +16,8 @@ export function parseDomineeringMove(raw: unknown): DomineeringMoveInput & { aut
   }
   if (p.type !== 'place') throw new GameError('Invalid move');
   if (!Number.isInteger(p.cell)) throw new GameError('Pick a square for your domino');
-  return { type: 'place', cell: p.cell as number, auto: p.auto === true };
+  if (p.dir != null && p.dir !== 'down' && p.dir !== 'across') throw new GameError('Pick down or across');
+  return { type: 'place', cell: p.cell as number, ...(p.dir ? { dir: p.dir as 'down' | 'across' } : {}), auto: p.auto === true };
 }
 
 function describe(g: DomineeringGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
@@ -52,7 +54,7 @@ export const domineeringModule: GameModule<DomineeringGame> = {
     // only people's moves can be stand-ins; a bot's own move never is
     const auto = m.auto && !g.bots.has(playerId);
     if (m.type === 'corner') return g.corner(playerId, m.cell, m.corner, auto);
-    return g.place(playerId, m.cell, auto);
+    return g.place(playerId, m.cell, auto, m.dir);
   },
   describe,
   // 2 players, or 4 in 2 vs 2 (no knockout)

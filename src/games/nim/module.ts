@@ -1,6 +1,6 @@
 import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, NimMoveInput } from '../../types.js';
-import { autoOf, formatLine, invalid, mindCheckStart, mindCommon, noMoveOut, num, overLine, payload } from '../mindkit/kit.js';
+import { autoOf, formatLine, invalid, lastCoinWins, mindCheckStart, mindCommon, num, overLine, payload } from '../mindkit/kit.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { NimGame } from './game.js';
@@ -23,7 +23,7 @@ function describe(g: NimGame, e: GameEvent, n: (id: string | null) => string): [
   }
   if (e.kind !== 'nim') return null;
   const x = e.ev;
-  if (x.type !== 'take') return formatLine(x, n, g.lastWins ? noMoveOut : (name) => `${name} took the last coin and is out ❌`);
+  if (x.type !== 'take') return formatLine(x, n, g.lastWins ? lastCoinWins : (name) => `${name} took the last coin and is out ❌`);
   return ['play', `${n(x.playerId)} took ${x.count} from pile ${x.pile + 1}`];
 }
 

@@ -1258,6 +1258,7 @@ export class Room {
   }
 
   /** seated right now: in the game's order once it's on, otherwise not watching */
+  // a partner on a shared seat too (seatOf gives their seat), e.g. for the remove vote
   private seatedNow(m: Member): boolean {
     return this.table ? this.table.order.includes(this.seatOf(m.id)) : !m.watching;
   }

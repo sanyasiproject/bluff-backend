@@ -47,7 +47,10 @@ import { ReplayRecorder } from '../replay.js';
 import { Room } from '../rooms.js';
 import { Codec, type ClassSpec } from './codec.js';
 import { chessHistory, dartsSaved, plain } from './specs.js';
+import { MindDuel } from '../games/mindkit/duel.js';
 
+/** a pile game: field by field, then MindDuel.revive */
+const mind = (name: string, ctor: ClassSpec['ctor']): ClassSpec => ({ name, ctor, revive: (o) => MindDuel.revive(o as unknown as MindDuel) });
 
 export const ROOM_CLASSES: ClassSpec[] = [
   plain('Room', Room),
@@ -81,11 +84,12 @@ export const ROOM_CLASSES: ClassSpec[] = [
   plain('AnkGame', AnkGame),
   plain('TapuGame', TapuGame),
   plain('SprintGame', SprintGame),
-  plain('NimGame', NimGame),
-  plain('WythoffGame', WythoffGame),
-  plain('FibNimGame', FibNimGame),
-  plain('GrundyGame', GrundyGame),
-  plain('StaircaseGame', StaircaseGame),
+  // a knockout saved before round winners plays on with none
+  mind('NimGame', NimGame),
+  mind('WythoffGame', WythoffGame),
+  mind('FibNimGame', FibNimGame),
+  mind('GrundyGame', GrundyGame),
+  mind('StaircaseGame', StaircaseGame),
   plain('CoinRowGame', CoinRowGame),
   plain('StoneRowGame', StoneRowGame),
   plain('ChompGame', ChompGame),

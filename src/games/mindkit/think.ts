@@ -30,6 +30,9 @@ const lostAt = <P, M>(r: MindRules<P, M>, q: P) => r.done(q) && r.lost(q) === fa
 /** the best move: one that leaves a lost position; from a lost position, one that keeps the game long and hard */
 export function perfect<P, M>(r: MindRules<P, M>, p: P, rand: () => number): M {
   const ms = r.moves(p);
+  // the last move itself first (knockout: it wins the round now)
+  const now = ms.filter((m) => wonAt(r, r.play(p, m)));
+  if (now.length > 0) return pick(now, rand);
   const wins: M[] = [];
   let unknown = false;
   for (const m of ms) {

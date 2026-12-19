@@ -3319,13 +3319,15 @@ export const VOTE_ERROR_TEXT = {
 } as const;
 
 /** may I start a remove vote on targetId (the server checks again): I'm seated and not the host, the target is another person, none running; the host only with minPeople+ seated people */
-export function canStartRemoveVote(view: Pick<RoomView, 'meId' | 'hostId' | 'players' | 'watchers' | 'vote'>, targetId: string): boolean {
+export function canStartRemoveVote(view: Pick<RoomView, 'meId' | 'hostId' | 'players' | 'watchers' | 'vote' | 'mates'>, targetId: string): boolean {
   if (view.vote || targetId === view.meId || view.meId === view.hostId) return false;
   const seated = view.players.filter((p) => !p.bot);
-  if (!seated.some((p) => p.id === view.meId)) return false;
-  const target = view.players.find((p) => p.id === targetId) ?? view.watchers.find((w) => w.id === targetId);
+  // a partner on a shared seat (in mates, not players) counts as seated too
+  const mates = view.mates ?? [];
+  if (!seated.some((p) => p.id === view.meId) && !mates.some((m) => m.id === view.meId)) return false;
+  const target = view.players.find((p) => p.id === targetId) ?? mates.find((m) => m.id === targetId) ?? view.watchers.find((w) => w.id === targetId);
   if (!target || ('bot' in target && target.bot)) return false;
-  return targetId !== view.hostId || seated.length >= REMOVE_VOTE.minPeople;
+  return targetId !== view.hostId || seated.length + mates.length >= REMOVE_VOTE.minPeople;
 }
 
 /** saved room settings per account: at most PRESETS_PER_GAME per game, names up to PRESET_NAME_MAX characters */
@@ -3919,7 +3921,8 @@ export const GAME_CATALOG: readonly GameInfo[] = [
   { kind: 'domineering', name: 'Domineering', emoji: '🟦', tagline: 'You lay dominoes down, they lay them across. Last to fit wins', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#37474f', '#ff7043'],
     options: [
       { id: 'size', label: 'Board', default: 7, choices: [{ value: 6, label: '6 × 6' }, { value: 7, label: '7 × 7' }, { value: 8, label: '8 × 8' }] },
-      { id: 'role', label: 'Host lays', default: 'random', choices: [{ value: 'random', label: 'Random' }, { value: 'down', label: 'Down', hint: 'Down moves first' }, { value: 'across', label: 'Across' }] },
+      { id: 'role', label: 'Host lays', default: 'random', when: { id: 'lay', value: 'own' }, choices: [{ value: 'random', label: 'Random' }, { value: 'down', label: 'Down', hint: 'Down moves first' }, { value: 'across', label: 'Across' }] },
+      { id: 'lay', label: 'Directions', default: 'own', choices: [{ value: 'own', label: 'Own way', hint: 'One side down ↕, the other across ↔' }, { value: 'both', label: 'Both ways', hint: 'Everyone may lay down or across' }] },
       { id: 'pieces', label: 'Pieces', default: 'dominoes', choices: [{ value: 'dominoes', label: 'Dominoes', hint: 'Only your 1 × 2 domino' }, { value: 'corners', label: '+ L corners', hint: 'Or lay a 3-square L, any way round' }] },
     ] },
   { kind: 'ludo', name: 'Ludo', emoji: '🎲', tagline: 'Roll, race and knock gotis home', category: 'board', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#ff8a3d', '#c2185b'],
@@ -6881,16 +6884,20 @@ export interface MindLast {
  * How the 2-player mind games (Nim, Wythoff, Fibonacci Nim, Grundy Split, Staircase Nim, Domineering) seat more players.
  * duel: 2 players, as always. teams: 4 players with 2v2 on, seats 0 & 2 against 1 & 3; turns alternate the teams, so the
  * game stays two-sided; the side that can't move (misère Nim: whose player takes the last coin) loses. knockout: 3-4 players
- * without teams (pile games only; Domineering needs 2, or 4 in 2v2): whoever is left with no move (misère Nim: takes the
- * last coin) is out, the rest get a fresh deal with the same options and play on; the last one in wins.
+ * without teams (pile games only): whoever makes the LAST MOVE of a round (takes the last coin, makes the last split) wins
+ * that round and finishes in the best place still open (1st, then 2nd ...); the rest get a fresh deal with the same options
+ * and play on; the one left at the end finishes last. Misère Nim (last coin loses) instead knocks out whoever takes the
+ * last coin, in the worst place still open, and the last one in wins.
  */
 export type MindFormat = 'duel' | 'teams' | 'knockout';
 export interface MindSides {
   format: MindFormat;
   /** teams: the partners, [seats 0 & 2, seats 1 & 3]; otherwise null */
   teams: [string[], string[]] | null;
-  /** players no longer playing (knocked out or left), first out first */
+  /** players no longer playing, first first: knockout round winners who finished (or misère players knocked out) and anyone who left; `places` tells which */
   out: string[];
+  /** players who left the game (they are in `out` too) */
+  left: string[];
   /** knockout: deal number, 1 at the start and +1 each time someone is knocked out; 1 in the other formats */
   round: number;
   /** who won: the last one in, or both partners of the winning team (empty until the end) */
@@ -7043,6 +7050,8 @@ export interface DomineeringView extends MindSides {
   roles: Record<string, 'down' | 'across'>;
   /** 'dominoes': only your own 1x2; 'corners': or an L corner, any way round */
   pieces: 'dominoes' | 'corners';
+  /** 'own': each side lays its own way (roles); 'both': everyone may lay a domino down or across */
+  lay: 'own' | 'both';
   /** every laid piece in order (draw from this, not from cells: corners make cells ambiguous) */
   laid: DomineeringPiece[];
   /** pieces each player could still lay right now (dominoes plus corners when on) */
@@ -7053,7 +7062,8 @@ export interface DomineeringView extends MindSides {
   winner: string | null;
   places: Record<string, number>;
 }
-export type DomineeringMoveInput = { type: 'place'; cell: number } | { type: 'corner'; cell: number; corner: DomineeringCorner };
+/** place: dir is required when lay is 'both' (otherwise the mover's own way is used) */
+export type DomineeringMoveInput = { type: 'place'; cell: number; dir?: 'down' | 'across' } | { type: 'corner'; cell: number; corner: DomineeringCorner };
 
 // ─── Aaina Mahal (mirror palace) ─────────────────────────────────────────────────────
 

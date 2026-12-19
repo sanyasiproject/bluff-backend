@@ -16,7 +16,7 @@ function describe(g: GrundyGame, e: GameEvent, n: (id: string | null) => string)
   if (e.kind === 'gameOver') return overLine(g, n, (w, l) => `${l} has no split left. ${w} wins 🎉`, (a, b, l) => `${l} has no split left. ${a} and ${b} win 🎉`);
   if (e.kind !== 'grundy') return null;
   const x = e.ev;
-  if (x.type !== 'split') return formatLine(x, n, (name) => `${name} has no split left and is out ❌`);
+  if (x.type !== 'split') return formatLine(x, n, (name, round) => `${name} makes the last split and wins round ${round} 🏆`);
   return ['play', `${n(x.playerId)} split ${x.a + x.b} into ${x.a} and ${x.b}`];
 }
 

@@ -32,7 +32,8 @@ export interface MindKit {
   canMove(g: MindDuel): boolean;
   /** normal play: the last mover wins; misère: the last mover loses */
   moverWins: boolean;
-  outLine(n: string): string;
+  /** knockout: the last mover wins round r (misère: goes out) */
+  outLine(n: string, r: number): string;
   /** teams end, both partners still in (l: who had no move or took the last coin) */
   pairLine(a: string, b: string, l: string): string;
   /** teams end with one partner left (the duel line) */
@@ -40,7 +41,7 @@ export interface MindKit {
 }
 
 const any = <G extends MindDuel>(m: GameModule<G>) => m as unknown as GameModule<MindDuel>;
-const noMove = (n: string) => `${n} has no move left and is out ❌`;
+const lastCoin = (n: string, r: number) => `${n} takes the last coin and wins round ${r} 🏆`;
 
 export const KITS: MindKit[] = [
   {
@@ -49,7 +50,7 @@ export const KITS: MindKit[] = [
     near: (g, k) => (g as NimGame).piles.splice(0, 3, k, 0, 0),
     step: () => ({ type: 'take', pile: 0, count: 1 }),
     canMove: (g) => (g as NimGame).piles.some((n) => n > 0),
-    outLine: noMove,
+    outLine: lastCoin,
     pairLine: (a, b) => `${a} and ${b} take the last coin and win 🎉`,
     soloLine: (w) => `${w} takes the last coin and wins 🎉`,
   },
@@ -72,7 +73,7 @@ export const KITS: MindKit[] = [
     },
     step: () => ({ type: 'take', from: 'a', count: 1 }),
     canMove: (g) => (g as WythoffGame).piles.some((n) => n > 0),
-    outLine: noMove,
+    outLine: lastCoin,
     pairLine: (a, b) => `${a} and ${b} take the last coin and win 🎉`,
     soloLine: (w) => `${w} takes the last coin and wins 🎉`,
   },
@@ -85,7 +86,7 @@ export const KITS: MindKit[] = [
     },
     step: () => ({ type: 'take', count: 1 }),
     canMove: (g) => (g as FibNimGame).coins > 0 && (g as FibNimGame).maxTake() > 0,
-    outLine: noMove,
+    outLine: lastCoin,
     pairLine: (a, b) => `${a} and ${b} take the last coin and win 🎉`,
     soloLine: (w) => `${w} takes the last coin and wins 🎉`,
   },
@@ -95,7 +96,7 @@ export const KITS: MindKit[] = [
     near: (g, k) => (g as GrundyGame).piles.splice(0, (g as GrundyGame).piles.length, ...Array<number>(k).fill(3)),
     step: (g) => ({ type: 'split', pile: (g as GrundyGame).piles.indexOf(3), take: 1 }),
     canMove: (g) => (g as GrundyGame).canSplit(),
-    outLine: (n) => `${n} has no split left and is out ❌`,
+    outLine: (n, r) => `${n} makes the last split and wins round ${r} 🏆`,
     pairLine: (a, b, l) => `${l} has no split left. ${a} and ${b} win 🎉`,
     soloLine: (w, l) => `${l} has no split left. ${w} wins 🎉`,
   },
@@ -105,7 +106,7 @@ export const KITS: MindKit[] = [
     near: (g, k) => (g as StaircaseGame).steps.splice(0, 4, k, 0, 0, 0),
     step: () => ({ type: 'move', step: 1, count: 1 }),
     canMove: (g) => (g as StaircaseGame).steps.some((n) => n > 0),
-    outLine: noMove,
+    outLine: (n, r) => `${n} makes the last move and wins round ${r} 🏆`,
     pairLine: (a, b) => `Every coin is down. ${a} and ${b} made the last move and win 🎉`,
     soloLine: (w) => `Every coin is down. ${w} made the last move and wins 🎉`,
   },

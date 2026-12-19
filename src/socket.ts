@@ -1274,6 +1274,7 @@ export function registerHandlers(
     });
 
     // a seated player starts a vote to remove someone; their own yes counts
+    // (a partner on a shared seat counts as seated)
     on('room:voteRemove', (p) => {
       const { room, member } = current();
       // the host's answer window scales with the vote's (tests run short votes)

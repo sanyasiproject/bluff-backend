@@ -2,7 +2,7 @@ import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, DomineeringEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { domineeringCornerCells, gameOpt, type Card, type DomineeringCorner, type DomineeringPiece, type DomineeringView, type GameConfig, type MindFormat } from '../../types.js';
-import { domCornerFits, domCorners, domFits, domPartner, domPieces, domPlaces, domSize, type DomDir, type DomPieces } from './core.js';
+import { domCornerFits, domCorners, domFits, domPartner, domPieces, domPlaces, domSize, type DomDir, type DomLay, type DomPieces } from './core.js';
 
 /** Domineering's per-account counters (stats.perGame.domineering) */
 export type DomineeringTally = { dominoes: number };
@@ -19,6 +19,7 @@ const ev = (e: DomineeringEvent): GameEvent => ({ kind: 'domineering', ev: e });
 
 /** Domineering: one player lays dominoes down, the other across; down moves first; whoever can't lay one on their turn loses (2 vs 2: per team) */
 // pieces 'corners': either side may lay an L corner (3 squares of a 2x2 box) instead; stuck = neither fits
+// lay 'both': everyone may lay a domino down or across (the roles still pick who moves first)
 export class DomineeringGame implements TableGame<Card> {
   readonly hands = new Map<string, Card[]>();
   readonly stats = new Map<string, PlayerStats>();
@@ -41,6 +42,8 @@ export class DomineeringGame implements TableGame<Card> {
   readonly cells: number[];
   /** 'corners': L corners may be laid too */
   readonly pieces: DomPieces;
+  /** 'both': every player may lay down or across */
+  readonly lay: DomLay;
   /** every laid piece in laying order (the apps draw from this) */
   readonly laid: DomineeringPiece[] = [];
   /** who lays down (and moves first); 2 vs 2: their team lays down */
@@ -77,6 +80,7 @@ export class DomineeringGame implements TableGame<Card> {
     this.size = domSize(gameOpt<number>(config, 'size'));
     this.cells = new Array<number>(this.size * this.size).fill(-1);
     this.pieces = domPieces(gameOpt<string>(config, 'pieces'));
+    this.lay = gameOpt<string>(config, 'lay') === 'both' ? 'both' : 'own';
     // 2 vs 2: seat 0 or 1, so a random team lays down
     const first = rand(2);
     this.down = order[first];
@@ -87,6 +91,8 @@ export class DomineeringGame implements TableGame<Card> {
 
   /** a game saved before L corners: plain dominoes, laid rebuilt from the board (in board order) */
   static revive(g: DomineeringGame): void {
+    // a game saved before both ways: everyone lays their own way
+    if (g.lay === undefined) Object.assign(g, { lay: 'own' });
     if (g.pieces !== undefined) return;
     const laid: DomineeringPiece[] = [];
     const seen = new Set<number>();
@@ -180,8 +186,10 @@ export class DomineeringGame implements TableGame<Card> {
   }
 
   /** every piece this player could lay now: their dominoes, plus corners when on */
+  // both ways: dominoes down and across
   optionsOf(id: string): number {
-    return this.placesOf(id).length + this.cornersOpen().length;
+    const dominoes = this.lay === 'both' ? domPlaces(this.cells, this.size, 'down').length + domPlaces(this.cells, this.size, 'across').length : this.placesOf(id).length;
+    return dominoes + this.cornersOpen().length;
   }
 
   // who moves after id: the other player, or (2 vs 2) the next seat's player (its partner once it is gone)
@@ -192,14 +200,17 @@ export class DomineeringGame implements TableGame<Card> {
     return { id: this.isOut(p) ? this.order[(seat + 2) % 4] : p, seat };
   }
 
-  place(id: string, cell: number, auto = false): GameEvent[] {
+  /** way: needed when both ways are on; otherwise it may only be the player's own way */
+  place(id: string, cell: number, auto = false, way?: DomDir): GameEvent[] {
     if (this.over) throw new GameError('The game is over');
     if (!this.order.includes(id) || this.isOut(id)) throw new GameError("You're not playing this game");
     if (this.turnId !== id) throw new GameError('Not your turn');
-    const dir = this.dirOf(id);
+    if (this.lay === 'both' && !way) throw new GameError('Pick down or across');
+    if (this.lay === 'own' && way && way !== this.dirOf(id)) throw new GameError(`You lay ${way === 'down' ? 'across' : 'down'} in this game`);
+    const dir = way ?? this.dirOf(id);
     if (!domFits(this.cells, this.size, cell, dir)) throw new GameError(dir === 'down' ? 'No room for a domino down there' : 'No room for a domino across there');
     (this.stats.get(id)!.tallies as DomineeringTally).dominoes++;
-    return this.lay(id, [cell, domPartner(cell, this.size, dir)], cell, null, auto);
+    return this.layPiece(id, [cell, domPartner(cell, this.size, dir)], cell, dir, null, auto);
   }
 
   /** an L corner: the 2x2 box's top-left square and the square of it left empty */
@@ -209,12 +220,12 @@ export class DomineeringGame implements TableGame<Card> {
     if (this.turnId !== id) throw new GameError('Not your turn');
     if (this.pieces !== 'corners') throw new GameError('Corners are off in this game');
     if (!domCornerFits(this.cells, this.size, cell, corner)) throw new GameError("That corner doesn't fit there");
-    return this.lay(id, domineeringCornerCells(this.size, cell, corner)!, cell, corner, auto);
+    return this.layPiece(id, domineeringCornerCells(this.size, cell, corner)!, cell, this.dirOf(id), corner, auto);
   }
 
   // covers the squares, then the turn moves on (or the next player is stuck)
-  private lay(id: string, squares: number[], cell: number, corner: DomineeringCorner | null, auto: boolean): GameEvent[] {
-    const dir = this.dirOf(id);
+  // dir: the domino's way (a corner: the player's own way, as before)
+  private layPiece(id: string, squares: number[], cell: number, dir: DomDir, corner: DomineeringCorner | null, auto: boolean): GameEvent[] {
     const s = this.order.indexOf(id);
     for (const i of squares) this.cells[i] = s;
     this.laid.push({ seat: s, cells: [...squares] });
@@ -327,6 +338,7 @@ export class DomineeringGame implements TableGame<Card> {
       cells: [...this.cells],
       roles: this.roles(),
       pieces: this.pieces,
+      lay: this.lay,
       laid: this.laid.map((p) => ({ seat: p.seat, cells: [...p.cells] })),
       options: per((id) => this.optionsOf(id)),
       last: this.last ? { ...this.last } : null,
@@ -336,6 +348,8 @@ export class DomineeringGame implements TableGame<Card> {
       format: this.format,
       teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
       out: [...this.out],
+      // everyone out left or was removed
+      left: [...this.out],
       round: 1,
       winnerIds: this.winners(),
     };

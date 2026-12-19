@@ -573,11 +573,11 @@ handshake; a game won't start while a seated person's app lacks it ("must update
 Small game-theory games with no luck after the deal. The two-sided pile games (`nim`, `wythoff`, `fibnim`, `grundy`,
 `staircase`) share `src/games/mindkit/` (`duel.ts`: `MindDuel` seats, turns, the formats, winner, leave = forfeit; `kit.ts`:
 payload parsing, lines, the knockout hold (`MIND_DEAL_MS`, 1.5 s) and the start check; `think.ts`: the shared Normal / Hard /
-Expert bot). Random first player; on Play again the loser starts (2 vs 2: one of the losing pair; knockout: the first out).
+Expert bot). Random first player; on Play again the loser starts (2 vs 2: one of the losing pair; knockout: the last place).
 
-**Formats** (the five pile games and Domineering; every view carries `MindSides`: `format`, `teams`, `out`, `round`,
-`winnerIds`; `winnerIds` is the result, `winner` its first id; `seats` always lists everyone in seat order; in the pile
-games an out player gets their place in `places` at once, knockout below everyone still in, a 2v2 leaver 2nd):
+**Formats** (the five pile games and Domineering; every view carries `MindSides`: `format`, `teams`, `out`, `left`
+(those in `out` who left or were removed), `round`, `winnerIds`; `winnerIds` is the result, `winner` its first id; `seats`
+always lists everyone in seat order; in the pile games an out player gets their place in `places` at once, a 2v2 leaver 2nd):
 
 - `duel`: 2 players, as described per game below.
 - `teams` (4 players with `config.teams`; seats in slot order A1, B1, A2, B2, `teams` = [[seat 0, seat 2], [seat 1, seat 3]]):
@@ -586,15 +586,24 @@ games an out player gets their place in `places` at once, knockout below everyon
   places: winners 1, everyone else 2. A leaver goes into `out` and their partner plays their seat's turns too (`left`
   event: "A left. B plays on for the team"); both partners gone: the other team wins (a kick that empties a team stops the
   game). With 2v2 on and not 4 players the start is refused ("Teams need exactly 4 players", as the room does).
-- `knockout` (3–4 players without teams; pile games only): whoever has no move at their turn (misère Nim: whoever takes the
-  last coin; Grundy: no split left) is out (`out` event, appended to `out`, placed below everyone still in). With 2+ left,
-  `turnId` is null and the finished position stays for `MIND_DEAL_MS` (the module's `auto()`), then a fresh deal with the
-  same options (`deal` event, `round` + 1); the player after the one who went out (seat order, skipping out players) starts.
-  The last one in wins (`winnerIds` [id], place 1). A leaver goes into `out` too (their turn passes on); one left wins. If
-  only bots are left in, the game closes: those still in share 1st, the out players keep their places below.
-- Lines: out `X has no move left and is out ❌` (Grundy `X has no split left and is out ❌`, misère Nim `X took the last
-  coin and is out ❌`), `Round N: a fresh deal for the last K`, `X is the last one in and wins 🎉`; teams end lines keep the
+- `knockout` (3–4 players without teams; pile games only): whoever makes the LAST MOVE of a round (takes the last coin;
+  Grundy: the last split; Staircase: the last move) wins that round and finishes in the best place still open (1st, then
+  2nd ...; `MindDuel.top`); they leave play (`out` event, appended to `out`, place set at once). Misère Nim keeps the loser
+  rule: whoever takes the last coin is out in the worst place still open and the last one in wins. With 2+ left, `turnId`
+  is null and the finished position stays for `MIND_DEAL_MS` (the module's `auto()`), then a fresh deal with the same
+  options (`deal` event, `round` + 1); the player after the one who left play (seat order, skipping out players) starts.
+  When one is left after round winners, they finish last and the game ends (`winnerIds` [the round-1 winner], every place
+  set); misère: the last one in wins. A leaver goes into `out` and `left` and takes the worst place still open (their turn
+  passes on); if one is left in play they take the best place still open and the game ends (`Game over. X wins 🎉`, X the
+  1st). A kick that leaves one stops the game unless a round winner is already placed (then it ends with places). If only
+  bots are left in, the game closes: a round winner keeps 1st (`winners()`), those still in share the best place open, the
+  others keep theirs. A round winner counts for `Room.firstPlaced` (Stop is then the stopper's own forfeit).
+- Lines: round win `X takes the last coin and wins round N 🏆` (Grundy `X makes the last split and wins round N 🏆`,
+  Staircase `X makes the last move and wins round N 🏆`), `Round N: a fresh deal for the last K`, end `Game over. X finishes
+  last`; misère Nim `X took the last coin and is out ❌` and `X is the last one in and wins 🎉`; teams end lines keep the
   duel's first sentence and name both winners (`A has no split left. B and C win 🎉`, `B and C take the last coin and win 🎉`).
+  Bots take a last move that ends the round at once before any other theory move (`perfect` in `think.ts`).
+  A knockout saved before round winners revives with none (`MindDuel.revive`).
 
 - **Nim** (`config.game: 'nim'`): `opts.piles` 2–6, `opts.size` small 1–7 / medium 1–12 / big 5–20, `opts.take` 0 (any)
   or 2–5 (`NimView.maxTake`), `opts.last` wins / loses (misère). Expert: XOR of pile values (pile mod take + 1); misère by
@@ -627,8 +636,18 @@ games an out player gets their place in `places` at once, knockout below everyon
   `DOM_CORNER + cell × 4 + corner`); with ~250 moves on an open 8 × 8, Expert still stops at ~150 ms, Hard < 50 ms.
   Simulated with corners: Hard beats Normal ~98%, Expert beats Normal 100%, Expert beats Hard ~73%. A game saved before
   corners revives as dominoes, `laid` rebuilt from the board (`DomineeringGame.revive`).
+  `opts.lay` own (default) / both: with both, every player (2 vs 2 too) may lay a domino down or across; the move is
+  `{ type: 'place', cell, dir }` and dir is required ("Pick down or across"); with own a dir other than yours is refused
+  ("You lay across in this game"). Roles still pick who moves first and are still sent; corners work as before; whoever
+  (whichever team) can lay nothing either way loses. View `lay`; `options` counts both ways. The game is then impartial:
+  bots search both ways (`DOM_ACROSS + cell` codes an across domino), solve empty regions of up to 12 squares exactly by
+  Grundy values (`cram.ts`, cached by shape, a per-decision budget `DOM_SOLVE`), and on 6 × 6 / 8 × 8 Expert copies the
+  other's move turned half round when that wins for sure (`mirrorMove`). Expert ~150 ms, Hard < 60 ms. Simulated both
+  ways (30 games each, both seats): Hard and Expert beat Normal 30/30, Expert beats Hard 30/30 (27/30 with corners).
+  A game saved before both ways revives laying its own way.
 - Leaving: 2 players → the other wins; with 3–4 the leaver is out (placed below everyone still in) and one left wins
   (2 vs 2: see Formats). A kick that leaves one player stops the game.
+  Knockout: the leaver takes the worst place still open; one left in play takes the best place open (see Formats).
 
 ### Aaina Mahal (`config.game: 'aaina'`, `src/games/aaina/`)
 
@@ -689,6 +708,8 @@ i.e. not Ank, Bomb, Fruit, Spikes, Sprint, Word Hunt), never with 2v2 teams on, 
   game. Ravi plays on"; the seat id stays); the leaver is saved as a loser who pays (never a winner), a removed partner
   (kick, admin, vote kick) as removed (pays nothing). The last person of a seat leaving is the usual leave or forfeit.
   A seat is offline (SeatGuard) only when everyone playing it is; Stop on a strict table gives up the seat.
+- **Remove vote**: a partner counts as seated (`Room.seatedNow` by `seatOf`): they may start a vote and vote like the seat's
+  owner, and anyone else in the game (a partner too) may be the target; the app's `canStartRemoveVote` reads `RoomView.mates`.
 - **Results**: one saved player per person of each seat (never a bot partner) with the seat's place and result, and
   `side` (the seat's index) so partners are never counted as each other's rivals. Everyone pays the stake; the winners
   split the pot (both partners); stats, missions, league and pass XP count for both. Chess with a shared seat is unrated.
@@ -872,7 +893,7 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 | `room:create` | `{ name }` → `{ code, token }` (name ignored when logged in; a guest name with a blocked word: `BLOCKED_NAME_TEXT`, also on `room:join`) |
 | `room:join` | `{ code, name, watch?, pin? }` → `{ code, token }`, or `{ code, pending: true }` once a game has started (waits for the host). `watch`: join the lobby as a watcher. A locked room needs `pin` (`PIN_TEXT`: "This room needs a PIN", "Wrong PIN"; 5 wrong PINs from one network lock it out for 10 minutes). Someone voted out of the room waits 10 minutes |
 | `room:pin` | `{ pin: '1234' \| null }` (host only): lock the room with a 4-digit PIN, change it, or unlock it. Only the host's `RoomView.pin` carries it; everyone sees `locked`. `room:rejoin` never needs it |
-| `room:voteRemove` | `{ target }`: a seated person who isn't the host (`VOTE_ERROR_TEXT.hostStarts`; watchers `.watcher`) against another person, seated or watching, never a bot; the host as target only with 3+ seated people (`.hostTwo`, so never 1v1). A 30 s vote with the starter's yes; one per room, the same target waits 2 minutes after a failed or declined vote. `RoomView.vote` shows it (`canStartRemoveVote` is the app's check); announcements carry `vote` (`VOTE_TEXT` in English and Hindi) |
+| `room:voteRemove` | `{ target }`: a seated person (a shared seat's partner too) who isn't the host (`VOTE_ERROR_TEXT.hostStarts`; watchers `.watcher`) against another person, seated or watching, never a bot; the host as target only with 3+ seated people (`.hostTwo`, so never 1v1). A 30 s vote with the starter's yes; one per room, the same target waits 2 minutes after a failed or declined vote. `RoomView.vote` shows it (`canStartRemoveVote` is the app's check); announcements carry `vote` (`VOTE_TEXT` in English and Hindi) |
 | `room:vote` | `{ yes }`: voters are seated, connected people, never watchers (`.watcherVote`), bots or the target, and not the host unless the host is the target; recounted live. Any no fails it at once. Everyone yes: a non-host target waits for the host (`awaitingHost`, 30 s, `VOTE_TEXT.approve`); the host as target is removed at once and the host role moves on (`👑 name is the host now`). Removed: `room:kicked` `{ code, vote: true, banMin: 10, forfeit? }`, kept out 10 minutes; mid-game on casual tables a forfeit like leaving (`forfeit.reason` `removed`), on staked, ranked and rated chess tables a kick (nothing paid) |
 | `room:voteApprove` | `{ yes }` (host only, while `vote.awaitingHost`; else `VOTE_ERROR_TEXT.notWaiting`): yes removes the target as above, no (or no answer in 30 s) keeps them (`VOTE_TEXT.declined`). A new host is asked if the host left |
 | `room:watchTalk` | `{ on: boolean }` (host only, any phase): watchers may (on, the default) or may not use `room:say`, `chat:send`, `chat:throw` and `voice:live` (`WATCH_TALK_TEXT.refused`); off drops watchers from live voice at once. `RoomView.watchTalk`; room note `WATCH_TALK_TEXT.on` / `.off` |

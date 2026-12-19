@@ -43,14 +43,19 @@ export abstract class MindDuel implements TableGame<Card> {
   winnerIds: string[] = [];
   end: MindEnd | null = null;
   /** who the end line names as beaten: no move left, or took the last coin (misère) */
+  // knockout (last move wins): the one left at the end, who finishes last
   loser: string | null = null;
   /** no longer playing (knocked out, left or kicked), first out first */
+  // knockout: round winners are in it too (top)
   readonly out: string[] = [];
+  /** knockout (last move wins): the round winners, 1st first */
+  readonly top: string[] = [];
   /** knockout: the deal number */
   round = 1;
   /** teams: the seat whose turn it is (a partner plays the turns of a seat that left) */
   seat = 0;
   /** knockout: who just went out; a fresh deal follows after the hold (turnId null meanwhile) */
+  // or who just won the round
   pending: string | null = null;
 
   constructor(
@@ -68,6 +73,11 @@ export abstract class MindDuel implements TableGame<Card> {
     this.seat = rand(order.length);
     this.starter = order[this.seat];
     this.turnId = this.starter;
+  }
+
+  /** a game saved before round winners: none yet (its out players keep the places below) */
+  static revive(g: MindDuel): void {
+    if (!Array.isArray(g.top)) Object.assign(g, { top: [] });
   }
 
   /** a fresh position from the options (the start, and knockout's next rounds) */
@@ -159,7 +169,10 @@ export abstract class MindDuel implements TableGame<Card> {
       this.loser = moverWins ? this.other(id) : id;
       return this.finish(moverWins ? id : this.other(id));
     }
+    // knockout: the last mover wins the round
+    if (this.format === 'knockout' && moverWins) return this.roundWon(id);
     // the player to move now has no move, or the mover took the last coin
+    // (knockout: only misère's mover now)
     const lost = moverWins ? this.turnId! : id;
     this.loser = lost;
     if (this.format === 'teams') return this.teamWins(1 - this.teamOf(lost), 'play');
@@ -181,15 +194,22 @@ export abstract class MindDuel implements TableGame<Card> {
     return this.stop();
   }
 
+  // knockout, last move wins: the mover takes the best place open, then as a misère out
+  private roundWon(id: string): GameEvent[] {
+    this.top.push(id);
+    return this.knockOut(id);
+  }
+
   // knockout: out below everyone still in; the last one in wins, else a fresh deal after the hold
+  // last move wins: the first round winner wins and the one left finishes last
   private knockOut(id: string): GameEvent[] {
     this.out.push(id);
     this.stepSeq++;
     const events = [this.wrap({ type: 'out', playerId: id, round: this.round })];
     const still = this.still();
     if (still.length === 1) {
-      this.winner = still[0];
-      this.winnerIds = [still[0]];
+      if (this.top.length > 0) this.loser = still[0];
+      this.winIs(this.top[0] ?? still[0]);
       this.end = 'play';
       return [...events, ...this.stop()];
     }
@@ -240,7 +260,14 @@ export abstract class MindDuel implements TableGame<Card> {
   close(): GameEvent[] {
     if (this.over) return [];
     this.closed = true;
+    // knockout: a round winner keeps the win
+    if (this.top.length > 0) this.winIs(this.top[0]);
     return this.stop();
+  }
+
+  private winIs(id: string): void {
+    this.winner = id;
+    this.winnerIds = [id];
   }
 
   // a kick leaves no fair winner; a walk-out hands the game to the other
@@ -249,10 +276,11 @@ export abstract class MindDuel implements TableGame<Card> {
     if (this.format === 'teams') return this.dropTeam(id, left);
     const still = this.still();
     if (this.format === 'duel' || still.length <= 1) {
-      this.aborted = !left || still.length === 0;
+      // knockout with a round winner: the one left takes the best place open, the round winner keeps the win
+      const placed = this.top.length > 0 && still.length === 1;
+      this.aborted = !placed && (!left || still.length === 0);
       if (!this.aborted) {
-        this.winner = still[0];
-        this.winnerIds = [still[0]];
+        this.winIs(this.top[0] ?? still[0]);
         this.end = 'left';
       }
       return this.stop();
@@ -276,7 +304,8 @@ export abstract class MindDuel implements TableGame<Card> {
   }
 
   winners(): string[] {
-    if (this.aborted || !this.over || this.closed || !this.winner) return [];
+    // closed: only a knockout round winner (set by close) still wins
+    if (this.aborted || !this.over || !this.winner) return [];
     return [...this.winnerIds];
   }
 
@@ -288,6 +317,7 @@ export abstract class MindDuel implements TableGame<Card> {
   }
 
   /** duel: winner 1, loser 2; teams: winners 1, the rest 2; knockout: the last one in 1, then the later out the better */
+  // knockout, last move wins: round winners from 1st down, leavers from the bottom up
   placeOf(id: string): number | null {
     if (this.aborted || !this.order.includes(id) || this.kicked.has(id)) return null;
     // out players are placed at once: knockout below everyone still in, a 2v2 leaver 2nd
@@ -300,12 +330,14 @@ export abstract class MindDuel implements TableGame<Card> {
   }
 
   // knockout: everyone still in shares 1st (only the winner, unless closed), then out players, the later out ranking better
+  // now: round winners 1st, 2nd ... in order; the others out from the bottom (first out last); once over, those still in share the best place open
   private standings(): Record<string, number> {
     const places: Record<string, number> = {};
-    const still = this.still();
-    for (const id of still) places[id] = 1;
-    const gone = [...this.out].reverse().filter((id) => !this.kicked.has(id));
-    gone.forEach((id, i) => (places[id] = still.length + 1 + i));
+    const counted = this.order.filter((id) => !this.kicked.has(id)).length;
+    this.top.forEach((id, i) => (places[id] = i + 1));
+    const gone = this.out.filter((id) => !this.top.includes(id) && !this.kicked.has(id));
+    gone.forEach((id, i) => (places[id] = counted - i));
+    if (this.over) for (const id of this.still()) places[id] = this.top.length + 1;
     return places;
   }
 
@@ -325,6 +357,7 @@ export abstract class MindDuel implements TableGame<Card> {
       format: this.format,
       teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
       out: [...this.out],
+      left: this.out.filter((id) => this.forfeited.has(id) || this.kicked.has(id)),
       round: this.round,
       winnerIds: this.winners(),
     };

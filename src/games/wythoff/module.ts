@@ -1,6 +1,6 @@
 import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, WythoffMoveInput } from '../../types.js';
-import { autoOf, formatLine, invalid, mindCheckStart, mindCommon, noMoveOut, num, overLine, payload } from '../mindkit/kit.js';
+import { autoOf, formatLine, invalid, lastCoinWins, mindCheckStart, mindCommon, num, overLine, payload } from '../mindkit/kit.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { WythoffGame, type WythoffFrom } from './game.js';
@@ -18,7 +18,7 @@ function describe(g: WythoffGame, e: GameEvent, n: (id: string | null) => string
   if (e.kind === 'gameOver') return overLine(g, n, (w) => `${w} takes the last coin and wins 🎉`, (a, b) => `${a} and ${b} take the last coin and win 🎉`);
   if (e.kind !== 'wythoff') return null;
   const x = e.ev;
-  if (x.type !== 'take') return formatLine(x, n, noMoveOut);
+  if (x.type !== 'take') return formatLine(x, n, lastCoinWins);
   return ['play', `${n(x.playerId)} took ${x.count} from ${FROM[x.from]}`];
 }
 

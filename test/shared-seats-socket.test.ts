@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import { io as connect, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBluffServer } from '../src/server.js';
-import type { Announcement, NimView, RoomView, SeaView, SeatPeekEvent } from '../src/types.js';
+import { canStartRemoveVote, type Announcement, type NimView, type RoomView, type SeaView, type SeatPeekEvent } from '../src/types.js';
 
 type Client = { socket: Socket; state: RoomView | null; notes: Announcement[]; peeks: SeatPeekEvent[] };
 type Res = { ok: boolean; error?: string; code?: string; card?: unknown };
@@ -207,5 +207,26 @@ describe('shared seats over sockets: bots, leaving, offline', () => {
     await until(() => p0.state!.phase === 'over', 8000);
     expect(p0.state!.winnerIds).toEqual([ids[0]]);
     await until(() => p0.notes.some((n) => n.forfeit?.playerId === ids[1] && n.forfeit.reason === 'offline'));
+  }, 60_000);
+});
+
+describe('shared seats over sockets: the remove vote', () => {
+  it("a partner starts a remove vote, the other seat's partner votes, the host approves and the seat plays on", async () => {
+    const all = await started(4, 'nim', NIM);
+    const [p0, p1, p2, p3] = all;
+    const ids = all.map((c) => c.state!.meId);
+    // P2 plays P0's seat: not a players entry, but in mates
+    expect(p2.state!.mates?.map((m) => m.id)).toContain(ids[2]);
+    expect(canStartRemoveVote(p2.state!, ids[1])).toBe(true);
+    expect(await send(p2, 'room:voteRemove', { target: ids[1] })).toMatchObject({ ok: true });
+    await until(() => p3.state!.vote?.canVote === true);
+    expect(p3.state!.vote).toMatchObject({ target: ids[1], by: ids[2], yes: 1, needed: 2 });
+    expect(await send(p3, 'room:vote', { yes: true })).toMatchObject({ ok: true });
+    await until(() => p0.state!.vote?.awaitingHost === true);
+    expect(await send(p0, 'room:voteApprove', { yes: true })).toMatchObject({ ok: true });
+    await until(() => p3.state!.players[1]?.name === 'P3');
+    expect(p3.state!.phase).toBe('playing');
+    // P3 now plays the seat alone: no partner left on it
+    expect(p3.state!.mates?.map((m) => m.id)).toEqual([ids[2]]);
   }, 60_000);
 });

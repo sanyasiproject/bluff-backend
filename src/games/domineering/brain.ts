@@ -1,5 +1,6 @@
 import { mulberry32 } from '../../rand.js';
 import { domineeringCornerCells, type BotLevel, type DomineeringCorner, type DomineeringMoveInput } from '../../types.js';
+import { cramValue, type CramBudget } from './cram.js';
 import type { DomineeringGame } from './game.js';
 
 const WIN = 100_000;
@@ -15,6 +16,10 @@ const SIDE_B = Math.floor(zr() * 2 ** 26);
 
 /** a move as one number: a domino is its cell, an L corner DOM_CORNER + cell * 4 + corner (cell: its 2x2 box's top-left square) */
 export const DOM_CORNER = 64;
+/** both ways: a domino across is DOM_ACROSS + cell (a plain cell is then always down) */
+export const DOM_ACROSS = 512;
+/** both ways: a position whose regions are all solved, won or lost for the side to move */
+const EXACT = WIN / 2 + 1000;
 
 // per board size: the 3 squares of every corner (from the shared domineeringCornerCells) and the corners that stay on the board
 const cornerTables = new Map<number, { sq: Int16Array; on: number[] }>();
@@ -36,13 +41,16 @@ function cornerTable(n: number): { sq: Int16Array; on: number[] } {
 }
 
 /** the bots' play/undo board: 1 where a domino (or corner) lies; corners: L corners may be laid by either side */
+// both: every side may lay down or across (impartial: the side to move doesn't change the moves)
 export class DomBoard {
   readonly occ: Uint8Array;
   ha = 0;
   hb = 0;
   private readonly ct: { sq: Int16Array; on: number[] } | null;
+  /** both ways: new regions this decision may still solve */
+  solve: CramBudget = { left: Infinity };
 
-  constructor(readonly n: number, cells: ArrayLike<number>, public side: Side, readonly corners = false) {
+  constructor(readonly n: number, cells: ArrayLike<number>, public side: Side, readonly corners = false, readonly both = false) {
     this.ct = corners ? cornerTable(n) : null;
     this.occ = new Uint8Array(n * n);
     for (let i = 0; i < n * n; i++) {
@@ -54,14 +62,20 @@ export class DomBoard {
   }
 
   key(): number {
+    // both ways: the same board is the same position whoever moves
+    if (this.both) return this.ha * 67108864 + this.hb;
     return (this.ha ^ (this.side ? SIDE_A : 0)) * 67108864 + (this.hb ^ (this.side ? SIDE_B : 0));
   }
 
   /** cells side d could lay a domino from */
+  // both ways: every domino down (its cell) and across (DOM_ACROSS + cell), whichever side
   moves(d: Side): number[] {
     const { n, occ } = this;
     const out: number[] = [];
-    if (d === 0) {
+    if (this.both) {
+      for (let i = 0; i < n * (n - 1); i++) if (!occ[i] && !occ[i + n]) out.push(i);
+      for (let r = 0; r < n; r++) for (let c = 0, i = r * n; c < n - 1; c++, i++) if (!occ[i] && !occ[i + 1]) out.push(DOM_ACROSS + i);
+    } else if (d === 0) {
       for (let i = 0; i < n * (n - 1); i++) if (!occ[i] && !occ[i + n]) out.push(i);
     } else {
       for (let r = 0; r < n; r++) for (let c = 0, i = r * n; c < n - 1; c++, i++) if (!occ[i] && !occ[i + 1]) out.push(i);
@@ -120,7 +134,13 @@ export class DomBoard {
   }
 
   private flip(cell: number, d: Side, v: 0 | 1): void {
+    // both ways: the move says its way
+    if (cell >= DOM_ACROSS) return this.flipDomino(cell - DOM_ACROSS, 1, v);
     if (cell >= DOM_CORNER) return this.flipCorner(cell - DOM_CORNER, v);
+    this.flipDomino(cell, this.both ? 0 : d, v);
+  }
+
+  private flipDomino(cell: number, d: Side, v: 0 | 1): void {
     const p = d === 0 ? cell + this.n : cell + 1;
     this.occ[cell] = v;
     this.occ[p] = v;
@@ -149,15 +169,27 @@ export class DomBoard {
   }
 
   /** how good the board is for the side to move: safe dominoes count most, then all options */
+  // both ways: won or lost once every region is solved, else even (the search decides)
   evaluate(): number {
+    if (this.both) return this.exact() ?? 0;
     const s = this.side;
     const o = (1 - s) as Side;
     return 3 * (this.safe(s) - this.safe(o)) + (this.count(s) - this.count(o));
   }
 
+  /** both ways: +-EXACT when every empty region is small enough to solve (Grundy XOR), else null */
+  exact(): number | null {
+    const { x, open } = cramValue(this.occ, this.n, this.corners, this.solve);
+    if (open > 0) return null;
+    return x !== 0 ? EXACT : -EXACT;
+  }
+
   /** ordering score of a move: the other side's options it kills, less my own it wastes */
+  // both ways: a domino scored by its own way
   score(cell: number, d: Side): number {
+    if (cell >= DOM_ACROSS) return this.score(cell - DOM_ACROSS, 1);
     if (cell >= DOM_CORNER) return this.cornerScore(cell - DOM_CORNER, d);
+    if (this.both) d = 0;
     const { n, occ } = this;
     const free = (i: number) => i >= 0 && i < n * n && !occ[i];
     let v = 0;
@@ -207,12 +239,14 @@ interface Search {
   deadline: number;
   maxNodes: number;
   nodes: number;
+  /** the clock is read every mask + 1 nodes (both ways: nodes cost more) */
+  mask: number;
   tt: Map<number, { depth: number; value: number; flag: 0 | 1 | 2; best: number }>;
 }
 
 function tick(s: Search): void {
   s.nodes++;
-  if (s.nodes > s.maxNodes || ((s.nodes & 1023) === 0 && Date.now() > s.deadline)) throw new Timeout();
+  if (s.nodes > s.maxNodes || ((s.nodes & s.mask) === 0 && Date.now() > s.deadline)) throw new Timeout();
 }
 
 function ordered(b: DomBoard, moves: number[], first: number): number[] {
@@ -225,6 +259,13 @@ function negamax(b: DomBoard, depth: number, alpha: number, beta: number, ply: n
   const d = b.side;
   const moves = b.moves(d);
   if (moves.length === 0) return -(WIN - ply);
+  // both ways: a solved board needs no search
+  if (b.both) {
+    const e = b.exact();
+    if (e !== null) return e;
+    // unsolved: even, as evaluate() says
+    if (depth <= 0) return 0;
+  }
   if (depth <= 0) return b.evaluate();
   const key = b.key();
   const hit = s.tt.get(key);
@@ -254,7 +295,7 @@ function negamax(b: DomBoard, depth: number, alpha: number, beta: number, ply: n
 
 /** iterative deepening alpha-beta from the root; root ties broken by `rand` (a shuffle before the stable ordering); a timeout leaves `b` spoiled */
 export function searchMove(b: DomBoard, maxDepth: number, budgetMs: number, maxNodes: number, rand: () => number): number {
-  const s: Search = { deadline: Date.now() + budgetMs, maxNodes, nodes: 0, tt: new Map() };
+  const s: Search = { deadline: Date.now() + budgetMs, maxNodes, nodes: 0, mask: b.both ? 63 : 1023, tt: new Map() };
   const roots = b.moves(b.side);
   for (let i = roots.length - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
@@ -303,21 +344,48 @@ function greedy(b: DomBoard, rand: () => number): number {
 
 /** Expert's think time (ms) */
 export const DOM_EXPERT_MS = 150;
+/** both ways: new regions one decision may solve, by level (each takes ~20-40 µs the first time; then cached) */
+export const DOM_SOLVE: Record<BotLevel, number> = { normal: 300, hard: 600, expert: 2500 };
+
+/** both ways, even board: the move that makes the board point-symmetric, after which copying wins (corners: once the middle 2x2 has 2 or fewer empty squares) */
+export function mirrorMove(b: DomBoard): number | null {
+  const { n, occ } = b;
+  if (!b.both || n % 2 === 1) return null;
+  const d = b.side;
+  const mid = [(n / 2 - 1) * n + n / 2 - 1, (n / 2 - 1) * n + n / 2, (n / 2) * n + n / 2 - 1, (n / 2) * n + n / 2];
+  for (const m of b.moves(d)) {
+    b.play(m, d);
+    let same = true;
+    for (let i = 0; i < (n * n) / 2 && same; i++) same = occ[i] === occ[n * n - 1 - i];
+    const safe = !b.corners || mid.filter((i) => !occ[i]).length <= 2;
+    b.undo(m, d);
+    if (same && safe) return m;
+  }
+  return null;
+}
 
 /** Normal: half random, half one move deep; Hard: 2 plies on a node cap (deterministic, fast); Expert: iterative alpha-beta ~150 ms; the move as a cell (or DOM_CORNER code) */
 export function pickCell(b: DomBoard, level: BotLevel, rand: () => number, budgetMs = DOM_EXPERT_MS): number {
+  if (b.both) b.solve = { left: DOM_SOLVE[level] };
   const moves = b.moves(b.side);
   if (moves.length <= 1) return moves[0] ?? 0;
   if (level === 'normal') return rand() < 0.5 ? moves[Math.floor(rand() * moves.length)] : greedy(b, rand);
-  if (level === 'hard') return searchMove(b, 2, 1000, 40_000, () => 0);
+  // both ways: dearer nodes, a smaller cap
+  if (level === 'hard') return searchMove(b, 2, 1000, b.both ? 25_000 : 40_000, () => 0);
+  // both ways: Expert copies the other's move when that wins for sure
+  const twin = mirrorMove(b);
+  if (twin !== null) return twin;
   return searchMove(b, 64, budgetMs, 3_000_000, rand);
 }
 
 /** a bot's (or a timed-out person's) domino, from the board everyone sees; 2 vs 2: the team's direction (the side to move still alternates every move, so the search stays exact) */
 // with corners on, the search weighs every corner too and may lay one
+// both ways: any domino either way, sent with its dir
 export function decide(g: DomineeringGame, botId: string, level: BotLevel, rand: () => number, budgetMs?: number): DomineeringMoveInput {
-  const b = new DomBoard(g.size, g.cells, g.roles()[botId] === 'down' ? 0 : 1, g.pieces === 'corners');
+  const both = g.lay === 'both';
+  const b = new DomBoard(g.size, g.cells, g.roles()[botId] === 'down' ? 0 : 1, g.pieces === 'corners', both);
   const m = pickCell(b, level, rand, budgetMs);
-  if (m < DOM_CORNER) return { type: 'place', cell: m };
+  if (m >= DOM_ACROSS) return { type: 'place', cell: m - DOM_ACROSS, dir: 'across' };
+  if (m < DOM_CORNER) return both ? { type: 'place', cell: m, dir: 'down' } : { type: 'place', cell: m };
   return { type: 'corner', cell: (m - DOM_CORNER) >> 2, corner: ((m - DOM_CORNER) & 3) as DomineeringCorner };
 }

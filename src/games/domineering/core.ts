@@ -28,6 +28,9 @@ export const domPieces = (v: unknown): DomPieces => (v === 'corners' ? 'corners'
 
 export type DomPieces = 'dominoes' | 'corners';
 
+/** 'own': each side its own way; 'both': anyone down or across */
+export type DomLay = 'own' | 'both';
+
 /** is v one of an L corner's 4 turns (the empty square of its 2x2 box)? */
 export const isDomCorner = (v: unknown): v is DomineeringCorner => v === 0 || v === 1 || v === 2 || v === 3;
 

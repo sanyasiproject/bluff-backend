@@ -23,6 +23,7 @@ export interface RemoveVote {
 /** who sits in the room right now and who hosts it */
 export interface VoteSeats {
   /** seated people: in the lobby not watching, in a game the game's players still in the room */
+  // shared seats: a seat's partners too, so they start votes and vote like its owner
   seated: Member[];
   hostId: string;
 }
