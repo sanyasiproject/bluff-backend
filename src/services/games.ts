@@ -145,6 +145,8 @@ export class GameRecorder {
 
     // coins only move when the game really finished; a stopped game costs nobody anything
     const pot = finished ? await this.settleStake(players, record.config.stake, record) : 0;
+    // except a staked game a player ended before anyone won: every player's held stake is lost
+    if (!finished && record.stakesLost) await this.loseHeld(players, record);
     // stakes still held (a stopped game, removed players) go back
     await this.releaseHeld(record);
     if (finished) await this.settleBets(players, record.bets);
@@ -302,6 +304,15 @@ export class GameRecorder {
       w.coinChange += share;
     }
     return pot;
+  }
+
+  /** a staked game ended before anyone won: each player's held stake is taken and goes to nobody (removed players are left to releaseHeld) */
+  private async loseHeld(players: (GamePlayerDoc & { memberId: string })[], record: GameRecord): Promise<void> {
+    if (!record.gameId || !record.held) return;
+    for (const p of players) {
+      if (!p.userId || p.kicked || !Object.hasOwn(record.held, p.userId.toHexString())) continue;
+      p.coinChange -= await this.escrow.take(p.userId, record.gameId);
+    }
   }
 
   /** stakes held for this game and not paid in go back to their accounts */

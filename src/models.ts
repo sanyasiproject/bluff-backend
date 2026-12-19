@@ -166,6 +166,8 @@ export interface GameRecord {
   gameId?: string;
   /** stakes held at the start, by user id (escrow); missing: nothing was held */
   held?: Record<string, number>;
+  /** a staked game a player ended before anyone finished 1st: every held stake is lost (removed players still get theirs back) */
+  stakesLost?: boolean;
 }
 
 /** optional server features wired in by server.ts (accounts, coins, friends) */

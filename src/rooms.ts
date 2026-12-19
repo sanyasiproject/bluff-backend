@@ -713,6 +713,22 @@ export class Room {
     return (this.table?.config ?? this.config).stake > 0 || this.rankedTable || !!this.cupMatch;
   }
 
+  /** someone already finished 1st while the game runs (Bluff's first out, Ludo's first home, a settled Sadak Sprint finish) */
+  get firstPlaced(): boolean {
+    const g = this.table;
+    if (!g || g.over) return false;
+    const own = g as { firstPlaced?: () => boolean };
+    return own.firstPlaced ? own.firstPlaced() : g.order.some((id) => g.placeOf(id) === 1);
+  }
+
+  /** a staked table before anyone is 1st: Stop ends the game for everyone and every player's stake is lost (ranked Bluff and rated chess keep the rated forfeit) */
+  get stopEndsAll(): boolean {
+    const g = this.table;
+    if (this.phase !== 'playing' || !g || g.over || g.config.stake <= 0 || this.cupMatch) return false;
+    const rated = (this.plugged as (PluggedGame & { rated?: boolean }) | null)?.rated === true;
+    return !this.rankedTable && !rated && !this.firstPlaced;
+  }
+
   /** a rated table: ranked is on and the game is Bluff (Crazy 7 keeps the setting but ignores it) */
   private get rankedTable(): boolean {
     return this.config.ranked && (this.config.game ?? 'bluff') === 'bluff';
@@ -1146,6 +1162,7 @@ export class Room {
       turnId: g?.turnId ?? null,
       turnMsLeft: this.turnClock && this.turnClock.playerId === g?.turnId ? Math.max(0, this.turnClock.endsAt - Date.now()) : null,
       strict: this.strict,
+      stopEndsAll: this.stopEndsAll,
       now: Date.now(),
       roundRank: b?.roundRank ?? null,
       kismat: b?.kismat ?? null,

@@ -23,6 +23,17 @@ import { sprintModule } from './sprint/module.js';
 import { tapuModule } from './tapu/module.js';
 import { utttModule } from './uttt/module.js';
 import { wordhuntModule } from './wordhunt/module.js';
+import { nimModule } from './nim/module.js';
+import { wythoffModule } from './wythoff/module.js';
+import { fibnimModule } from './fibnim/module.js';
+import { grundyModule } from './grundy/module.js';
+import { staircaseModule } from './staircase/module.js';
+import { coinrowModule } from './coinrow/module.js';
+import { stonerowModule } from './stonerow/module.js';
+import { chompModule } from './chomp/module.js';
+import { domineeringModule } from './domineering/module.js';
+import { aainaModule } from './aaina/module.js';
+import { khazanaModule } from './khazana/module.js';
 import type { GameModule, PluggedGame } from './module.js';
 
 /** every registry game; a new game adds its folder and one line here */
@@ -52,6 +63,17 @@ export const MODULES: Record<PluggedKind, GameModule<any>> = {
   ank: ankModule,
   tapu: tapuModule,
   sprint: sprintModule,
+  nim: nimModule,
+  wythoff: wythoffModule,
+  fibnim: fibnimModule,
+  grundy: grundyModule,
+  staircase: staircaseModule,
+  coinrow: coinrowModule,
+  stonerow: stonerowModule,
+  chomp: chompModule,
+  domineering: domineeringModule,
+  aaina: aainaModule,
+  khazana: khazanaModule,
 };
 
 export const moduleOf = (kind: PluggedKind): GameModule<PluggedGame> => MODULES[kind];

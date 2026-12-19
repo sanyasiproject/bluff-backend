@@ -17,6 +17,17 @@ import { FruitGame } from '../games/fruit/game.js';
 import { GomokuGame } from '../games/gomoku/game.js';
 import { GotiGame } from '../games/goti/game.js';
 import { KancheGame } from '../games/kanche/game.js';
+import { NimGame } from '../games/nim/game.js';
+import { WythoffGame } from '../games/wythoff/game.js';
+import { FibNimGame } from '../games/fibnim/game.js';
+import { GrundyGame } from '../games/grundy/game.js';
+import { StaircaseGame } from '../games/staircase/game.js';
+import { CoinRowGame } from '../games/coinrow/game.js';
+import { StoneRowGame } from '../games/stonerow/game.js';
+import { ChompGame } from '../games/chomp/game.js';
+import { DomineeringGame } from '../games/domineering/game.js';
+import { AainaGame } from '../games/aaina/game.js';
+import { KhazanaGame } from '../games/khazana/game.js';
 import { LudoGame } from '../games/ludo/game.js';
 import { NavaGame } from '../games/nava/game.js';
 import { RastaGame } from '../games/rasta/game.js';
@@ -70,6 +81,17 @@ export const ROOM_CLASSES: ClassSpec[] = [
   plain('AnkGame', AnkGame),
   plain('TapuGame', TapuGame),
   plain('SprintGame', SprintGame),
+  plain('NimGame', NimGame),
+  plain('WythoffGame', WythoffGame),
+  plain('FibNimGame', FibNimGame),
+  plain('GrundyGame', GrundyGame),
+  plain('StaircaseGame', StaircaseGame),
+  plain('CoinRowGame', CoinRowGame),
+  plain('StoneRowGame', StoneRowGame),
+  plain('ChompGame', ChompGame),
+  plain('DomineeringGame', DomineeringGame),
+  plain('AainaGame', AainaGame),
+  plain('KhazanaGame', KhazanaGame),
   plain('Position', Position as unknown as ClassSpec['ctor']),
   plain('Board', Board),
   chessHistory,

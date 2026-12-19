@@ -41,6 +41,8 @@ export function cupGameSizes(pick: CupGamePick): number[] {
   if (!info) return [];
   if (pick.game === 'rasta') return [2, 4];
   if (pick.game === 'rmcs') return [4];
+  // Domineering has two sides: 2 players solo (4 only as 2 vs 2, which team cups play)
+  if (pick.game === 'domineering') return [2];
   if (pick.game === 'carrom') return pick.opts?.mode === 'freestyle' ? [2, 3, 4] : [2, 4];
   const out: number[] = [];
   for (let k = Math.max(2, info.minPlayers); k <= Math.min(5, info.maxPlayers); k++) out.push(k);

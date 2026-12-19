@@ -24,13 +24,13 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 
 | Reason | Where | Amount |
 |---|---|---|
-| `stake` | `StakeEscrow.hold` (at Start), `GameRecorder.settleStake` (older games without a hold) | the stake (50 to 10 lakh) of each person, held when a staked game starts; lost to a bot it is gone. A held stake that comes back (stopped game, removed player, orphan after 6 h, a start that failed) is `stake` (in) via `StakeEscrow.refund` |
+| `stake` | `StakeEscrow.hold` (at Start), `GameRecorder.settleStake` (older games without a hold) | the stake (50 to 10 lakh) of each person, held when a staked game starts; lost to a bot it is gone, and so is every player's stake when a player ends a staked game before anyone finished 1st (`GameRecord.stakesLost`, `GameRecorder.loseHeld`: the hold is never refunded, so it stays out). A held stake that comes back (stopped game, removed player, orphan after 6 h, a start that failed) is `stake` (in) via `StakeEscrow.refund` |
 | `bet` (out) | `GameRecorder.settleBets` | a lost bet; lost to a bot it is gone |
 | `shop` | `ShopService.buy` | rentals 300–6,000 (looks 1,000–5,000 a week, XP boosts 500–6,000, Coin Magnet 2,000 a week, Rank Shield 300) |
 | `gift` (out) | `UserService.giftCoins` | the same coins the friend gets |
 | `admin` (out) | `UserService.adjustCoins` | any amount, audited |
 
-Not coins: level-ups, ranked points, league, rivals and chess ratings pay none. Stopped games move nothing.
+Not coins: level-ups, ranked points, league, rivals and chess ratings pay none. Stopped games move nothing, except a staked game a player ended before anyone finished 1st: every player's held stake is lost.
 Balances never go below zero (a bet takes what is left; a stake is held in full at Start or the start is refused).
 While a staked game runs its players can't buy in the shop or gift coins (`Finish your staked game first`).
 

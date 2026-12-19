@@ -219,6 +219,11 @@ export class SprintGame implements TableGame<Card> {
     return events;
   }
 
+  /** a car already settled 1st while others still race (Room.firstPlaced): ending the race now can't void that win */
+  firstPlaced(): boolean {
+    return [...this.settled.keys()].some((id) => !this.isOut(id) && this.settledPlace(id) === 1);
+  }
+
   /** a settled car's place: 1 + the settled cars still in the race that crossed on an earlier step */
   private settledPlace(id: string): number {
     const mine = this.settled.get(id)!;

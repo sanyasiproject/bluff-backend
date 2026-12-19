@@ -120,6 +120,18 @@ describe.skipIf(!MONGO)('stake escrow', () => {
     expect(await heldOf(b.id)).toBeUndefined();
   });
 
+  it('a staked game a player ended before anyone won: every held stake is lost, a removed player gets theirs back', async () => {
+    const [a, b, c] = [await account(), await account(), await account()];
+    const gameId = newId();
+    await hold('ESC5', gameId, [a.id, b.id, c.id]);
+    const players = [seat('pa', a.id), seat('pb', b.id), seat('pc', c.id, { kicked: true })];
+    const rec: GameRecord = { ...record('ESC5', gameId, players, { [a.id]: 100, [b.id]: 100, [c.id]: 100 }, 'ended_early'), stakesLost: true };
+    const results = await store.games.save(rec);
+    expect(results.map((r) => r.change)).toEqual([-100, -100, 0]);
+    expect([await coinsOf(a.id), await coinsOf(b.id), await coinsOf(c.id)]).toEqual([900, 900, 1000]);
+    expect([await heldOf(a.id), await heldOf(b.id), await heldOf(c.id)]).toEqual([undefined, undefined, undefined]);
+  });
+
   it('a player removed mid-game gets their stake back; the winner takes only what was paid in', async () => {
     const [a, b] = [await account(), await account()];
     const gameId = newId();

@@ -171,7 +171,18 @@ export type GameEvent =
   | { kind: 'rasta'; ev: RastaEvent }
   | { kind: 'ank'; ev: AnkEvent }
   | { kind: 'tapu'; ev: TapuEvent }
-  | { kind: 'sprint'; ev: SprintEvent };
+  | { kind: 'sprint'; ev: SprintEvent }
+  | { kind: 'nim'; ev: NimEvent }
+  | { kind: 'wythoff'; ev: WythoffEvent }
+  | { kind: 'fibnim'; ev: FibNimEvent }
+  | { kind: 'grundy'; ev: GrundyEvent }
+  | { kind: 'staircase'; ev: StaircaseEvent }
+  | { kind: 'coinrow'; ev: CoinRowEvent }
+  | { kind: 'stonerow'; ev: StoneRowEvent }
+  | { kind: 'chomp'; ev: ChompEvent }
+  | { kind: 'domineering'; ev: DomineeringEvent }
+  | { kind: 'aaina'; ev: AainaEvent }
+  | { kind: 'khazana'; ev: KhazanaEvent };
 
 /** Sadak Sprint: the lights go green, a person's controls (live, coalesced into views), a finish settled (tick: the step it crossed the line), time ran out with cars still on the road */
 export type SprintEvent =
@@ -317,3 +328,27 @@ export type LudoEvent =
   | { type: 'pass'; playerId: string; roll: number; threeSixes: boolean }
   /** Master mode: nobody could move for a while, so every goti may now go home */
   | { type: 'unlock' };
+
+/** Mind games: what one move did (the announcer and the apps' animations read these) */
+/** 3-4 player formats: knockout's out (no move left, or misère's last coin) and fresh deal; a 2v2 partner who left (the other plays on) */
+export type MindFormatEvent =
+  | { type: 'out'; playerId: string; round: number }
+  | { type: 'deal'; round: number; starterId: string; players: number }
+  | { type: 'left'; playerId: string; partnerId: string };
+export type NimEvent = { type: 'take'; playerId: string; pile: number; count: number; left: number; auto: boolean } | MindFormatEvent;
+export type WythoffEvent = { type: 'take'; playerId: string; from: 'a' | 'b' | 'both'; count: number; auto: boolean } | MindFormatEvent;
+export type FibNimEvent = { type: 'take'; playerId: string; count: number; left: number; auto: boolean } | MindFormatEvent;
+export type GrundyEvent = { type: 'split'; playerId: string; pile: number; a: number; b: number; auto: boolean } | MindFormatEvent;
+export type StaircaseEvent = { type: 'move'; playerId: string; step: number; count: number; auto: boolean } | MindFormatEvent;
+export type CoinRowEvent = { type: 'take'; playerId: string; end: 'left' | 'right'; values: number[]; auto: boolean };
+export type StoneRowEvent = { type: 'take'; playerId: string; count: number; values: number[]; auto: boolean };
+export type ChompEvent = { type: 'eat'; playerId: string; row: number; col: number; eaten: number; auto: boolean } | { type: 'poison'; playerId: string; auto: boolean };
+export type DomineeringEvent =
+  | { type: 'place'; playerId: string; cell: number; dir: 'down' | 'across'; auto: boolean }
+  | { type: 'stuck'; playerId: string }
+  | { type: 'left'; playerId: string; partnerId: string };
+export type AainaEvent = { type: 'push'; playerId: string; side: 'T' | 'R' | 'B' | 'L'; index: number; tile: 0 | 1 | 2; gained: Record<string, number>; auto: boolean };
+export type KhazanaEvent =
+  | { type: 'ask'; playerId: string; of: string; cell: number; answer: 'yes' | 'no'; auto: boolean }
+  | { type: 'dig'; playerId: string; cell: number; found: boolean; stoppedBy: string | null; auto: boolean }
+  | { type: 'leak'; playerId: string; cell: number; auto: boolean };

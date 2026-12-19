@@ -568,6 +568,88 @@ handshake; a game won't start while a seated person's app lacks it ("must update
 - Counters `stats.perGame.tapu.tiles/trapped` (tiles sunk; players who went out right after your turn). Announcer:
   "Asha is stuck and out 🌊", "Ravi is the last one who can move and wins 🎉".
 
+### Mind games (`category: 'mind'`): Nim, Wythoff, Fibonacci Nim, Grundy Split, Staircase Nim, Coins in a Row, Row of Piles, Chomp, Domineering
+
+Small game-theory games with no luck after the deal. The two-sided pile games (`nim`, `wythoff`, `fibnim`, `grundy`,
+`staircase`) share `src/games/mindkit/` (`duel.ts`: `MindDuel` seats, turns, the formats, winner, leave = forfeit; `kit.ts`:
+payload parsing, lines, the knockout hold (`MIND_DEAL_MS`, 1.5 s) and the start check; `think.ts`: the shared Normal / Hard /
+Expert bot). Random first player; on Play again the loser starts (2 vs 2: one of the losing pair; knockout: the first out).
+
+**Formats** (the five pile games and Domineering; every view carries `MindSides`: `format`, `teams`, `out`, `round`,
+`winnerIds`; `winnerIds` is the result, `winner` its first id; `seats` always lists everyone in seat order; in the pile
+games an out player gets their place in `places` at once, knockout below everyone still in, a 2v2 leaver 2nd):
+
+- `duel`: 2 players, as described per game below.
+- `teams` (4 players with `config.teams`; seats in slot order A1, B1, A2, B2, `teams` = [[seat 0, seat 2], [seat 1, seat 3]]):
+  turns go seat by seat, so the teams alternate and the game stays two-sided (the bots' theory still holds). The team of
+  the player with no move (misère Nim: who takes the last coin) loses; `winnerIds` = the other team's players still in,
+  places: winners 1, everyone else 2. A leaver goes into `out` and their partner plays their seat's turns too (`left`
+  event: "A left. B plays on for the team"); both partners gone: the other team wins (a kick that empties a team stops the
+  game). With 2v2 on and not 4 players the start is refused ("Teams need exactly 4 players", as the room does).
+- `knockout` (3–4 players without teams; pile games only): whoever has no move at their turn (misère Nim: whoever takes the
+  last coin; Grundy: no split left) is out (`out` event, appended to `out`, placed below everyone still in). With 2+ left,
+  `turnId` is null and the finished position stays for `MIND_DEAL_MS` (the module's `auto()`), then a fresh deal with the
+  same options (`deal` event, `round` + 1); the player after the one who went out (seat order, skipping out players) starts.
+  The last one in wins (`winnerIds` [id], place 1). A leaver goes into `out` too (their turn passes on); one left wins. If
+  only bots are left in, the game closes: those still in share 1st, the out players keep their places below.
+- Lines: out `X has no move left and is out ❌` (Grundy `X has no split left and is out ❌`, misère Nim `X took the last
+  coin and is out ❌`), `Round N: a fresh deal for the last K`, `X is the last one in and wins 🎉`; teams end lines keep the
+  duel's first sentence and name both winners (`A has no split left. B and C win 🎉`, `B and C take the last coin and win 🎉`).
+
+- **Nim** (`config.game: 'nim'`): `opts.piles` 2–6, `opts.size` small 1–7 / medium 1–12 / big 5–20, `opts.take` 0 (any)
+  or 2–5 (`NimView.maxTake`), `opts.last` wins / loses (misère). Expert: XOR of pile values (pile mod take + 1); misère by
+  memoised search, capped.
+- **Wythoff** (`'wythoff'`): two piles; take any number from one or the same from both; last coin wins. Expert plays to
+  the cold positions (floor(kφ), floor(kφ²)).
+- **Fibonacci Nim** (`'fibnim'`): one pile; first take 1 to coins − 1, then 1 to twice the last take; last coin wins.
+  Expert: the smallest Zeckendorf term.
+- **Grundy Split** (`'grundy'`): split one pile into two unequal piles; whoever has no split (only 1s and 2s) loses.
+  `opts.start` one pile / 2–3 piles. Expert: Grundy values by memoised mex.
+- **Staircase Nim** (`'staircase'`): `opts.steps` 4–6; move coins down one step (from step 1 they leave); last move wins.
+  Expert: XOR of the odd steps.
+- **Coins in a Row** (`'coinrow'`, 2–4): take 1 (or 1–2, `opts.take`) coins from either end; biggest total wins, ties
+  share. Expert: exact search (each player maximises their own coins).
+- **Row of Piles** (`'stonerow'`, 2–4): take the first X piles, 1 ≤ X ≤ 2M, then M = max(M, X); most coins wins.
+  Expert: exact search.
+- **Chomp** (`'chomp'`, 2–4): `opts.board` 4×5 to 7×8; eating a square eats everything right of and below it; the poison
+  (row 0, col 0) is eaten by `auto()` after 900 ms when it is the last square; its eater is last, everyone else shares 1st.
+  Expert: exact for 2 players (positions cached), its 2-player answer with 3–4.
+- **Domineering** (`'domineering'`): `opts.size` 6–8; one player lays dominoes down, the other across (`opts.role`; down
+  moves first); a player with no room loses (`{ type: 'stuck' }`). Expert: alpha-beta with a transposition table, ~150 ms.
+  2 players, or 4 in 2 vs 2 (`checkStart`: "Domineering needs 2 players, or 4 in 2 vs 2"; no knockout): partners share
+  their team's direction (`roles`), `opts.role` picks seat 0's team's (random: on Play again the losing team lays down),
+  cells keep the seat index (0–3), `options` per player; the search stays exact since the side to move still alternates.
+- Leaving: 2 players → the other wins; with 3–4 the leaver is out (placed below everyone still in) and one left wins
+  (2 vs 2: see Formats). A kick that leaves one player stops the game.
+
+### Aaina Mahal (`config.game: 'aaina'`, `src/games/aaina/`)
+
+- 2–4 players. A 7 × 7 board of tiles (plain, `/`, `\`; `opts.mirrors` few / normal / many); one lantern each on an even
+  edge slot, 10 murals worth 1–3 on other edge slots. A turn: flip the spare mirror or not, push it into row or column 2, 4
+  or 6 (`AAINA_PUSH_LINES`) from any side except `blocked` (the far end of the last push); the popped tile is the next
+  spare. Every beam is traced with the shared `aainaTrace` (types.ts; `aainaPush` shifts the line); each beam ending on a
+  mural scores its value for its owner after every push. `opts.rounds` 6 / 8 / 10; most points wins, ties share. Two
+  beams never share an exit (mirror paths run both ways).
+- Setup re-rolls until every lantern can be lit by at least 3 single pushes and nobody starts lit. Leavers are listed in
+  `AainaView.out`. Bots (`brain.ts`): Normal own gain with noise, Hard own gain minus the best rival's, Expert two plies
+  (paranoid) with end-of-game awareness (~4 ms).
+
+### Khazana Khoj (`config.game: 'khazana'`, `src/games/khazana/`)
+
+- 2–4 players. A 10 × 8 hex map (`map.ts`: terrain clusters, a river and lake, a rail line with halts, forts). Every hunter
+  holds one secret tip (`tips.ts`; `KhazanaView.tipPool` lists every tip this map can deal); together the tips fit exactly
+  one cell. A turn: drive the jeep up to `KHAZANA_DRIVE` hexes, then ask a rival about a cell within `KHAZANA_REACH` (they
+  answer truthfully: yes disc / no cube; after a no the asker leaks a no cube of their own: step `'leak'`), or dig a
+  reachable cell with no no-marks that their own tip allows. Rivals are checked in seat order: the first whose tip says no
+  stops the dig; the digger leaks and their jeep is stuck (`KhazanaView.stuck`: misses the next turn). A dig nobody stops
+  finds the khazana and wins.
+- Secrets: a seated player's view carries only their own tip until the end (`watchView`: no tips at all); a leaver's or
+  removed player's tip goes public. `opts.helper` sends `possible` (cells still possible for me, `reason.ts`). Cap: 40 turns
+  each, then everyone still in shares 1st.
+- Bots (`brain.ts`, knowing only their own tip, the marks and public tips): weigh every tip combination that fits the
+  marks, ask where it splits the candidates best, dig at 50%+ (Expert) / 40%+ (Hard) odds; Normal digs with 3 or fewer
+  cells left.
+
 ## Cups (`src/cups/`)
 
 Tournaments that live outside rooms (logged-in players only; free, no coins): knockout, points table (+ playoffs) or groups + knockout, solo or teams of 2, one game or a mix. The rules are the shared engine (`src/cups/engine/`, copied to both apps by `tools/sync-cups.sh`); the server runs them:
@@ -579,7 +661,7 @@ Tournaments that live outside rooms (logged-in players only; free, no coins): kn
 
 ## Rules worth knowing
 
-- **Fair play on staked and ranked tables** (`Room.strict`, `RoomView.strict`): Stop (`room:lobby`) from a player still in the game is their forfeit (`FORFEIT_TEXT.stopped`) and the rest play on; anyone else's Stop is refused (`STRICT_STOP_TEXT`). The turn timer always runs there (`STRICT_TURN_SEC`, 30 s, when the host left it off). Casual tables keep the plain Stop: back to the lobby, no coins moved. Rated chess (`ChessTable.rated`) counts too (`Room.fairLocked`): the host's Stop is their resign, and the host can't remove a player still in a locked game (`room:kick`); a passed remove vote there is a kick, nothing paid.
+- **Fair play on staked and ranked tables** (`Room.strict`, `RoomView.strict`): Stop (`room:lobby`) from a player still in the game is their forfeit (`FORFEIT_TEXT.stopped`) and the rest play on; anyone else's Stop is refused (`STRICT_STOP_TEXT`). The turn timer always runs there (`STRICT_TURN_SEC`, 30 s, when the host left it off). Casual tables keep the plain Stop: back to the lobby, no coins moved. Rated chess (`ChessTable.rated`) counts too (`Room.fairLocked`): the host's Stop is their resign, and the host can't remove a player still in a locked game (`room:kick`); a passed remove vote there is a kick, nothing paid. **Ending a staked game before anyone is 1st** (`Room.stopEndsAll`, `RoomView.stopEndsAll`; not ranked Bluff or rated chess, whose Stop stays the rated forfeit): a player's Stop ends the game for everyone, it is saved as stopped with `stakesLost`, and every player's held stake is lost (nobody gets it; removed players still get theirs back). Once someone has finished 1st (`Room.firstPlaced`: Bluff's first out, Ludo's or Saanp Seedhi's first home, Darts' first checkout, a settled Sadak Sprint finish), Stop is the stopper's forfeit again and 1st keeps the win. Server errors, admin closes, real draws, chess aborted before the first move and removed players still give stakes back.
 - **Held seats** (`src/seatGuard.ts`): a seated player who goes offline mid-game keeps the seat for `SEAT_GRACE` (90 s; 60 s on staked and ranked tables), shown to others as `PublicPlayer.seatMsLeft`; then they forfeit as if they had left (`Room.forfeit`: out of the game, still in the room, a staked loss still pays). Seats are held only while another person is connected.
 - **Crash guard** (`src/safe.ts`): every timer and callback that runs game code goes through `safe(room, …)`. An unexpected error is logged with the room code, game and stack, and stops only that room's game (back to the lobby, no coins moved, an `Announcement` with `error: true`).
 - **Restarts**: on SIGTERM every app gets `server:restarting`, then the server waits (8 s at most) for game saves and chess settlements and snapshots the rooms before it exits.
@@ -789,6 +871,9 @@ Rules: usernames are 3–20 lowercase letters, numbers or `_`; passwords 8–128
 | `game:move` | `PluggedMove` `{ kind, move }` (registry games; `kind` must be the game on, else "That move is for another game"). Ludo: `{ kind: 'ludo', move: { type: 'roll' } }` or `{ kind: 'ludo', move: { type: 'move', token: 0..3 } }` (a goti in `LudoView.movable`). Saanp Seedhi: `{ kind: 'snakes', move: { type: 'roll' } }`. Raja Mantri: `{ kind: 'rmcs', move: { type: 'open' } }` or `{ kind: 'rmcs', move: { type: 'guess', target: memberId } }`. Darts: `{ kind: 'darts', move: { type: 'throw', x, y } }`. Dots and Boxes: `{ kind: 'dots', move: { type: 'line', line } }`. Colour Wars: `{ kind: 'colorwar', move: { type: 'tap', cell } }`. Fruit: `{ kind: 'fruit', move: { type: 'strike', round, reaction } }`. Spike Attack: `{ kind: 'spikes', move: { type: 'move', x, y } }`. Chess: `{ kind: 'chess', move: { type: 'move', uci, ply } }` (`ply` = moves so far), `{ type: 'resign' }`, `{ type: 'draw', offer: boolean }` (offer/accept, or decline/withdraw), `{ type: 'takeback', accept?: boolean }` (ask, or answer), `{ type: 'abort' }`, `{ type: 'claimTimeout' }`. Carrom: `{ kind: 'carrom', move: { type: 'shot', x, dx, dy, power } }` (x 0..1 on my baseline, (dx, dy) unit direction in my frame, dy > 0 into the board). Bomb Pass: `{ kind: 'bomb', move: { type: 'answer', task, choice } }`. Sea Battle: `{ kind: 'seabattle', move: { type: 'place', ships? } }`, `{ type: 'ready' }`, `{ type: 'fire', target, x, y }`, `{ type: 'radar', target, x, y }`, `{ type: 'salvo', target, cells }`, `{ type: 'torpedo', target, row }`. Five in a Row: `{ kind: 'gomoku', move: { type: 'place', at } }` (y × size + x; the first stone on the centre). Ultimate Tic-Tac-Toe: `{ kind: 'uttt', move: { type: 'place', board, cell } }` (0..8 each, in a board of `UtttView.active`). Word Grid Hunt: `{ kind: 'wordhunt', move: { type: 'word', round, path } }` (tile indexes; the answer is in `WordHuntView.lastTry`, at most 4 words a second). Sikka Line: `{ kind: 'sikka', move: { type: 'drop', col } }` (0 = left; "Pick a column on the board", "That column is full"). Goti Kood: `{ kind: 'goti', move: { type: 'move', path } }` (one of `GotiView.legal`; "That move is not allowed", "You must capture", "Take the most pieces you can"), `{ type: 'drawOffer' }` (your turn; "You already offered a draw"), `{ type: 'drawAnswer', yes }` ("No draw offer to answer"), `{ type: 'resign' }`. Kanche Jhatka: `{ kind: 'kanche', move: { type: 'place', cell } }` (an empty edge cell, row × size + col; again to move it), `{ type: 'tilt', dir }` (`'up' | 'down' | 'left' | 'right'`), `{ type: 'turn', cell, dir }` (both at once; `cell` null when no edge cell is free) ("Drop it on an empty edge cell", "Place a marble first", "Pick a way to tilt"). Errors come back in the ack as `{ ok: false, error }` (e.g. "Not your turn", "Roll the dice first", "Move a goti first", "That goti can't move 3", "Pick one of your gotis", "Invalid move"; Raja Mantri: "Your chit is already open", "Wait for everyone to open their chit", "Only the Mantri finds the Chor", "Pick one of the two players left", "This round is over"; Darts: "Aim at the board", "Wait for the next turn"; Dots: "Pick a line between two dots", "That line is already drawn"; Colour Wars: "Tap a cell on the board", "Pick an empty cell to start", "Tap one of your own cells"; Fruit: "Wait for the countdown", "Wait for the item to show", "Too late, that item is over", "You already struck this one", "Too fast to be real, that strike did not count", "That strike doesn't match the clock, it did not count"; Spikes: "Wait for the countdown", "You're out"; Chess: "Illegal move", "The position has changed, try again", "Too late to abort, both sides have moved", "Make a move first", "No takebacks in rated games", "Nothing to take back", "No takeback to answer") |
 | `game:move` (Tapu) | `{ kind: 'tapu', move: { type: 'move', to } }` (a cell in `TapuView.steps`), `{ type: 'sink', at }` (a tile with no piece; ends the turn), `{ type: 'turn', to, sink }` (both at once, checked in that order; nothing changes if either is wrong). Errors: "You can't step there", "Sink a tile first" (a step during the sink step), "Step first" (a sink before the step), "Sink an empty tile" |
 | `game:move` (Navakankari) | `{ kind: 'nava', move: { type: 'place', to } }` (placing), `{ type: 'move', from, to }` (sliding or flying), `{ type: 'remove', at }` (after a line of three), `{ type: 'resign' }` (any time). Errors: "Place on an empty point", "Place all your gotis first", "Placing is over", "Move one of your gotis to an empty point next to it" (flying: "Move one of your gotis to an empty point"), "Take one of their gotis first", "That goti is in a line of three. Take another", "Pick one of their gotis" |
+| `game:move` (mind games) | Nim `{ kind: 'nim', move: { type: 'take', pile, count } }`; Wythoff `{ type: 'take', from: 'a' \| 'b' \| 'both', count }`; Fibonacci Nim `{ type: 'take', count }`; Grundy Split `{ type: 'split', pile, take }`; Staircase Nim `{ type: 'move', step, count }` (step 1-based); Coins in a Row `{ type: 'take', end: 'left' \| 'right', count }`; Row of Piles `{ type: 'take', count }`; Chomp `{ type: 'eat', row, col }`; Domineering `{ type: 'place', cell }` (the top or left square). The same payloads in every format (2 vs 2, knockout); during a knockout hold (`turnId` null) moves are refused ("Not your turn") |
+| `game:move` (Aaina Mahal) | `{ kind: 'aaina', move: { type: 'push', side: 'T' \| 'R' \| 'B' \| 'L', index: 1 \| 3 \| 5, tile: 0 \| 1 \| 2 } }` (tile: the spare as it goes in; a mirror may be flipped) |
+| `game:move` (Khazana Khoj) | `{ kind: 'khazana', move: { type: 'ask', cell, of, jeep? } }`, `{ type: 'dig', cell, jeep? }` (jeep: drive there first), `{ type: 'leak', cell }` (after a no) |
 | game:move (Rasta Rok) | `{ kind: 'rasta', move: { type: 'step', to } }` (a cell from `RastaView.steps`; "You can't step there") or `{ type: 'wall', r, c, o }` (`o` `'h'` / `'v'`; "No walls left", "That wall doesn't fit there", "That wall would shut someone in") |
 | `game:move` (Sadak Sprint) | `{ kind: 'sprint', move: { type: 'input', tick, lane, boost, gas, use } }` (my controls from race step `tick` on, `use: true` presses Power on that step; clamped to the server step, at most `SPRINT_BACKDATE` back and never before my last input; "Invalid move", "You're not in this race", "You've already finished", "The race is over"). Counts against `moveRate` 120 per 10 s |
 | `chat:send` | `{ kind: 'reaction' \| 'message', index, on? }` (`on: 'pile'`, reactions only, while a game is on: the emoji lands on the last play instead of floating up; a Quick Chat line also goes into the room's chat list) |

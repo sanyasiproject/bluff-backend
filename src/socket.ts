@@ -130,6 +130,8 @@ type Reply = (res: object) => void;
 type Seat = { room: Room; member: Member };
 
 const formatCoins = (n: number) => n.toLocaleString('en-IN');
+/** the room's note when a player ends a staked game before anyone finished 1st */
+const stakesLostText = (name: string, stake: number) => `${name} ended the game before anyone won. Everyone lost their ${formatCoins(stake)} coin stake`;
 const listNames = (members: Member[]) => members.map((m) => m.name).join(', ');
 
 /** said when the bots at the table brought the stake down */
@@ -1110,18 +1112,25 @@ export function registerHandlers(
     on('room:lobby', () => {
       const { room, member } = current();
       const wasPlaying = room.phase === 'playing';
+      // a staked table before anyone is 1st: Stop ends the game for everyone and every player's stake is lost
+      const stakesLost = wasPlaying && room.stopEndsAll;
       // staked and ranked tables: Stop from someone still playing is their forfeit, and the rest play on
       if (wasPlaying && room.fairLocked) {
         if (!room.table!.order.includes(member.id) || !room.inPlay(member.id)) throw new GameError(STRICT_STOP_TEXT);
-        afterMove(room, room.forfeit(member.id), [forfeitNote(room, member.id, member.name, 'stopped')]);
-        return;
+        if (!stakesLost) {
+          afterMove(room, room.forfeit(member.id), [forfeitNote(room, member.id, member.name, 'stopped')]);
+          return;
+        }
       }
-      if (wasPlaying) room.recordStep([`${member.name} stopped the game`], []);
+      const endedText = stakesLost ? stakesLostText(member.name, room.table!.config.stake) : `${member.name} stopped the game. No coins moved`;
+      if (wasPlaying) room.recordStep([stakesLost ? endedText : `${member.name} stopped the game`], []);
       // snapshot before the game is cleared; a stopped game moves no coins
+      // (stakesLost: every player's held stake is taken instead of given back)
       const record = wasPlaying ? room.snapshot('ended_early') : null;
+      if (record && stakesLost) record.stakesLost = true;
       saveGame(room, record);
       room.backToLobby(member.id);
-      publish(room, wasPlaying ? [room.note('room', `${member.name} stopped the game. No coins moved`)] : []);
+      publish(room, wasPlaying ? [room.note('room', endedText)] : []);
       // anyone still waiting to watch can simply come in now
       for (const req of room.takeAllWatchRequests()) admit(room, req);
     });

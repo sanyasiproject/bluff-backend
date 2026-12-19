@@ -31,6 +31,7 @@ beforeAll(async () => {
   const users: Record<string, { id: string; username: string; displayName: string }> = {
     ta: { id: 'u-a', username: 'asha', displayName: 'Asha' },
     tb: { id: 'u-b', username: 'ravi', displayName: 'Ravi' },
+    tc: { id: 'u-c', username: 'neha', displayName: 'Neha' },
   };
   const handlers = registerHandlers(
     io,
@@ -128,24 +129,67 @@ describe('fair play', () => {
     expect(back.state!.hand.length).toBe(cards);
   });
 
-  it('on a staked table, Stop from a player is their forfeit and the stake still settles', async () => {
+  it('on a staked table, Stop before anyone is 1st ends the game for everyone and every stake is lost', async () => {
     const [a, b] = [await client({ token: 'ta' }), await client({ token: 'tb' })];
     await dealt([a, b], { stake: 100 });
     expect(a.state!.strict).toBe(true);
+    expect(a.state!.stopEndsAll).toBe(true);
     // the turn timer runs even though the host left it off
     expect(a.state!.config.turnTimer).toBe(false);
     expect(a.state!.turnMsLeft).not.toBeNull();
+    const before = saved.length;
+    expect(await send(a, 'room:lobby')).toEqual({ ok: true });
+    await until(() => b.state?.phase === 'lobby');
+    await until(() => saved.length > before);
+    const record = saved.at(-1)!;
+    expect(record).toMatchObject({ status: 'ended_early', stakesLost: true });
+    expect(record.players.some((p) => p.won)).toBe(false);
+    expect(b.notes.some((n) => /ended the game before anyone won\. Everyone lost their 100 coin stake/.test(n.text))).toBe(true);
+    expect(b.notes.some((n) => n.forfeit)).toBe(false);
+    a.socket.disconnect();
+    b.socket.disconnect();
+  });
+
+  it('a ranked staked table keeps Stop as the rated forfeit: the other player wins and the stake settles', async () => {
+    const [a, b] = [await client({ token: 'ta' }), await client({ token: 'tb' })];
+    await dealt([a, b], { stake: 100, ranked: true });
+    expect(a.state!.strict).toBe(true);
+    expect(a.state!.stopEndsAll).toBe(false);
     const before = saved.length;
     expect(await send(a, 'room:lobby')).toEqual({ ok: true });
     await until(() => b.notes.some((n) => n.forfeit?.reason === 'stopped'));
     await until(() => saved.length > before);
     const record = saved.at(-1)!;
     expect(record.status).toBe('finished');
+    expect(record.stakesLost).toBeUndefined();
     expect(record.players.find((p) => p.userId === 'u-a')).toMatchObject({ loser: true });
     expect(record.players.find((p) => p.userId === 'u-b')).toMatchObject({ won: true });
     expect(b.state!.phase).toBe('over');
     a.socket.disconnect();
     b.socket.disconnect();
+  });
+
+  it('once someone is 1st on a staked table, Stop is only the stopper’s forfeit and the 1st keeps the win', async () => {
+    const [a, b, c] = [await client({ token: 'ta' }), await client({ token: 'tb' }), await client({ token: 'tc' })];
+    const { code } = await dealt([a, b, c], { stake: 100 });
+    expect(rooms.get(code).stopEndsAll).toBe(true);
+    // Neha has already gone out first
+    const cId = c.state!.meId;
+    const game = rooms.get(code).game!;
+    game.hands.set(cId, []);
+    game.places.push(cId);
+    expect(rooms.get(code).firstPlaced).toBe(true);
+    expect(rooms.get(code).stopEndsAll).toBe(false);
+    const before = saved.length;
+    expect(await send(a, 'room:lobby')).toEqual({ ok: true });
+    await until(() => b.notes.some((n) => n.forfeit?.reason === 'stopped'));
+    await until(() => saved.length > before);
+    const record = saved.at(-1)!;
+    expect(record.status).toBe('finished');
+    expect(record.stakesLost).toBeUndefined();
+    expect(record.players.find((p) => p.userId === 'u-c')).toMatchObject({ won: true, place: 1 });
+    expect(record.players.find((p) => p.userId === 'u-a')).toMatchObject({ loser: true });
+    for (const x of [a, b, c]) x.socket.disconnect();
   });
 
   it('on a staked table, an offline seat forfeits after the shorter grace', async () => {

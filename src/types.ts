@@ -106,7 +106,7 @@ export const SHIELD_MAX_CARDS = 2;
 export const BET_STEPS = [50, 100, 250, 500, 1_000, 5_000, 10_000, 50_000, 100_000, 500_000] as const;
 
 /** which game a room plays */
-export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt' | 'sikka' | 'goti' | 'kanche' | 'bingo' | 'nava' | 'rasta' | 'ank' | 'tapu' | 'sprint';
+export type GameKind = 'bluff' | 'crazy7' | 'rang' | 'ludo' | 'snakes' | 'rmcs' | 'darts' | 'dots' | 'colorwar' | 'fruit' | 'spikes' | 'chess' | 'carrom' | 'bomb' | 'seabattle' | 'gomoku' | 'uttt' | 'wordhunt' | 'sikka' | 'goti' | 'kanche' | 'bingo' | 'nava' | 'rasta' | 'ank' | 'tapu' | 'sprint' | 'nim' | 'wythoff' | 'fibnim' | 'grundy' | 'staircase' | 'coinrow' | 'stonerow' | 'chomp' | 'domineering' | 'aaina' | 'khazana';
 
 /** how well Bluff bots play; the host picks it in the lobby (Crazy 7 bots always play their best) */
 export const BOT_LEVELS = ['normal', 'hard', 'expert'] as const;
@@ -888,6 +888,83 @@ export const WORDHUNT_CHAT: ChatSet = spokenSet(
   ],
 );
 
+/** lines every mind game's chat set starts with; each game adds its own (sets stay separate objects per game) */
+const MIND_BASE: readonly (readonly [string, string, VoiceMood])[] = [
+  ['Soch ke chalo 🧠', 'सोच के चलो!', 'calm'],
+  ['Yeh chaal pakki thi 😎', 'यह चाल पक्की थी!', 'cheeky'],
+  ['Fas gaye! 😱', 'फँस गए!', 'excited'],
+  ['Ab bachna mushkil 🔥', 'अब बचना मुश्किल!', 'cheeky'],
+  ['Achhi chaal 👏', 'अच्छी चाल!', 'happy'],
+  ['Jaldi karo 🙏', 'जल्दी करो!', 'plead'],
+  ['Hisaab laga raha hoon 🤔', 'हिसाब लगा रहा हूँ...', 'calm'],
+  ['Galti ho gayi 😭', 'ग़लती हो गई!', 'sad'],
+  ['Chaal samajh gaya 👀', 'चाल समझ गया!', 'cheeky'],
+  ['Pattern dikh gaya 🔍', 'पैटर्न दिख गया!', 'excited'],
+  ['Bas ek chaal aur ☝️', 'बस एक चाल और!', 'calm'],
+  ['Wah, dimaag! 🧠', 'वाह, दिमाग़!', 'happy'],
+  ['GG 🎉', 'जी जी! अच्छा खेले!', 'happy'],
+  ['Ek aur game! 🔁', 'एक और गेम!', 'excited'],
+];
+const mindSet = (reactions: readonly string[], own: readonly (readonly [string, string, VoiceMood])[]): ChatSet => spokenSet([...reactions], [...MIND_BASE, ...own]);
+
+export const NIM_CHAT: ChatSet = mindSet(['🪙', '🧠', '🤔', '😎', '😱', '👏', '😂', '🙏'], [
+  ['Aakhri sikka mera 🪙', 'आख़िरी सिक्का मेरा!', 'excited'],
+  ['Ek dher khaali 🫙', 'एक ढेर ख़ाली!', 'calm'],
+  ['XOR zero kar diya 😎', 'एक्स-ओ-आर ज़ीरो कर दिया!', 'cheeky'],
+]);
+export const WYTHOFF_CHAT: ChatSet = mindSet(['👑', '🪙', '🧠', '😎', '😱', '👏', '😂', '🙏'], [
+  ['Dono se utha liya 👑', 'दोनों से उठा लिया!', 'cheeky'],
+  ['Thanda khaana mila 🧊', 'ठंडा ख़ाना मिला!', 'calm'],
+  ['Golden ratio! ✨', 'गोल्डन रेशियो!', 'excited'],
+]);
+export const FIBNIM_CHAT: ChatSet = mindSet(['🌀', '🔢', '🧠', '😎', '😱', '👏', '😂', '🙏'], [
+  ['Dugna tak hi 🌀', 'दुगना तक ही!', 'calm'],
+  ['Fibonacci yaad hai? 🔢', 'फ़िबोनाची याद है?', 'cheeky'],
+  ['Kam liya, chaal hai 😏', 'कम लिया, चाल है!', 'cheeky'],
+]);
+export const GRUNDY_CHAT: ChatSet = mindSet(['✂️', '🪙', '🧠', '😎', '😱', '👏', '😂', '🙏'], [
+  ['Barabar nahi chalega ✂️', 'बराबर नहीं चलेगा!', 'calm'],
+  ['Do-do bach gaye 😅', 'दो-दो बच गए!', 'plead'],
+  ['Ab koi split nahi 🔒', 'अब कोई स्प्लिट नहीं!', 'excited'],
+]);
+export const STAIRCASE_CHAT: ChatSet = mindSet(['🪜', '🪙', '🧠', '😎', '😱', '👏', '😂', '🙏'], [
+  ['Neeche aao 🪜', 'नीचे आओ!', 'cheeky'],
+  ['Seedhi saaf 🧹', 'सीढ़ी साफ़!', 'happy'],
+  ['Odd steps dekho 👀', 'ऑड स्टेप देखो!', 'calm'],
+]);
+export const COINROW_CHAT: ChatSet = mindSet(['↔️', '🪙', '💰', '😎', '😱', '👏', '😂', '🙏'], [
+  ['Kinaara mera ↔️', 'किनारा मेरा!', 'cheeky'],
+  ['Bada sikka gaya 😭', 'बड़ा सिक्का गया!', 'sad'],
+  ['Total dekho 💰', 'टोटल देखो!', 'excited'],
+]);
+export const STONEROW_CHAT: ChatSet = mindSet(['🪨', '📈', '💰', '😎', '😱', '👏', '😂', '🙏'], [
+  ['Dugne tak lo 🪨', 'दुगने तक लो!', 'calm'],
+  ['M badh gaya 📈', 'एम बढ़ गया!', 'excited'],
+  ['Saare dher mere 😎', 'सारे ढेर मेरे!', 'cheeky'],
+]);
+export const CHOMP_CHAT: ChatSet = mindSet(['🍫', '☠️', '🧠', '😎', '😱', '👏', '😂', '🙏'], [
+  ['Zeher tumhara ☠️', 'ज़हर तुम्हारा!', 'cheeky'],
+  ['Ek bite aur 🍫', 'एक बाइट और!', 'happy'],
+  ['Kona bacha lo 🙏', 'कोना बचा लो!', 'plead'],
+]);
+export const DOMINEERING_CHAT: ChatSet = mindSet(['🟦', '🟧', '🧠', '😎', '😱', '👏', '😂', '🙏'], [
+  ['Jagah khatam 🟦', 'जगह ख़त्म!', 'excited'],
+  ['Meri line mat roko 🙏', 'मेरी लाइन मत रोको!', 'plead'],
+  ['Bas ek jagah bachi 😅', 'बस एक जगह बची!', 'calm'],
+]);
+export const AAINA_CHAT: ChatSet = mindSet(['🪞', '✨', '🔦', '😎', '😱', '🤔', '👏', '😂'], [
+  ['Roshni meri! ✨', 'रोशनी मेरी!', 'excited'],
+  ['Meri roshni mat todo 🙏', 'मेरी रोशनी मत तोड़ो!', 'plead'],
+  ['Sheesha ghuma diya 🪞', 'शीशा घुमा दिया!', 'cheeky'],
+  ['Ab dekho kamaal 🔦', 'अब देखो कमाल!', 'excited'],
+]);
+export const KHAZANA_CHAT: ChatSet = mindSet(['💰', '🗺️', '🚙', '🤔', '😎', '😱', '👏', '😂'], [
+  ['Khazana mera! 💰', 'ख़ज़ाना मेरा!', 'excited'],
+  ['Sach bolo 🙏', 'सच बोलो!', 'plead'],
+  ['Tumhara tip samajh gaya 🤔', 'तुम्हारा टिप समझ गया!', 'calm'],
+  ['Galat khoda! 😂', 'ग़लत खोदा!', 'cheeky'],
+]);
+
 export const SIKKA_CHAT: ChatSet = spokenSet(
   ['🪙', '🟡', '🔥', '😱', '🤔', '😭', '😂', '👏'],
   [
@@ -1151,6 +1228,17 @@ const CHAT_SETS: Record<GameKind, ChatSet> = {
   ank: ANK_CHAT,
   tapu: TAPU_CHAT,
   sprint: SPRINT_CHAT,
+  nim: NIM_CHAT,
+  wythoff: WYTHOFF_CHAT,
+  fibnim: FIBNIM_CHAT,
+  grundy: GRUNDY_CHAT,
+  staircase: STAIRCASE_CHAT,
+  coinrow: COINROW_CHAT,
+  stonerow: STONEROW_CHAT,
+  chomp: CHOMP_CHAT,
+  domineering: DOMINEERING_CHAT,
+  aaina: AAINA_CHAT,
+  khazana: KHAZANA_CHAT,
 };
 
 /** the emoji and quick lines a table uses (no game yet: Bluff's) */
@@ -1159,7 +1247,7 @@ export function chatSetOf(game: GameKind | undefined | null): ChatSet {
 }
 
 /** quick lines are spoken aloud at these tables (no announcer there, so the voice is free); each has voice lines */
-const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint'];
+const SPOKEN_GAMES: readonly GameKind[] = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint', 'nim', 'wythoff', 'fibnim', 'grundy', 'staircase', 'coinrow', 'stonerow', 'chomp', 'domineering', 'aaina', 'khazana'];
 export const speaksQuickChat = (game: GameKind | undefined | null): boolean => !!game && SPOKEN_GAMES.includes(game);
 
 export type ChatKind = 'reaction' | 'message';
@@ -1594,6 +1682,8 @@ export interface RoomView {
   now?: number;
   /** a staked or ranked table: dropping out or stopping a game counts as a forfeit and the turn timer is always on (missing from older servers) */
   strict?: boolean;
+  /** a staked table before anyone finished 1st (not ranked or rated): Stop ends the game for everyone and every player loses the stake (missing from older servers) */
+  stopEndsAll?: boolean;
   /** the rank the next play follows: the round's rank, or with Seedhi the last claim; null when a round is about to open */
   roundRank: Rank | null;
   /** Bluff with the Kismat card on: this game's wild rank, shown to everyone; null otherwise */
@@ -3601,16 +3691,17 @@ export interface RoomMessage {
 export const APP_NAME = 'Game Baithak';
 
 /** games built on the game registry (one folder per game on each side); Bluff, Crazy 7 and Rang are wired by hand */
-export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint'] as const;
+export const PLUGGED_GAMES = ['ludo', 'snakes', 'rmcs', 'darts', 'dots', 'colorwar', 'fruit', 'spikes', 'chess', 'carrom', 'bomb', 'seabattle', 'gomoku', 'uttt', 'wordhunt', 'sikka', 'goti', 'kanche', 'bingo', 'nava', 'rasta', 'ank', 'tapu', 'sprint', 'nim', 'wythoff', 'fibnim', 'grundy', 'staircase', 'coinrow', 'stonerow', 'chomp', 'domineering', 'aaina', 'khazana'] as const;
 export type PluggedKind = (typeof PLUGGED_GAMES)[number];
 export const isPlugged = (k: GameKind | undefined | null): k is PluggedKind => (PLUGGED_GAMES as readonly string[]).includes(k ?? '');
 
-export type GameCategory = 'cards' | 'board' | 'party' | 'arcade';
+export type GameCategory = 'cards' | 'board' | 'party' | 'arcade' | 'mind';
 export const GAME_CATEGORIES: { id: GameCategory; name: string; emoji: string }[] = [
   { id: 'cards', name: 'Cards', emoji: '🃏' },
   { id: 'board', name: 'Board', emoji: '🎲' },
   { id: 'party', name: 'Party', emoji: '🎉' },
   { id: 'arcade', name: 'Arcade', emoji: '🕹️' },
+  { id: 'mind', name: 'Mind', emoji: '🧠' },
 ];
 
 /** one setting a registry game shows in the lobby; the app draws it as a row of choices */
@@ -3753,6 +3844,61 @@ export const LUDO_MODES = ['classic', 'quick', 'timed', 'master'] as const;
 export type LudoMode = (typeof LUDO_MODES)[number];
 
 export const GAME_CATALOG: readonly GameInfo[] = [
+  { kind: 'aaina', name: 'Aaina Mahal', emoji: '🪞', tagline: 'Slide the mirrors, bend the light onto your murals', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#5e35b1', '#00acc1'],
+    options: [
+      { id: 'rounds', label: 'Rounds', default: 8, choices: [{ value: 6, label: '6' }, { value: 8, label: '8' }, { value: 10, label: '10' }] },
+      { id: 'mirrors', label: 'Mirrors', default: 'normal', choices: [{ value: 'few', label: 'Fewer', hint: 'Straighter beams' }, { value: 'normal', label: 'Normal' }, { value: 'many', label: 'More', hint: 'Wild bounces' }] },
+    ] },
+  { kind: 'khazana', name: 'Khazana Khoj', emoji: '💰', tagline: 'Everyone holds one secret tip. Read theirs, dig first', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#e65100', '#2e7d32'],
+    options: [
+      { id: 'helper', label: 'Helper', default: true, choices: [{ value: true, label: 'On', hint: 'Shows the cells still possible for you' }, { value: false, label: 'Off', hint: 'Work it all out yourself' }] },
+      { id: 'tips', label: 'Tips', default: 'normal', choices: [{ value: 'normal', label: 'Normal' }, { value: 'hard', label: 'Hard', hint: 'Tips can also say where it is not' }] },
+    ] },
+  { kind: 'nim', name: 'Nim', emoji: '🪙', tagline: 'Piles of coins, your rules. Leave them no good move', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#f9a825', '#6d4c41'],
+    options: [
+      { id: 'piles', label: 'Piles', default: 3, choices: [{ value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }, { value: 5, label: '5' }, { value: 6, label: '6' }] },
+      { id: 'size', label: 'Pile size', default: 'medium', choices: [{ value: 'small', label: 'Small', hint: '1 to 7 coins' }, { value: 'medium', label: 'Medium', hint: '1 to 12 coins' }, { value: 'big', label: 'Big', hint: '5 to 20 coins' }] },
+      { id: 'take', label: 'Take at most', default: 0, choices: [{ value: 0, label: 'Any', hint: 'Any number from one pile' }, { value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }, { value: 5, label: '5' }] },
+      { id: 'last', label: 'Last coin', default: 'wins', choices: [{ value: 'wins', label: 'Wins', hint: 'Take the last coin to win' }, { value: 'loses', label: 'Loses', hint: 'Whoever takes the last coin loses' }] },
+    ] },
+  { kind: 'wythoff', name: 'Wythoff', emoji: '👑', tagline: 'Two piles: take from one, or the same from both', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#8e24aa', '#ffb300'],
+    options: [
+      { id: 'size', label: 'Pile size', default: 'medium', choices: [{ value: 'small', label: 'Small', hint: 'Up to 10' }, { value: 'medium', label: 'Medium', hint: 'Up to 16' }, { value: 'big', label: 'Big', hint: 'Up to 25' }] },
+    ] },
+  { kind: 'fibnim', name: 'Fibonacci Nim', emoji: '🌀', tagline: 'Take up to twice what they just took', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#00897b', '#1e88e5'],
+    options: [
+      { id: 'coins', label: 'Coins', default: 'medium', choices: [{ value: 'small', label: 'Few', hint: '15 to 25' }, { value: 'medium', label: 'Medium', hint: '25 to 40' }, { value: 'big', label: 'Many', hint: '40 to 60' }] },
+    ] },
+  { kind: 'grundy', name: 'Grundy Split', emoji: '✂️', tagline: 'Split a pile into two unequal piles. No split left, you lose', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#c62828', '#ff8f00'],
+    options: [
+      { id: 'start', label: 'Start', default: 'one', choices: [{ value: 'one', label: 'One pile' }, { value: 'few', label: '2 or 3 piles' }] },
+      { id: 'size', label: 'Coins', default: 'medium', choices: [{ value: 'small', label: 'Few', hint: '8 to 12' }, { value: 'medium', label: 'Medium', hint: '12 to 18' }, { value: 'big', label: 'Many', hint: '18 to 25' }] },
+    ] },
+  { kind: 'staircase', name: 'Staircase Nim', emoji: '🪜', tagline: 'Move coins down the stairs. Make the last move', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#5d4037', '#43a047'],
+    options: [
+      { id: 'steps', label: 'Steps', default: 5, choices: [{ value: 4, label: '4' }, { value: 5, label: '5' }, { value: 6, label: '6' }] },
+      { id: 'coins', label: 'Coins', default: 'few', choices: [{ value: 'few', label: 'Few', hint: '1 to 4 a step' }, { value: 'more', label: 'More', hint: '2 to 7 a step' }] },
+    ] },
+  { kind: 'coinrow', name: 'Coins in a Row', emoji: '↔️', tagline: 'Take from either end. Biggest total wins', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#fbc02d', '#00838f'],
+    options: [
+      { id: 'length', label: 'Coins', default: 14, choices: [{ value: 10, label: '10' }, { value: 14, label: '14' }, { value: 18, label: '18' }] },
+      { id: 'take', label: 'Take', default: 1, choices: [{ value: 1, label: '1 coin' }, { value: 2, label: '1 or 2', hint: '1 or 2 coins from one end' }] },
+      { id: 'values', label: 'Values', default: 'small', choices: [{ value: 'small', label: '1 to 9' }, { value: 'big', label: '1 to 20' }] },
+    ] },
+  { kind: 'stonerow', name: 'Row of Piles', emoji: '🪨', tagline: 'Take the first piles: up to twice the biggest take so far', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#6a1b9a', '#26a69a'],
+    options: [
+      { id: 'piles', label: 'Piles', default: 10, choices: [{ value: 8, label: '8' }, { value: 10, label: '10' }, { value: 12, label: '12' }] },
+      { id: 'values', label: 'Values', default: 'small', choices: [{ value: 'small', label: '1 to 9' }, { value: 'big', label: '1 to 20' }] },
+    ] },
+  { kind: 'chomp', name: 'Chomp', emoji: '🍫', tagline: 'Eat the chocolate bar. Whoever eats the poison loses', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#6d4c41', '#d81b60'],
+    options: [
+      { id: 'board', label: 'Bar', default: '5x6', choices: [{ value: '4x5', label: '4 × 5' }, { value: '5x6', label: '5 × 6' }, { value: '6x7', label: '6 × 7' }, { value: '7x8', label: '7 × 8' }] },
+    ] },
+  { kind: 'domineering', name: 'Domineering', emoji: '🟦', tagline: 'You lay dominoes down, they lay them across. Last to fit wins', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#37474f', '#ff7043'],
+    options: [
+      { id: 'size', label: 'Board', default: 7, choices: [{ value: 6, label: '6 × 6' }, { value: 7, label: '7 × 7' }, { value: 8, label: '8 × 8' }] },
+      { id: 'role', label: 'Host lays', default: 'random', choices: [{ value: 'random', label: 'Random' }, { value: 'down', label: 'Down', hint: 'Down moves first' }, { value: 'across', label: 'Across' }] },
+    ] },
   { kind: 'ludo', name: 'Ludo', emoji: '🎲', tagline: 'Roll, race and knock gotis home', category: 'board', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#ff8a3d', '#c2185b'],
     options: [
       { id: 'mode', label: 'Mode', default: 'classic', choices: [
@@ -3912,7 +4058,18 @@ export type PluggedView =
   | { kind: 'rasta'; rasta: RastaView }
   | { kind: 'ank'; ank: AnkView }
   | { kind: 'tapu'; tapu: TapuView }
-  | { kind: 'sprint'; sprint: SprintView };
+  | { kind: 'sprint'; sprint: SprintView }
+  | { kind: 'nim'; nim: NimView }
+  | { kind: 'wythoff'; wythoff: WythoffView }
+  | { kind: 'fibnim'; fibnim: FibNimView }
+  | { kind: 'grundy'; grundy: GrundyView }
+  | { kind: 'staircase'; staircase: StaircaseView }
+  | { kind: 'coinrow'; coinrow: CoinRowView }
+  | { kind: 'stonerow'; stonerow: StoneRowView }
+  | { kind: 'chomp'; chomp: ChompView }
+  | { kind: 'domineering'; domineering: DomineeringView }
+  | { kind: 'aaina'; aaina: AainaView }
+  | { kind: 'khazana'; khazana: KhazanaView };
 
 /** a registry game's move, sent with game:move */
 export type PluggedMove =
@@ -3939,7 +4096,18 @@ export type PluggedMove =
   | { kind: 'rasta'; move: RastaMoveInput }
   | { kind: 'ank'; move: AnkMoveInput }
   | { kind: 'tapu'; move: TapuMoveInput }
-  | { kind: 'sprint'; move: SprintMoveInput };
+  | { kind: 'sprint'; move: SprintMoveInput }
+  | { kind: 'nim'; move: NimMoveInput }
+  | { kind: 'wythoff'; move: WythoffMoveInput }
+  | { kind: 'fibnim'; move: FibNimMoveInput }
+  | { kind: 'grundy'; move: GrundyMoveInput }
+  | { kind: 'staircase'; move: StaircaseMoveInput }
+  | { kind: 'coinrow'; move: CoinRowMoveInput }
+  | { kind: 'stonerow'; move: StoneRowMoveInput }
+  | { kind: 'chomp'; move: ChompMoveInput }
+  | { kind: 'domineering'; move: DomineeringMoveInput }
+  | { kind: 'aaina'; move: AainaMoveInput }
+  | { kind: 'khazana'; move: KhazanaMoveInput };
 
 /** per-account numbers for one game (stats.perGame[kind]); counters are the game's own (Ludo: kills, home, sixes, killed) */
 export type GameTally = { played: number; wins: number } & Partial<Record<string, number>>;
@@ -6676,3 +6844,379 @@ export interface TapuView {
 
 /** step the piece, then sink a tile; turn does both at once (bots and timeouts) */
 export type TapuMoveInput = { type: 'move'; to: number } | { type: 'sink'; at: number } | { type: 'turn'; to: number; sink: number };
+
+// ─── Mind games: pile, row and grid games from game theory, plus Aaina Mahal and Khazana Khoj ──────────
+
+/** who has moved last in a mind game (seat order), shared shape for the small math games */
+export interface MindLast {
+  seq: number;
+  playerId: string;
+  auto: boolean;
+}
+
+/**
+ * How the 2-player mind games (Nim, Wythoff, Fibonacci Nim, Grundy Split, Staircase Nim, Domineering) seat more players.
+ * duel: 2 players, as always. teams: 4 players with 2v2 on, seats 0 & 2 against 1 & 3; turns alternate the teams, so the
+ * game stays two-sided; the side that can't move (misère Nim: whose player takes the last coin) loses. knockout: 3-4 players
+ * without teams (pile games only; Domineering needs 2, or 4 in 2v2): whoever is left with no move (misère Nim: takes the
+ * last coin) is out, the rest get a fresh deal with the same options and play on; the last one in wins.
+ */
+export type MindFormat = 'duel' | 'teams' | 'knockout';
+export interface MindSides {
+  format: MindFormat;
+  /** teams: the partners, [seats 0 & 2, seats 1 & 3]; otherwise null */
+  teams: [string[], string[]] | null;
+  /** players no longer playing (knocked out or left), first out first */
+  out: string[];
+  /** knockout: deal number, 1 at the start and +1 each time someone is knocked out; 1 in the other formats */
+  round: number;
+  /** who won: the last one in, or both partners of the winning team (empty until the end) */
+  winnerIds: string[];
+}
+
+/** Nim, your rules: take 1 to maxTake coins (null: any number) from one pile; lastWins false = whoever takes the last coin loses */
+export interface NimView extends MindSides {
+  seats: string[];
+  turnId: string | null;
+  piles: number[];
+  maxTake: number | null;
+  lastWins: boolean;
+  last: (MindLast & { pile: number; count: number }) | null;
+  moves: number;
+  winner: string | null;
+  places: Record<string, number>;
+}
+export type NimMoveInput = { type: 'take'; pile: number; count: number };
+
+/** Wythoff: two piles; take any number from one pile, or the same number from both; whoever takes the last coin wins */
+export interface WythoffView extends MindSides {
+  seats: string[];
+  turnId: string | null;
+  piles: [number, number];
+  last: (MindLast & { from: 'a' | 'b' | 'both'; count: number }) | null;
+  moves: number;
+  winner: string | null;
+  places: Record<string, number>;
+}
+export type WythoffMoveInput = { type: 'take'; from: 'a' | 'b' | 'both'; count: number };
+
+/** Fibonacci Nim: one pile; the first take is 1 to coins - 1, after that 1 to twice the last take; whoever takes the last coin wins */
+export interface FibNimView extends MindSides {
+  seats: string[];
+  turnId: string | null;
+  coins: number;
+  /** the most the player to move may take now */
+  maxTake: number;
+  /** the previous take (null before the first move) */
+  lastTake: number | null;
+  last: (MindLast & { count: number }) | null;
+  moves: number;
+  winner: string | null;
+  places: Record<string, number>;
+}
+export type FibNimMoveInput = { type: 'take'; count: number };
+
+/** Grundy's game: split one pile into two unequal piles; whoever can't split (only 1s and 2s left) loses */
+export interface GrundyView extends MindSides {
+  seats: string[];
+  turnId: string | null;
+  piles: number[];
+  /** split: pile `pile` became [a, b] at that index */
+  last: (MindLast & { pile: number; a: number; b: number }) | null;
+  moves: number;
+  winner: string | null;
+  places: Record<string, number>;
+}
+/** take = the size of one new pile; the other is pile - take; they must differ */
+export type GrundyMoveInput = { type: 'split'; pile: number; take: number };
+
+/** Staircase Nim: steps[0] is step 1 (the lowest); move 1 or more coins from a step down one step (from step 1 they leave); whoever moves last wins */
+export interface StaircaseView extends MindSides {
+  seats: string[];
+  turnId: string | null;
+  steps: number[];
+  /** coins that have left the stairs */
+  ground: number;
+  last: (MindLast & { step: number; count: number }) | null;
+  moves: number;
+  winner: string | null;
+  places: Record<string, number>;
+}
+/** step is 1-based */
+export type StaircaseMoveInput = { type: 'move'; step: number; count: number };
+
+/** Coins in a row: take 1 (or up to takeMax) coins from either end in turns; the biggest total wins, ties share */
+export interface CoinRowView {
+  seats: string[];
+  turnId: string | null;
+  row: number[];
+  takeMax: 1 | 2;
+  totals: Record<string, number>;
+  last: (MindLast & { end: 'left' | 'right'; values: number[] }) | null;
+  moves: number;
+  over: boolean;
+  places: Record<string, number>;
+}
+export type CoinRowMoveInput = { type: 'take'; end: 'left' | 'right'; count: 1 | 2 };
+
+/** Row of piles: take the first X piles from the left, 1 <= X <= 2M, then M = max(M, X); the most coins wins, ties share */
+export interface StoneRowView {
+  seats: string[];
+  turnId: string | null;
+  row: number[];
+  m: number;
+  /** min(2M, piles left) */
+  maxTake: number;
+  totals: Record<string, number>;
+  last: (MindLast & { count: number; values: number[] }) | null;
+  moves: number;
+  over: boolean;
+  places: Record<string, number>;
+}
+export type StoneRowMoveInput = { type: 'take'; count: number };
+
+/** Chomp: a bar of rows x cols, the poison at row 0, col 0; eating a square eats everything right of and below it; whoever eats the poison loses */
+export interface ChompView {
+  seats: string[];
+  turnId: string | null;
+  rows: number;
+  cols: number;
+  /** squares left in each row, row 0 first (never increasing down the rows); widths[0] >= 1 until the poison is eaten */
+  widths: number[];
+  last: (MindLast & { row: number; col: number; eaten: number }) | null;
+  moves: number;
+  /** who ate the poison (or walked out last) */
+  loser: string | null;
+  over: boolean;
+  places: Record<string, number>;
+}
+export type ChompMoveInput = { type: 'eat'; row: number; col: number };
+
+/** Domineering: one player lays dominoes down (vertical), the other across (horizontal); whoever can't lay one loses */
+export interface DomineeringView extends MindSides {
+  seats: string[];
+  turnId: string | null;
+  size: number;
+  /** size * size cells, row-major: -1 empty, else the seat index (0-3) whose domino covers it */
+  cells: number[];
+  /** each player's direction; in teams both partners share their team's */
+  roles: Record<string, 'down' | 'across'>;
+  /** dominoes each player could still lay right now */
+  options: Record<string, number>;
+  /** cell = the top (down) or left (across) square of the domino */
+  last: (MindLast & { cell: number; dir: 'down' | 'across' }) | null;
+  moves: number;
+  winner: string | null;
+  places: Record<string, number>;
+}
+export type DomineeringMoveInput = { type: 'place'; cell: number };
+
+// ─── Aaina Mahal (mirror palace) ─────────────────────────────────────────────────────
+
+/** the board is AAINA_SIZE x AAINA_SIZE tiles: 0 plain, 1 '/', 2 '\' */
+export const AAINA_SIZE = 7;
+export type AainaTile = 0 | 1 | 2;
+export type AainaSide = 'T' | 'R' | 'B' | 'L';
+/** a slot just outside the board: the side and the row (L / R) or column (T / B) */
+export interface AainaSlot {
+  side: AainaSide;
+  index: number;
+}
+/** rows and columns that can be pushed */
+export const AAINA_PUSH_LINES = [1, 3, 5] as const;
+
+/** a beam from a lantern: the points it passes (grid coordinates: cell centres are (col + 0.5, row + 0.5); the first and last lie just outside the board) and where it leaves */
+export interface AainaBeam {
+  points: [number, number][];
+  exit: AainaSlot;
+}
+
+const aainaStart = (s: AainaSlot): { r: number; c: number; dr: number; dc: number } =>
+  s.side === 'L' ? { r: s.index, c: 0, dr: 0, dc: 1 }
+  : s.side === 'R' ? { r: s.index, c: AAINA_SIZE - 1, dr: 0, dc: -1 }
+  : s.side === 'T' ? { r: 0, c: s.index, dr: 1, dc: 0 }
+  : { r: AAINA_SIZE - 1, c: s.index, dr: -1, dc: 0 };
+
+/** the point just outside the board at a slot */
+export function aainaSlotPoint(s: AainaSlot): [number, number] {
+  const n = AAINA_SIZE;
+  return s.side === 'L' ? [-0.5, s.index + 0.5] : s.side === 'R' ? [n + 0.5, s.index + 0.5] : s.side === 'T' ? [s.index + 0.5, -0.5] : [s.index + 0.5, n + 0.5];
+}
+
+/** traces a lantern's beam: '/' turns (dr, dc) into (-dc, -dr), '\' into (dc, dr); it never loops on a 7 x 7 board of two-sided mirrors, but stops after 4 * cells steps anyway */
+export function aainaTrace(tiles: readonly number[], from: AainaSlot): AainaBeam {
+  const n = AAINA_SIZE;
+  let { r, c, dr, dc } = aainaStart(from);
+  const points: [number, number][] = [aainaSlotPoint(from)];
+  for (let steps = 0; r >= 0 && r < n && c >= 0 && c < n && steps < 4 * n * n; steps++) {
+    const t = tiles[r * n + c];
+    if (t === 1 || t === 2) {
+      points.push([c + 0.5, r + 0.5]);
+      [dr, dc] = t === 1 ? [-dc, -dr] : [dc, dr];
+    }
+    r += dr;
+    c += dc;
+  }
+  const exit: AainaSlot = r < 0 ? { side: 'T', index: c } : r >= n ? { side: 'B', index: c } : c < 0 ? { side: 'L', index: r } : { side: 'R', index: r };
+  points.push(aainaSlotPoint(exit));
+  return { points, exit };
+}
+
+/** pushes `tile` in at a slot on a push line: the line shifts one place away from that side; returns the new tiles and the tile pushed out (the next spare) */
+export function aainaPush(tiles: readonly number[], at: AainaSlot, tile: AainaTile): { tiles: number[]; out: AainaTile } {
+  const n = AAINA_SIZE;
+  const next = [...tiles];
+  const idx = (i: number) => (at.side === 'L' || at.side === 'R' ? at.index * n + i : i * n + at.index);
+  const line = Array.from({ length: n }, (_, i) => tiles[idx(i)] as AainaTile);
+  let out: AainaTile;
+  let shifted: AainaTile[];
+  if (at.side === 'L' || at.side === 'T') {
+    out = line[n - 1];
+    shifted = [tile, ...line.slice(0, n - 1)];
+  } else {
+    out = line[0];
+    shifted = [...line.slice(1), tile];
+  }
+  shifted.forEach((t, i) => (next[idx(i)] = t));
+  return { tiles: next, out };
+}
+
+/** the opposite end of a push line: pushing there next would undo the last push */
+export const aainaOpposite = (s: AainaSlot): AainaSlot => ({ side: ({ T: 'B', B: 'T', L: 'R', R: 'L' } as const)[s.side], index: s.index });
+export const sameAainaSlot = (a: AainaSlot | null, b: AainaSlot | null): boolean => !!a && !!b && a.side === b.side && a.index === b.index;
+
+export interface AainaMural extends AainaSlot {
+  value: 1 | 2 | 3;
+}
+
+/** Aaina Mahal: slide the spare mirror tile into a row or column; afterwards every lantern's beam that ends on a mural scores its value for that lantern's owner; most points after the last round wins */
+export interface AainaView {
+  seats: string[];
+  turnId: string | null;
+  /** AAINA_SIZE * AAINA_SIZE tiles, row-major */
+  tiles: number[];
+  /** the tile in hand for the player to move (they may flip a mirror before pushing) */
+  spare: AainaTile;
+  lanterns: Record<string, AainaSlot>;
+  murals: AainaMural[];
+  /** each player's beam on the board as it is now (traced with aainaTrace) */
+  beams: Record<string, AainaBeam>;
+  scores: Record<string, number>;
+  /** players who left or were removed: no more turns or points (their lantern still shines) */
+  out: string[];
+  /** 1-based; a round is one push by every player */
+  round: number;
+  rounds: number;
+  /** the slot nobody may push from now: the far end of the last push */
+  blocked: AainaSlot | null;
+  last: (MindLast & { at: AainaSlot; tile: AainaTile; gained: Record<string, number> }) | null;
+  moves: number;
+  over: boolean;
+  places: Record<string, number>;
+}
+/** tile: the spare as it goes in (a mirror may be flipped: 1 <-> 2; a plain tile stays 0) */
+export type AainaMoveInput = { type: 'push'; side: AainaSide; index: number; tile: AainaTile };
+
+// ─── Khazana Khoj (treasure deduction) ─────────────────────────────────────────────
+
+/** the map: KHAZANA_COLS x KHAZANA_ROWS hexes, pointy-top, odd rows shifted right half a hex; cell = row * KHAZANA_COLS + col */
+export const KHAZANA_COLS = 10;
+export const KHAZANA_ROWS = 8;
+export type KhazanaTerrain = 'grass' | 'forest' | 'water' | 'desert' | 'hills';
+export const KHAZANA_TERRAINS: readonly KhazanaTerrain[] = ['grass', 'forest', 'water', 'desert', 'hills'];
+/** how far a jeep may drive in one turn, and how far from it you may ask or dig */
+export const KHAZANA_DRIVE = 2;
+export const KHAZANA_REACH = 2;
+
+/** hex distance between two cells (odd-r offset layout) */
+export function khazanaDist(a: number, b: number): number {
+  const toCube = (cell: number) => {
+    const row = Math.floor(cell / KHAZANA_COLS);
+    const col = cell % KHAZANA_COLS;
+    const x = col - (row - (row & 1)) / 2;
+    return { x, z: row, y: -x - row };
+  };
+  const p = toCube(a);
+  const q = toCube(b);
+  return Math.max(Math.abs(p.x - q.x), Math.abs(p.y - q.y), Math.abs(p.z - q.z));
+}
+
+/** the map parts a Khazana tip reads */
+export interface KhazanaMapParts {
+  terrain: readonly KhazanaTerrain[];
+  forts: readonly number[];
+  halts: readonly number[];
+  rail: readonly number[];
+}
+
+/** whether a tip allows the treasure on a cell: the ONE rule for the server and both apps (an unknown tip allows every cell) */
+export function khazanaTipAllows(map: KhazanaMapParts, id: string, cell: number): boolean {
+  const not = id.startsWith('not-');
+  const [kind, a, b] = (not ? id.slice(4) : id).split(':');
+  const within = (d: number, hit: (x: number) => boolean): boolean => {
+    for (let x = 0; x < KHAZANA_COLS * KHAZANA_ROWS; x++) if (khazanaDist(cell, x) <= d && hit(x)) return true;
+    return false;
+  };
+  let yes: boolean;
+  if (kind === 'on') yes = map.terrain[cell] === a || map.terrain[cell] === b;
+  else if (kind === 'near') yes = within(Number(b), (x) => map.terrain[x] === a);
+  else if (kind === 'fort') yes = within(Number(a), (x) => map.forts.includes(x));
+  else if (kind === 'halt') yes = within(Number(a), (x) => map.halts.includes(x));
+  else if (kind === 'rail') yes = within(Number(a), (x) => map.rail.includes(x));
+  else if (kind === 'half' && (a === 'north' || a === 'south')) yes = (Math.floor(cell / KHAZANA_COLS) < KHAZANA_ROWS / 2) === (a === 'north');
+  else if (kind === 'half' && (a === 'west' || a === 'east')) yes = (cell % KHAZANA_COLS < KHAZANA_COLS / 2) === (a === 'west');
+  else return true;
+  return yes !== not;
+}
+
+/** one secret tip a hunter holds: text is what players read; every tip the game can deal is listed in KhazanaView.tipPool */
+export interface KhazanaTip {
+  id: string;
+  text: string;
+}
+
+export interface KhazanaMark {
+  cell: number;
+  playerId: string;
+  /** yes: their tip allows the treasure here; no: it doesn't */
+  kind: 'yes' | 'no';
+}
+
+/** Khazana Khoj: every hunter holds one secret tip; together the tips fit exactly one cell. Drive your jeep, ask rivals about cells near it (they answer truthfully with a yes disc or a no cube), and dig where you think the treasure is */
+export interface KhazanaView {
+  seats: string[];
+  turnId: string | null;
+  terrain: KhazanaTerrain[];
+  forts: number[];
+  halts: number[];
+  /** cells the rail line runs through, in order */
+  rail: number[];
+  jeeps: Record<string, number>;
+  marks: KhazanaMark[];
+  /** every tip the game can deal, so players know what to reason about */
+  tipPool: KhazanaTip[];
+  /** this member's own tip (null for watchers before the end) */
+  myTip: KhazanaTip | null;
+  /** everyone's tips, once the game is over */
+  tips: Record<string, KhazanaTip> | null;
+  /** act: drive and ask or dig; leak: after a "no", the player to move places a no cube of their own where their tip rules the treasure out */
+  step: 'act' | 'leak';
+  /** players whose jeep is stuck after a failed dig: they miss their next turn */
+  stuck: string[];
+  /** opts.helper: cells still possible for this member given their own tip and every mark (null when the helper is off) */
+  possible: number[] | null;
+  /** the treasure cell, once found or once the game is over */
+  treasure: number | null;
+  last:
+    | (MindLast & ({ type: 'ask'; cell: number; of: string; answer: 'yes' | 'no' } | { type: 'dig'; cell: number; found: boolean; stoppedBy: string | null } | { type: 'leak'; cell: number }))
+    | null;
+  moves: number;
+  winner: string | null;
+  over: boolean;
+  places: Record<string, number>;
+}
+/** jeep: drive there first (within KHAZANA_DRIVE of the jeep); the cell must be within KHAZANA_REACH of the jeep after driving */
+export type KhazanaMoveInput =
+  | { type: 'ask'; cell: number; of: string; jeep?: number }
+  | { type: 'dig'; cell: number; jeep?: number }
+  | { type: 'leak'; cell: number };
