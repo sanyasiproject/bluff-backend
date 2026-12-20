@@ -79,6 +79,8 @@ export interface UserDoc {
   giftGiven?: number;
   /** games whose practice tutorial they finished or skipped */
   tutorials?: GameKind[];
+  /** games this player starred: they lead the home game list (any number; only for this account) */
+  favGames?: GameKind[];
   /** chosen avatar, "face.bg" */
   avatar?: string;
   /** chosen card back, a CARD_BACKS id */

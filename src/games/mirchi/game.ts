@@ -2,7 +2,7 @@ import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, GameEvent, MirchiEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
-  gridNear8, mirchiField, mirchiReach,
+  contestMate, contestTeamIndex, contestTeamResult, contestTeams, contestTeamTotals, gridNear8, mirchiField, mirchiReach,
   MIRCHI_BURN_PAY, MIRCHI_BURNT, MIRCHI_CARRY, MIRCHI_CLOSED, MIRCHI_DIGGERS, MIRCHI_GOLD, MIRCHI_GOLD_YIELD, MIRCHI_LOCK_MS,
   MIRCHI_NEUTRAL, MIRCHI_PLANT, MIRCHI_PLANT_MS, MIRCHI_ROUNDS, MIRCHI_SPARES,
   type Card, type GameConfig, type MirchiDigger, type MirchiOrder, type MirchiView,
@@ -31,7 +31,14 @@ export class MirchiGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2 (config.teams, 4 players): [seats 0 & 2, seats 1 & 3]; null otherwise */
+  readonly teams: [string[], string[]] | null;
+  /** 2v2: each seat index's team; null otherwise */
+  readonly team: number[] | null;
+  /** 2v2 once over: the winning team's players still in (a tie: everyone still in) */
+  teamWinners: string[] = [];
+  /** 2v2 once over: 1 the winning team, 2 the other (kicked players none) */
+  placeRec: Record<string, number> = {};
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -73,6 +80,7 @@ export class MirchiGame implements TableGame<Card> {
   autoLocked: string[] = [];
   /** when the open step resolves anyway */
   endsAt: number | null;
+  /** each player's own points (banked + burn pays); 2v2 the team's score is both partners' added */
   readonly scores: Record<string, number>;
   readonly out: string[] = [];
   moves = 0;
@@ -105,6 +113,8 @@ export class MirchiGame implements TableGame<Card> {
     this.sniffLeft = [...order];
     this.sniffed = Object.fromEntries(order.map((id) => [id, []]));
     this.scores = Object.fromEntries(order.map((id) => [id, 0]));
+    this.teams = contestTeams(order, config.teams);
+    this.team = contestTeamIndex(config.teams, n);
     this.endsAt = Date.now() + MIRCHI_PLANT_MS;
   }
 
@@ -127,6 +137,23 @@ export class MirchiGame implements TableGame<Card> {
   /** players still in, in seat order */
   alive(): string[] {
     return this.order.filter((p) => !this.isOut(p));
+  }
+
+  /** 2v2: the partner's seat index of a seat; -1 otherwise */
+  mateSeat(seat: number): number {
+    return this.teams && seat >= 0 ? contestMate(seat) : -1;
+  }
+
+  /** 2v2: each team's pooled points; null otherwise */
+  teamScores(): [number, number] | null {
+    return this.teams ? contestTeamTotals(this.scores, this.teams) : null;
+  }
+
+  /** what the table counts for a player: 2v2 their team's pooled points (one basket), else their own */
+  scoreOf(id: string): number {
+    const ts = this.teamScores();
+    const s = this.order.indexOf(id);
+    return ts && this.team && s >= 0 ? ts[this.team[s]] : (this.scores[id] ?? 0);
   }
 
   rowOf(cell: number): number {
@@ -381,7 +408,9 @@ export class MirchiGame implements TableGame<Card> {
           burns.push({ seat: d.seat, k: d.k, cell, planter });
           this.tally(id).burns++;
           const owner = planter >= 0 ? this.order[planter] : null;
-          if (owner && planter !== d.seat && !this.isOut(owner)) {
+          // the pay goes to a rival planter only (2v2: on the other team)
+          const rival = this.team ? planter >= 0 && this.team[planter] !== this.team[d.seat] : planter !== d.seat;
+          if (owner && rival && !this.isOut(owner)) {
             this.scores[owner] += MIRCHI_BURN_PAY;
             this.tally(owner).burnPays++;
           }
@@ -451,6 +480,13 @@ export class MirchiGame implements TableGame<Card> {
     const still = this.alive().sort((a, b) => this.scores[b] - this.scores[a]);
     const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
     this.places = [...still, ...gone];
+    if (this.teams) {
+      // 2v2: the team with more pooled points wins together; a team with nobody left loses
+      const r = contestTeamResult(this.teams, this.teamScores()!, this.out, [...this.kicked]);
+      this.teamWinners = this.aborted || this.closed ? [] : r.winnerIds;
+      this.placeRec = r.places;
+      this.places = [...r.winnerIds, ...still.filter((p) => !r.winnerIds.includes(p)), ...gone];
+    }
     for (const p of still) {
       const t = this.tally(p);
       t.bestScore = Math.max(t.bestScore, this.scores[p]);
@@ -481,7 +517,9 @@ export class MirchiGame implements TableGame<Card> {
   private dropOut(kicked: boolean): GameEvent[] {
     this.stepSeq++;
     const left = this.alive();
-    if (left.length <= 1) {
+    // 2v2: the game ends once a whole team is gone
+    const done = this.teams ? this.teams.some((t) => t.every((p) => this.isOut(p))) : left.length <= 1;
+    if (done) {
       // a kick leaves no fair winner; a walk-out hands the game to whoever is left
       if (kicked || left.length === 0) this.aborted = true;
       else this.walkout = true;
@@ -495,6 +533,7 @@ export class MirchiGame implements TableGame<Card> {
   /** the most points among those still in; ties share */
   winners(): string[] {
     if (this.aborted || !this.over || this.closed) return [];
+    if (this.teams) return [...this.teamWinners];
     const still = this.alive();
     const best = Math.max(...still.map((p) => this.scores[p]));
     return still.filter((p) => this.scores[p] === best);
@@ -510,13 +549,14 @@ export class MirchiGame implements TableGame<Card> {
   /** once over: those still in by points (equal points share a place), then the leavers, the later out ranks better */
   placeOf(id: string): number | null {
     if (!this.over || this.aborted || this.kicked.has(id) || !this.order.includes(id)) return null;
+    if (this.teams) return this.placeRec[id] ?? null;
     const still = this.alive();
     if (still.includes(id)) return 1 + still.filter((p) => this.scores[p] > this.scores[id]).length;
     const gone = this.out.filter((p) => !this.kicked.has(p));
     return still.length + gone.length - gone.indexOf(id);
   }
 
-  /** the table as `meId` sees it: their own chillies, spares, sniffs and orders only (watchers: none) */
+  /** the table as `meId` sees it: their own chillies, spares, sniffs and orders only (2v2: also the partner's chillies once planted; watchers: none) */
   view(meId: string, seated = true): MirchiView {
     const seat = seated ? this.order.indexOf(meId) : -1;
     const me = seat >= 0 ? meId : null;
@@ -527,9 +567,13 @@ export class MirchiGame implements TableGame<Card> {
     }
     const locked = this.phase === 'plant' ? Object.keys(this.plantLocks) : Object.keys(this.locks);
     const myChillies = !me ? [] : this.phase === 'plant' ? [...(this.plantLocks[me] ?? [])] : this.hidden.flatMap((h, i) => (h === seat ? [i] : []));
+    const mate = me ? this.mateSeat(seat) : -1;
     return {
       seats: [...this.order],
-      scores: { ...this.scores },
+      scores: Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])),
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: this.teamScores(),
+      ownScores: this.teams ? { ...this.scores } : null,
       out: [...this.out],
       moves: this.moves,
       over: this.over,
@@ -551,6 +595,7 @@ export class MirchiGame implements TableGame<Card> {
       myHolding: me ? this.diggers.filter((d) => d.seat === seat).map((d) => this.holding[this.diggers.indexOf(d)]) : [],
       mySpares: me ? (this.spares[me] ?? 0) : 0,
       mySniffed: me ? (this.sniffed[me] ?? []).filter((s) => this.open[s.cell] === MIRCHI_CLOSED).map((s) => ({ ...s })) : [],
+      partnerChillies: mate >= 0 && this.phase !== 'plant' ? this.hidden.flatMap((h, i) => (h === mate ? [i] : [])) : null,
       myDraft: me && this.phase === 'play' ? this.draftOf(me) : null,
       myLock: me && this.locks[me] ? this.locks[me].map(copyOrder) : null,
       last: this.last

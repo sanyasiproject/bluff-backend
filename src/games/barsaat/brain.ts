@@ -14,8 +14,22 @@ const bump = (h: readonly number[], cells: readonly number[], d: number): number
   return out;
 };
 
-/** mine against the rivals still in: mine - w * (best rival + average rival) / 2 */
+/** 2v2: seats a and b are partners (or the same seat) */
+const sameSide = (v: BarsaatView, a: number, b: number): boolean => a === b || (!!v.teams && a % 2 === b % 2);
+
+/** mine against the rivals still in: mine - w * (best rival + average rival) / 2; 2v2: my team's against the other team's */
 function margin(v: BarsaatView, per: readonly number[], seat: number, w: number): number {
+  if (v.teams) {
+    // a leaver's coast or fields score nothing, so only seats still in count
+    let mine = 0;
+    let theirs = 0;
+    v.seats.forEach((id, s) => {
+      if (v.out.includes(id)) return;
+      if (sameSide(v, s, seat)) mine += per[s];
+      else theirs += per[s];
+    });
+    return mine - w * theirs;
+  }
   let top = 0;
   let sum = 0;
   let n = 0;
@@ -108,7 +122,8 @@ function nadi(v: BarsaatView, id: string, level: BotLevel, rand: () => number): 
 function rims(v: BarsaatView, seat: number): number[] {
   const set = new Set<number>();
   v.fields.forEach((f, i) => {
-    if (f !== seat) return;
+    // 2v2: the partner's fields are ours too
+    if (f < 0 || !sameSide(v, f, seat)) return;
     for (const j of gridNear4(v.size, i)) if (v.fields[j] < 0) set.add(j);
   });
   return [...set].sort((a, b) => v.height[a] - v.height[b]);
@@ -127,7 +142,7 @@ function draft(v: BarsaatView, id: string, level: BotLevel, rand: () => number):
     const ring = Math.min(...nb.map((j) => v.height[j])) - v.height[i];
     let val = (v.level[i] - v.height[i]) * 2 + Math.max(0, ring) + Math.min(depth, 2) * 1.2 - v.height[i] * 0.6;
     if (depth === 0) val -= 3;
-    if (level !== 'normal') val += nb.filter((j) => v.fields[j] === seat).length * (level === 'expert' ? 1.2 : 0.6);
+    if (level !== 'normal') val += nb.filter((j) => v.fields[j] >= 0 && sameSide(v, v.fields[j], seat)).length * (level === 'expert' ? 1.2 : 0.6);
     return [{ i, val: val + rand() * (level === 'normal' ? 3 : 0.3) }];
   });
   opts.sort((a, b) => b.val - a.val);

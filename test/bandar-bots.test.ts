@@ -79,3 +79,38 @@ describe('Bandar Aaya! bots', () => {
     expect((performance.now() - t) / 20).toBeLessThan(20);
   });
 });
+
+describe('Bandar Aaya! bots in 2v2', () => {
+  const teamCfg = (teams: boolean) => parseConfig({ decks: 1, bluffRule: 'one', game: 'bandar', teams, opts: {} });
+  const a = (r: number, c: number) => r * 11 + c;
+
+  it('finish 2v2 games for the team: places 1 and 2 (or a tie), both partners win', () => {
+    const levels: BotLevel[] = ['normal', 'hard', 'expert'];
+    for (let s = 0; s < 30; s++) {
+      const r = mulberry32(3000 + s);
+      const ids = ['P0', 'P1', 'P2', 'P3'];
+      const g = new BandarGame(ids, teamCfg(true), (m) => Math.floor(r() * m), [], r, () => 0);
+      while (!g.over) for (const id of ids) if (g.inPlay(id) && !g.over) bandarModule.move(g, id, bandarModule.botMove(g, id, levels[(s + ids.indexOf(id)) % 3], r));
+      const v = view(g, 'P0');
+      const tie = v.teamScores![0] === v.teamScores![1];
+      expect(Object.values(v.places).sort()).toEqual(tie ? [1, 1, 1, 1] : [1, 1, 2, 2]);
+      expect(g.winners()).toHaveLength(tie ? 4 : 2);
+    }
+  }, 120_000);
+
+  it('a Hard bot throws its banana to save its partner from a monkey, never for a rival', () => {
+    for (const teams of [true, false]) {
+      const g = new BandarGame(['P0', 'P1', 'P2', 'P3'], teamCfg(teams), () => 0, [], () => 0.5, () => 0);
+      g.kids[0].cell = a(6, 4);
+      g.kids[1].cell = a(0, 10);
+      g.kids[2].cell = a(3, 3);
+      g.kids[3].cell = a(10, 10);
+      g.kids[2].mangoes = 3;
+      g.monkeys = [{ cell: a(3, 4), home: a(0, 0), pinned: 0 }];
+      g.mango.fill(false);
+      g.mango[a(10, 0)] = true;
+      const m = decide(view(g, 'P0'), 'P0', 'hard', mulberry32(1));
+      expect(m.banana).toBe(teams);
+    }
+  });
+});

@@ -4,7 +4,7 @@ import type { BarsaatEvent, BetResult, GameEvent, PlayerStats, TableGame } from 
 import {
   BARSAAT_BAANDH_BLOCKS, BARSAAT_BAANDH_FIELDS, BARSAAT_BAANDH_LAST_BLOCKS, BARSAAT_BAANDH_MONSOONS, BARSAAT_BAANDH_ROUNDS,
   BARSAAT_DELTA, BARSAAT_LOCK_MS, BARSAAT_MAX_HEIGHT, BARSAAT_NADI_ROUNDS, BARSAAT_ROCK_AFTER,
-  barsaatDrain, barsaatFieldWater, barsaatLevels, gameOpt,
+  barsaatDrain, barsaatFieldWater, barsaatLevels, contestTeamResult, contestTeamTotals, contestTeams, gameOpt,
   type BarsaatAction, type BarsaatMode, type BarsaatView, type BotLevel, type Card, type GameConfig,
 } from '../../types.js';
 import { decide } from './brain.js';
@@ -36,7 +36,8 @@ export class BarsaatGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2: [seats 0 & 2, seats 1 & 3] (contestTeams): opposite coasts or pooled fields; null in solo play */
+  readonly teams: [string[], string[]] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -65,6 +66,7 @@ export class BarsaatGame implements TableGame<Card> {
   readonly locks = new Map<string, Lock>();
   endsAt: number | null = null;
   readonly botPlans = new Map<string, number>();
+  /** each player's own points (2v2: teamScores adds partners up) */
   readonly scores: Record<string, number>;
   moves = 0;
   last: BarsaatView['last'] = null;
@@ -84,6 +86,7 @@ export class BarsaatGame implements TableGame<Card> {
     const n = order.length;
     if (n < 2 || n > 5) throw new GameError('Barsaat needs 2 to 5 players');
     this.bots = new Set(botIds);
+    this.teams = contestTeams(order, config.teams);
     this.mode = gameOpt<string>(config, 'mode') === 'baandh' ? 'baandh' : 'nadi';
     for (const id of order) this.stats.set(id, emptyStats());
     this.scores = Object.fromEntries(order.map((id) => [id, 0]));
@@ -167,10 +170,28 @@ export class BarsaatGame implements TableGame<Card> {
     return barsaatFieldWater(this.height, this.fields, this.size, this.order.length);
   }
 
+  /** 2v2: each team's pooled points, [seats 0 & 2, seats 1 & 3]; null solo */
+  teamScores(): [number, number] | null {
+    if (!this.teams) return null;
+    const t = contestTeamTotals(this.scores, this.teams);
+    return [tenth(t[0]), tenth(t[1])];
+  }
+
+  /** a player's points as shown: their own, or 2v2 their team's */
+  pointsOf(id: string): number {
+    const t = this.teamScores();
+    return t ? t[this.teams![0].includes(id) ? 0 : 1] : this.scores[id];
+  }
+
   /** a build round opens: its deadline, Baandh's blocks (one more for everyone tied last, unless all are tied), bots' plans */
   private openRound(from: number): void {
     this.endsAt = from + BARSAAT_LOCK_MS;
-    if (this.mode === 'baandh') {
+    if (this.mode === 'baandh' && this.teams) {
+      // 2v2: both partners of the trailing team get the extra block; teams level: nobody does
+      const t = this.teamScores()!;
+      const low = t[0] === t[1] ? -1 : t[0] < t[1] ? 0 : 1;
+      this.blocks = Object.fromEntries(this.order.map((id, i) => [id, i % 2 === low && !this.isOut(id) ? BARSAAT_BAANDH_LAST_BLOCKS : BARSAAT_BAANDH_BLOCKS]));
+    } else if (this.mode === 'baandh') {
       const still = this.still();
       const low = Math.min(...still.map((id) => this.scores[id]));
       const allTied = still.every((id) => this.scores[id] === low);
@@ -323,6 +344,7 @@ export class BarsaatGame implements TableGame<Card> {
     this.stepSeq++;
     this.botPlans.clear();
     this.locks.clear();
+    if (this.teams) return this.endTeams();
     const s = this.scores;
     const sorted = (ids: string[]) => [...ids].sort((a, b) => s[b] - s[a] || this.order.indexOf(a) - this.order.indexOf(b));
     const still = sorted(this.still());
@@ -340,6 +362,20 @@ export class BarsaatGame implements TableGame<Card> {
     for (const id of this.order) {
       const t = this.tallyOf(id);
       t.bestScore = Math.max(t.bestScore, s[id]);
+    }
+    return [{ kind: 'gameOver', loserId: null }];
+  }
+
+  /** 2v2: the team with more pooled points wins (places 1 and 2); winners, then the rest still in, then leavers */
+  private endTeams(): GameEvent[] {
+    const out = this.order.filter((id) => this.isOut(id));
+    const r = contestTeamResult(this.teams!, this.teamScores()!, out, [...this.kicked]);
+    this.winnerIds = this.aborted || this.closed ? [] : r.winnerIds;
+    this.placeRec = r.places;
+    this.places = [...r.winnerIds, ...this.still().filter((id) => !r.winnerIds.includes(id)), ...this.order.filter((id) => this.forfeited.has(id))];
+    for (const id of this.order) {
+      const t = this.tallyOf(id);
+      t.bestScore = Math.max(t.bestScore, this.scores[id]);
     }
     return [{ kind: 'gameOver', loserId: null }];
   }
@@ -368,7 +404,13 @@ export class BarsaatGame implements TableGame<Card> {
     this.botPlans.delete(id);
     this.locks.delete(id);
     const still = this.still();
-    if (still.length <= 1) {
+    // 2v2: the game ends once a whole team is gone
+    if (this.teams && this.teams.some((t) => t.every((p) => this.isOut(p)))) {
+      this.aborted = kicked;
+      this.walkout = !kicked;
+      return this.end();
+    }
+    if (!this.teams && still.length <= 1) {
       this.aborted = kicked || still.length === 0;
       this.walkout = !this.aborted;
       return this.end();
@@ -404,9 +446,14 @@ export class BarsaatGame implements TableGame<Card> {
       if (p !== null) places[id] = p;
     }
     const mine = me ? this.locks.get(me) : undefined;
+    const team = this.teamScores();
     return {
       seats: [...this.order],
-      scores: { ...this.scores },
+      // 2v2: both partners show their team's pooled points
+      scores: team ? Object.fromEntries(this.order.map((id) => [id, this.pointsOf(id)])) : { ...this.scores },
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: team,
+      ownScores: team ? { ...this.scores } : null,
       out: this.order.filter((id) => this.isOut(id)),
       moves: this.moves,
       over: this.over,

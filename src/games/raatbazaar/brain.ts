@@ -1,4 +1,4 @@
-import { RAAT_MINUTES, RAAT_RUNNERS, RAAT_SETUP_MINUTES, raatDistances, raatNextHop, raatPay, type BotLevel, type RaatBazaarView, type RaatRunner, type RaatStall } from '../../types.js';
+import { RAAT_MINUTES, RAAT_RUNNERS, RAAT_SETUP_MINUTES, contestMate, raatDistances, raatNextHop, raatPay, type BotLevel, type RaatBazaarView, type RaatRunner, type RaatStall } from '../../types.js';
 
 /** what a policy reads: open stalls, runners and the minute (from the bot's own view; rivals' orders are secret) */
 interface Read {
@@ -7,14 +7,21 @@ interface Read {
   open: RaatStall[];
   mine: RaatRunner[];
   rivals: RaatRunner[];
+  /** 2v2: my partner's runners (their orders are secret too); [] in solo play */
+  mates: RaatRunner[];
+  /** 2v2: my seat comes after my partner's, so they get a stall we would reach together */
+  second: boolean;
 }
 
-const readOf = (dist: number[][], minute: number, stalls: readonly RaatStall[], runners: readonly RaatRunner[], seat: number): Read => ({
+/** mate: 2v2 the partner's seat index (their runners are not rivals), -1 in solo play */
+const readOf = (dist: number[][], minute: number, stalls: readonly RaatStall[], runners: readonly RaatRunner[], seat: number, mate = -1): Read => ({
   dist,
   minute,
   open: stalls.filter((s) => s.openedBy.length === 0),
   mine: runners.filter((r) => r.seat === seat).sort((a, b) => a.k - b.k),
-  rivals: runners.filter((r) => r.seat !== seat),
+  rivals: runners.filter((r) => r.seat !== seat && r.seat !== mate),
+  mates: runners.filter((r) => r.seat === mate),
+  second: mate >= 0 && mate < seat,
 });
 
 /** the minute a runner standing at `from` (with `work` done there) would open stall s, starting after minute t */
@@ -44,13 +51,17 @@ function greedy(r: Read): (number | null)[] {
 
 type Plan = { first: RaatStall; value: number };
 
-/** Hard's worth of every stall for one runner: pay on arrival, cut when a rival could open it first or with us */
+/** Hard's worth of every stall for one runner: pay on arrival, cut when a rival could open it first or with us; 2v2: left to a partner who gets there first */
 function values(r: Read, run: RaatRunner, rand: () => number): Plan[] {
   return r.open.map((s) => {
     const m = openMinute(r.dist, run.node, run.work, s, r.minute);
     let rt = Infinity;
     for (const o of r.rivals) rt = Math.min(rt, openMinute(r.dist, o.node, o.work, s, r.minute));
-    return { first: s, value: payAt(s, m) * (m < rt ? 1 : m === rt ? 0.5 : 0.3) * (0.92 + rand() * 0.16) };
+    let pt = Infinity;
+    for (const o of r.mates) pt = Math.min(pt, openMinute(r.dist, o.node, o.work, s, r.minute));
+    // the team gains nothing from a second runner on a stall the partner takes first (a tie goes to the earlier seat)
+    const mate = pt < m || (pt === m && r.second) ? 0.3 : 1;
+    return { first: s, value: payAt(s, m) * (m < rt ? 1 : m === rt ? 0.5 : 0.3) * mate * (0.92 + rand() * 0.16) };
   });
 }
 
@@ -79,18 +90,21 @@ function bestPair(r: Read, lists: Plan[][]): (number | null)[] {
 /** Hard: the two runners split the stalls worth most on arrival */
 const paired = (r: Read, rand: () => number) => bestPair(r, r.mine.map((run) => values(r, run, rand)));
 
-/** a quick market played out from here: every seat follows Hard (no jitter), mine first keep `fixed` until those stalls open; my earnings less a share of the best rival's */
+/** a quick market played out from here: every seat follows Hard (no jitter), mine first keep `fixed` until those stalls open; my earnings less a share of the best rival's (2v2: my team's pool against the other team's) */
 function rollout(dist: number[][], v: RaatBazaarView, seat: number, fixed: (number | null)[]): number {
   const stalls = v.stalls.map((s) => ({ ...s, openedBy: [...s.openedBy] }));
   const runners = v.runners.map((r) => ({ ...r }));
   const seats = [...new Set(runners.map((r) => r.seat))];
-  const gain = new Map<number, number>(seats.map((s) => [s, 0]));
+  // who shares a purse: 2v2 the team (seat % 2), else each seat
+  const purse = (s: number) => (v.teams ? s % 2 : s);
+  const mateOf = (s: number) => (v.teams ? contestMate(s) : -1);
+  const gain = new Map<number, number>(seats.map((s) => [purse(s), 0]));
   const keep = [...fixed];
   const half = () => 0.5;
   for (let t = v.minute + 1; t <= RAAT_MINUTES && stalls.some((s) => s.openedBy.length === 0); t++) {
     const orders = new Map<RaatRunner, number | null>();
     for (const s of seats) {
-      const r = readOf(dist, t - 1, stalls, runners, s);
+      const r = readOf(dist, t - 1, stalls, runners, s, mateOf(s));
       const pick = paired(r, half);
       r.mine.forEach((run, i) => {
         const own = s === seat && keep[run.k] !== null && stalls.some((x) => x.node === keep[run.k] && x.openedBy.length === 0);
@@ -106,7 +120,7 @@ function rollout(dist: number[][], v: RaatBazaarView, seat: number, fixed: (numb
         const st = stalls.find((x) => x.node === to && x.openedBy.length === 0);
         if (!st) continue;
         if (st.setup) run.work++;
-        if (!st.setup || run.work >= RAAT_SETUP_MINUTES) openers.set(st, (openers.get(st) ?? new Set()).add(run.seat));
+        if (!st.setup || run.work >= RAAT_SETUP_MINUTES) openers.set(st, (openers.get(st) ?? new Set()).add(purse(run.seat)));
       } else {
         run.node = raatNextHop(dist, v.lanes, run.node, to);
         run.work = 0;
@@ -119,8 +133,8 @@ function rollout(dist: number[][], v: RaatBazaarView, seat: number, fixed: (numb
     }
     for (const run of runners) if (stalls.some((x) => x.node === run.node && x.openedBy.length > 0)) run.work = 0;
   }
-  const rival = Math.max(0, ...seats.filter((s) => s !== seat).map((s) => gain.get(s)!));
-  return gain.get(seat)! - 0.3 * rival;
+  const rival = Math.max(0, ...[...gain.keys()].filter((p) => p !== purse(seat)).map((p) => gain.get(p)!));
+  return gain.get(purse(seat))! - 0.3 * rival;
 }
 
 /** Expert: Hard's few best first stalls for each runner, each pair played out to the market's end against Hard rivals */
@@ -149,7 +163,8 @@ function planner(v: RaatBazaarView, r: Read, seat: number): (number | null)[] {
 /** a bot's standing orders for its runners (by k), from its own view: normal greedy, hard paired, expert played-out plans */
 export function decide(v: RaatBazaarView, meId: string, level: BotLevel, rand: () => number = Math.random): (number | null)[] {
   const seat = v.seats.indexOf(meId);
-  const r = readOf(raatDistances(v.nodes.length, v.lanes), v.minute, v.stalls, v.runners, seat);
+  // 2v2: the partner's runners are on my side, not rivals
+  const r = readOf(raatDistances(v.nodes.length, v.lanes), v.minute, v.stalls, v.runners, seat, v.teams ? contestMate(seat) : -1);
   const picks = level === 'normal' ? greedy(r) : level === 'hard' ? paired(r, rand) : planner(v, r, seat);
   const out = new Array<number | null>(RAAT_RUNNERS).fill(null);
   // nothing worth walking to: wait where it stands (no order on an opened stall)

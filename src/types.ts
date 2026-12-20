@@ -2741,6 +2741,8 @@ export interface PublicUser {
   giftLeft: number;
   /** games whose practice tutorial this account has finished or skipped */
   tutorials: GameKind[];
+  /** games this account starred: the home list shows them first, most played by me first (missing from older servers) */
+  favGames?: GameKind[];
   /** this season's ranked standing; everyone starts at Bronze (older servers send null before a ranked game) */
   rank: RankView | null;
   /** days in a row this player opened the app (login streak); 0 before the first (missing from older servers) */
@@ -3963,37 +3965,37 @@ export const LUDO_MODES = ['classic', 'quick', 'timed', 'master'] as const;
 export type LudoMode = (typeof LUDO_MODES)[number];
 
 export const GAME_CATALOG: readonly GameInfo[] = [
-  { kind: 'barsaat', name: 'Barsaat', emoji: '🌧️', tagline: 'Dig or pile one square in secret. The monsoon decides who owns each valley', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#1565c0', '#2e7d32'],
+  { kind: 'barsaat', name: 'Barsaat', emoji: '🌧️', tagline: 'Dig or pile one square in secret. The monsoon decides who owns each valley', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#1565c0', '#2e7d32'],
     options: [
       { id: 'mode', label: 'Mode', default: 'nadi', choices: [{ value: 'nadi', label: 'Nadi Chor', hint: 'Squares that drain to your coast score' }, { value: 'baandh', label: 'Baandh', hint: 'Your fields score the water standing on them' }] },
     ] },
-  { kind: 'hadd', name: 'Hadd', emoji: '🚩', tagline: 'One piece each: claim, fortify or raid, all at once', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#6d4c41', '#f9a825'], options: [] },
-  { kind: 'hawa', name: 'Hawa Ka Rukh', emoji: '🎈', tagline: "Balloons can't steer. Pick the wind, win the villages", category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#0288d1', '#ffb300'], options: [] },
-  { kind: 'jhoomar', name: 'Jhoomar', emoji: '📿', tagline: 'Snip a thread by your bead. What falls is yours', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#8e24aa', '#ffd54f'],
+  { kind: 'hadd', name: 'Hadd', emoji: '🚩', tagline: 'One piece each: claim, fortify or raid, all at once', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#6d4c41', '#f9a825'], options: [] },
+  { kind: 'hawa', name: 'Hawa Ka Rukh', emoji: '🎈', tagline: "Balloons can't steer. Pick the wind, win the villages", category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#0288d1', '#ffb300'], options: [] },
+  { kind: 'jhoomar', name: 'Jhoomar', emoji: '📿', tagline: 'Snip a thread by your bead. What falls is yours', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#8e24aa', '#ffd54f'],
     options: [
       { id: 'duel', label: 'Two players', default: 'score', choices: [{ value: 'score', label: 'Basket', hint: 'Same scoring as 3 to 5 players' }, { value: 'lastcut', label: 'Last cut', hint: 'No snip limit, +1 a cut, last cut wins' }] },
     ] },
-  { kind: 'khotasikka', name: 'Khota Sikka', emoji: '⚖️', tagline: 'Everyone forges one coin. One balance weighs them all', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#795548', '#ffca28'],
+  { kind: 'khotasikka', name: 'Khota Sikka', emoji: '⚖️', tagline: 'Everyone forges one coin. One balance weighs them all', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#795548', '#ffca28'],
     options: [
       { id: 'expert', label: 'Expert', default: 'off', choices: [{ value: 'off', label: 'Off' }, { value: 'jugaad', label: 'Jugaad', hint: 'Each forger may flip their coin once' }, { value: 'scales', label: 'Three pans', hint: 'Two weighings that name the heaviest or middle pan' }, { value: 'both', label: 'Both' }] },
     ] },
-  { kind: 'bandar', name: 'Bandar Aaya!', emoji: '🐒', tagline: 'Monkeys chase the nearest kid. Lure them onto your friends', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#558b2f', '#ff8f00'], options: [] },
-  { kind: 'mirchi', name: 'Mirchi Maidan', emoji: '🌶️', tagline: 'Plant chillies, dig the field, carry the crop home', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#c62828', '#33691e'], options: [] },
-  { kind: 'raatbazaar', name: 'Raat Bazaar', emoji: '🏮', tagline: 'Open stalls first: each pays its rate for every minute left', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#283593', '#ff7043'],
+  { kind: 'bandar', name: 'Bandar Aaya!', emoji: '🐒', tagline: 'Monkeys chase the nearest kid. Lure them onto your friends', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#558b2f', '#ff8f00'], options: [] },
+  { kind: 'mirchi', name: 'Mirchi Maidan', emoji: '🌶️', tagline: 'Plant chillies, dig the field, carry the crop home', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#c62828', '#33691e'], options: [] },
+  { kind: 'raatbazaar', name: 'Raat Bazaar', emoji: '🏮', tagline: 'Open stalls first: each pays its rate for every minute left', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#283593', '#ff7043'],
     options: [
       { id: 'advanced', label: 'Setup stalls', default: false, choices: [{ value: false, label: 'Off' }, { value: true, label: 'On', hint: 'Some stalls take 2 minutes to open but pay double' }] },
       { id: 'markets', label: 'Markets', default: 3, choices: [{ value: 1, label: '1' }, { value: 3, label: '3', hint: 'Scores add up' }] },
     ] },
-  { kind: 'hissa', name: 'Hissa', emoji: '🔪', tagline: 'You cut, they choose, you keep the last piece', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#ef6c00', '#7cb342'],
+  { kind: 'hissa', name: 'Hissa', emoji: '🔪', tagline: 'You cut, they choose, you keep the last piece', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#ef6c00', '#7cb342'],
     options: [
       { id: 'split', label: 'Cut', default: 'strip', choices: [{ value: 'strip', label: 'Knives', hint: 'Cut the strip into pieces side by side' }, { value: 'free', label: 'Free split', hint: 'Sort the tiles into any piles' }] },
     ] },
-  { kind: 'imli', name: 'Imli Daana', emoji: '🫘', tagline: 'Sow any pit on one shared ring. The last seed captures', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#5d4037', '#a1887f'],
+  { kind: 'imli', name: 'Imli Daana', emoji: '🫘', tagline: 'Sow any pit on one shared ring. The last seed captures', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#5d4037', '#a1887f'],
     options: [
       { id: 'games', label: 'Games', default: 'match', choices: [{ value: 'match', label: 'Match', hint: 'One game per player, each starts one' }, { value: 'single', label: 'One game' }] },
     ] },
-  { kind: 'dhoop', name: 'Dhoop Chhaon', emoji: '☀️', tagline: 'Build tall, shade rivals, sell before the tariff falls', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#f9a825', '#455a64'], options: [] },
-  { kind: 'mela', name: 'Mela Maidan', emoji: '🎪', tagline: 'Rival stalls may never touch. Grab the busy plots', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#d81b60', '#00897b'],
+  { kind: 'dhoop', name: 'Dhoop Chhaon', emoji: '☀️', tagline: 'Build tall, shade rivals, sell before the tariff falls', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#f9a825', '#455a64'], options: [] },
+  { kind: 'mela', name: 'Mela Maidan', emoji: '🎪', tagline: 'Rival stalls may never touch. Grab the busy plots', category: 'mind', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, isNew: true, colors: ['#d81b60', '#00897b'],
     options: [
       { id: 'rule', label: 'Rule', default: 'snort', choices: [{ value: 'snort', label: 'Mela', hint: 'Your stalls may touch, rivals may not' }, { value: 'col', label: 'Bikhre', hint: 'Your own stalls may not touch' }, { value: 'ekrang', label: 'Ek Rang', hint: 'No two stalls may touch' }] },
     ] },
@@ -7460,6 +7462,60 @@ export interface ContestTable {
   winnerIds: string[];
   /** finishing places once over (ties share a place) */
   places: Record<string, number>;
+  /** 2v2 (config.teams with exactly 4 players, contestTeams): the partners, [seats 0 & 2, seats 1 & 3]; null otherwise (missing from older servers) */
+  teams?: [string[], string[]] | null;
+  /** 2v2: each team's pooled score [seats 0 & 2, seats 1 & 3], live; `scores` then gives both partners their team's score; null otherwise */
+  teamScores?: [number, number] | null;
+  /** 2v2: what each player earned themselves (their part of the team's score); null otherwise and in games that only score a team (Hissa) */
+  ownScores?: Record<string, number> | null;
+}
+
+// 2v2 in the contest games: the room seats a 2v2 table in slot order (A1, B1, A2, B2), so partners sit opposite: seats 0 & 2 against 1 & 3
+
+/** 2v2 teams for a contest game: [seats 0 & 2, seats 1 & 3] with teams on and exactly 4 players, else null */
+export function contestTeams(order: readonly string[], teams: boolean | undefined): [string[], string[]] | null {
+  return teams && order.length === 4 ? [[order[0], order[2]], [order[1], order[3]]] : null;
+}
+
+/** 2v2: each seat index's team (0: seats 0 & 2, 1: seats 1 & 3), the `team` argument of the board helpers; null without teams */
+export const contestTeamIndex = (teams: boolean | undefined, players: number): number[] | null => (teams && players === 4 ? [0, 1, 0, 1] : null);
+
+/** 2v2: a seat index's partner (0 <-> 2, 1 <-> 3) */
+export const contestMate = (seat: number): number => (seat + 2) % 4;
+
+/** 2v2: numbers by seat index added up by team, [seats 0 + 2, seats 1 + 3] */
+export const contestTeamSums = (bySeat: readonly number[]): [number, number] => [(bySeat[0] ?? 0) + (bySeat[2] ?? 0), (bySeat[1] ?? 0) + (bySeat[3] ?? 0)];
+
+/** 2v2: numbers by player id added up by team */
+export const contestTeamTotals = (byId: Readonly<Record<string, number>>, teams: readonly (readonly string[])[]): [number, number] => [
+  teams[0].reduce((s, id) => s + (byId[id] ?? 0), 0),
+  teams[1].reduce((s, id) => s + (byId[id] ?? 0), 0),
+];
+
+/**
+ * 2v2 result. A team with someone still in beats a team with nobody left (a walk-out); otherwise the higher pooled score wins,
+ * then the higher `tie` (Hadd: cells); equal on both: a tie. Winners: the winning team's players still in (a tie: everyone still in),
+ * place 1; everyone else gets place 2, but `kicked` players get no place. `out`: everyone who left or was removed
+ */
+export function contestTeamResult(
+  teams: readonly (readonly string[])[],
+  teamScores: readonly [number, number],
+  out: readonly string[],
+  kicked: readonly string[] = [],
+  tie: readonly [number, number] | null = null,
+): { team: 0 | 1 | null; winnerIds: string[]; places: Record<string, number> } {
+  const isIn = (id: string) => !out.includes(id);
+  const alive = [teams[0].some(isIn), teams[1].some(isIn)];
+  let team: 0 | 1 | null = null;
+  if (alive[0] !== alive[1]) team = alive[0] ? 0 : 1;
+  else {
+    const d = teamScores[0] - teamScores[1] || (tie ? tie[0] - tie[1] : 0);
+    team = d > 0 ? 0 : d < 0 ? 1 : null;
+  }
+  const winnerIds = (team === null ? [...teams[0], ...teams[1]] : [...teams[team]]).filter(isIn);
+  const places: Record<string, number> = {};
+  for (const id of [...teams[0], ...teams[1]]) if (!kicked.includes(id)) places[id] = winnerIds.includes(id) ? 1 : 2;
+  return { team, winnerIds, places };
 }
 
 /** keys picked by more than one seat in one step: under the clash rule (AoC 2022 Day 23) every one of those picks bounces; -1 is ignored */
@@ -7692,14 +7748,14 @@ export function haddStarts(players: number): number[] {
   return rc.map(([r, c]) => r * size + c);
 }
 
-/** cells a seat may pick: its own land connected (4 ways) to its piece, plus every cell one step outside that land */
-export function haddReach(owner: readonly number[], size: number, piece: number, seat: number): number[] {
+/** cells a seat may pick: its own land connected (4 ways) to its piece, plus every cell one step outside that land; 2v2 (mate: the partner's seat index) counts the partner's land as its own */
+export function haddReach(owner: readonly number[], size: number, piece: number, seat: number, mate = -1): number[] {
   if (piece < 0) return [];
   const land = new Set<number>([piece]);
   const q = [piece];
   for (let k = 0; k < q.length; k++) {
     for (const j of gridNear4(size, q[k])) {
-      if (!land.has(j) && owner[j] === seat) {
+      if (!land.has(j) && (owner[j] === seat || (mate >= 0 && owner[j] === mate))) {
         land.add(j);
         q.push(j);
       }
@@ -7717,8 +7773,10 @@ export type HaddResult = 'claim' | 'fortify' | 'move' | 'chip' | 'capture' | 'bo
  * except that cell's owner. Then from the turn's start: empty -> claimed at level 1; own -> one level up (cap: just move);
  * a rival's cell with any piece on it -> blocked; else one level down, captured at zero (yours at level 1). The piece moves
  * onto claimed, fortified and captured cells; after a bounce, block or chip it stays where it was.
+ * 2v2 (team: each seat index's team, contestTeamIndex): a partner's cell plays like your own (fortify, or just move at the cap;
+ * it stays the partner's), so partners never chip or capture each other; the bounce rule is unchanged (only the cell's owner stays).
  */
-export function haddResolve(owner: readonly number[], level: readonly number[], pos: readonly number[], picks: readonly number[]): { owner: number[]; level: number[]; pos: number[]; results: HaddResult[] } {
+export function haddResolve(owner: readonly number[], level: readonly number[], pos: readonly number[], picks: readonly number[], team: readonly number[] | null = null): { owner: number[]; level: number[]; pos: number[]; results: HaddResult[] } {
   const no = owner.slice();
   const nl = level.slice();
   const np = pos.slice();
@@ -7728,7 +7786,7 @@ export function haddResolve(owner: readonly number[], level: readonly number[], 
     if (t < 0 || pos[s] < 0) return 'none';
     const o = owner[t];
     if ((count.get(t) ?? 0) > 1 && o !== s) return 'bounce';
-    if (o === s) {
+    if (o === s || (team !== null && o >= 0 && team[o] === team[s])) {
       np[s] = t;
       if (level[t] >= HADD_MAX_LEVEL) return 'move';
       nl[t] = level[t] + 1;
@@ -7837,8 +7895,8 @@ export function hawaStep(b: { row: number; col: number; layer: number }, d: numb
   return { row, col: (((b.col + dx) % cols) + cols) % cols, layer, lost: row < 0 || row >= HAWA_ROWS };
 }
 
-/** who holds each village: the seat of the nearest balloon in reach (squared distance, wrapping), -1 none, -2 jammed (rivals tie) */
-export function hawaHolders(villages: readonly { cell: number }[], balloons: readonly HawaBalloon[], cols: number): number[] {
+/** who holds each village: the seat of the nearest balloon in reach (squared distance, wrapping), -1 none, -2 jammed (rivals tie); 2v2 (team: contestTeamIndex): partners never jam, a tie inside one team goes to its lower seat */
+export function hawaHolders(villages: readonly { cell: number }[], balloons: readonly HawaBalloon[], cols: number, team: readonly number[] | null = null): number[] {
   return villages.map((v) => {
     const vr = Math.floor(v.cell / cols);
     const vc = v.cell % cols;
@@ -7856,6 +7914,8 @@ export function hawaHolders(villages: readonly { cell: number }[], balloons: rea
       }
       if (d2 === best) seats.add(b.seat);
     }
+    const tied = [...seats].sort((a, b) => a - b);
+    if (team !== null && tied.length > 1 && tied.every((x) => team[x] === team[tied[0]])) return tied[0];
     return seats.size === 0 ? -1 : seats.size > 1 ? -2 : [...seats][0];
   });
 }
@@ -7904,7 +7964,7 @@ export const JHOOMAR_CUT = 1;
 export interface JhoomarBead {
   /** row * cols + col on the lattice */
   cell: number;
-  /** seat index, -1 for gold */
+  /** seat index, -1 for gold; 2v2: the team's colour instead (jhoomarColour: 0 seats 0 & 2, 1 seats 1 & 3) */
   owner: number;
   alive: boolean;
 }
@@ -7949,7 +8009,10 @@ export function jhoomarFalls(beads: readonly JhoomarBead[], threads: readonly Jh
   return beads.flatMap((b, i) => (b.alive && !hang[i] ? [i] : []));
 }
 
-/** threads a seat may snip: alive threads touching one of its alive beads */
+/** the bead colour (JhoomarBead.owner) a seat plays: its seat index; 2v2: its team (0 seats 0 & 2, 1 seats 1 & 3), one colour per team */
+export const jhoomarColour = (seat: number, teams: boolean): number => (teams ? seat % 2 : seat);
+
+/** threads a seat may snip: alive threads touching one of its alive beads (2v2: pass jhoomarColour, so either partner snips by the team's beads) */
 export function jhoomarLegal(beads: readonly JhoomarBead[], threads: readonly JhoomarThread[], seat: number): number[] {
   const mine = (i: number) => i >= 0 && beads[i].alive && beads[i].owner === seat;
   return threads.flatMap((t, k) => (t.alive && (mine(t.a) || mine(t.b)) ? [k] : []));
@@ -7971,7 +8034,7 @@ export interface JhoomarView extends ContestTable {
   snipsLeft: Record<string, number> | null;
   /** points from snips */
   basket: Record<string, number>;
-  /** own beads still hanging */
+  /** own beads still hanging; 2v2: the team's beads still hanging, the same for both partners (counted once in the team's score) */
   hanging: Record<string, number>;
   /** threads I may snip now ([] when it is not my turn) */
   legal: number[];
@@ -8076,6 +8139,10 @@ export interface KhotaSikkaView extends ContestTable {
   myLock: { forge: KhotaForgery | null; claim: KhotaForgery | null } | null;
   /** everyone's forgeries once over */
   forgeries: Record<string, KhotaForgery> | null;
+  /** 2v2: my partner's forgery once the forge step has resolved (partners see both forgeries); null before, otherwise and for watchers */
+  partnerForgery?: KhotaForgery | null;
+  /** 2v2: my partner's Jugaad, so their forgery reads right; null otherwise and for watchers */
+  partnerJugaad?: 'off' | 'ready' | 'armed' | 'used' | null;
 }
 export type KhotaSikkaMoveInput =
   | { type: 'forge'; coin: number; dir: 1 | -1 }
@@ -8314,6 +8381,8 @@ export interface MirchiView extends ContestTable {
   mySpares: number;
   /** closed cells my sniff read: chilli or not */
   mySniffed: { cell: number; chilli: boolean }[];
+  /** 2v2: my partner's live chillies once the plant phase is over (partners see both plantings); null otherwise and for watchers */
+  partnerChillies?: number[] | null;
   /** my seat's orders so far this round by digger k (a partner sees the other's), null for watchers */
   myDraft: MirchiOrder[] | null;
   myLock: MirchiOrder[] | null;
@@ -8375,7 +8444,7 @@ export interface RaatStall {
   /** seat indexes that opened it (several: split); [] while closed */
   openedBy: number[];
   minute: number | null;
-  /** what each opener got */
+  /** what each opener got; 2v2: what each opening team got (the pay splits between teams, not partners) */
   paid: number;
 }
 export interface RaatRunner {
@@ -8464,6 +8533,12 @@ export function hissaAdd(have: readonly number[], tiles: readonly HissaTile[]): 
   return out;
 }
 
+/** 2v2 pooled baskets: each team's holdings added up, [seats 0 + 2, seats 1 + 3]; score them with hissaScores (one score per team) */
+export function hissaPool(have: readonly (readonly number[])[]): [number[], number[]] {
+  const add = (a: readonly number[] = [], b: readonly number[] = []) => Array.from({ length: Math.max(a.length, b.length) }, (_, i) => (a[i] ?? 0) + (b[i] ?? 0));
+  return [add(have[0], have[2]), add(have[1], have[3])];
+}
+
 /** scores by seat: per good, everyone with the most baskets (> 0) gets HISSA_FIRST, everyone with the next value below it (> 0) HISSA_SECOND; HISSA_SPOILED a spoiled tile */
 export function hissaScores(have: readonly (readonly number[])[]): number[] {
   return have.map((h) => {
@@ -8500,6 +8575,8 @@ export interface HissaView extends ContestTable {
   taken: (string | null)[];
   /** [5 goods' baskets..., spoiled tiles] per player */
   have: Record<string, number[]>;
+  /** 2v2: each team's pooled holdings (hissaPool), [seats 0 & 2, seats 1 & 3]; null otherwise */
+  teamHave?: [number[], number[]] | null;
   last: (MindLast & { type: 'cut' | 'take'; piece: number | null }) | null;
 }
 /** cut: strip mode knives (gap indexes); split: free mode piles (tile indexes, every tile once); take: a free piece's index */
@@ -8602,8 +8679,8 @@ export function dhoopCentre(size: number, cell: number): boolean {
   return r >= 2 && c >= 2 && r <= size - 3 && c <= size - 3;
 }
 
-/** pieces in shade this phase: a piece of height h >= 1 shades the next h cells in the phase's shadow direction, darkening pieces no taller than it */
-export function dhoopShaded(owner: readonly number[], height: readonly number[], size: number, phase: number): boolean[] {
+/** pieces in shade this phase: a piece of height h >= 1 shades the next h cells in the phase's shadow direction, darkening pieces no taller than it; 2v2 (team: contestTeamIndex): never a partner's piece (the shadow passes over it) */
+export function dhoopShaded(owner: readonly number[], height: readonly number[], size: number, phase: number, team: readonly number[] | null = null): boolean[] {
   const [dr, dc] = DHOOP_SHADOW[phase % 3];
   const shaded = owner.map(() => false);
   owner.forEach((o, i) => {
@@ -8615,15 +8692,16 @@ export function dhoopShaded(owner: readonly number[], height: readonly number[],
       const cc = c + k * dc;
       if (rr < 0 || cc < 0 || rr >= size || cc >= size) break;
       const t = rr * size + cc;
-      if (owner[t] >= 0 && height[t] <= height[i]) shaded[t] = true;
+      const mate = team !== null && owner[t] >= 0 && owner[t] !== o && team[owner[t]] === team[o];
+      if (owner[t] >= 0 && height[t] <= height[i] && !mate) shaded[t] = true;
     }
   });
   return shaded;
 }
 
-/** sunshine each seat earns this phase: every unshaded piece of height >= 1 earns its height */
-export function dhoopIncome(owner: readonly number[], height: readonly number[], size: number, phase: number, players: number): number[] {
-  const sh = dhoopShaded(owner, height, size, phase);
+/** sunshine each seat earns this phase: every unshaded piece of height >= 1 earns its height (2v2: pass team, see dhoopShaded) */
+export function dhoopIncome(owner: readonly number[], height: readonly number[], size: number, phase: number, players: number, team: readonly number[] | null = null): number[] {
+  const sh = dhoopShaded(owner, height, size, phase, team);
   const inc = new Array<number>(players).fill(0);
   owner.forEach((o, i) => {
     if (o >= 0 && height[i] >= 1 && !sh[i]) inc[o] += height[i];
@@ -8717,13 +8795,13 @@ export function melaNeighbours(plots: number, edges: readonly (readonly [number,
   return nb;
 }
 
-/** plots a seat may take now under the rule */
-export function melaLegal(plots: readonly MelaPlot[], nb: readonly (readonly number[])[], seat: number, rule: MelaRule): number[] {
+/** plots a seat may take now under the rule; 2v2 (mate: the partner's seat index): a partner's stall never stops a plot (snort: only the other team's do) */
+export function melaLegal(plots: readonly MelaPlot[], nb: readonly (readonly number[])[], seat: number, rule: MelaRule, mate = -1): number[] {
   return plots.flatMap((p, i) => {
     if (p.owner >= 0) return [];
     const bad = nb[i].some((j) => {
       const o = plots[j].owner;
-      if (o < 0) return false;
+      if (o < 0 || (mate >= 0 && o === mate)) return false;
       return rule === 'ekrang' || (rule === 'snort' ? o !== seat : o === seat);
     });
     return bad ? [] : [i];

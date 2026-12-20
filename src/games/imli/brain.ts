@@ -49,6 +49,11 @@ interface Node {
   kitty: number;
 }
 
+/** whose seeds count as one side's: 2v2 partners (seat % 2), else each seat alone */
+type Ally = (a: number, b: number) => boolean;
+const solo: Ally = (a, b) => a === b;
+const allyOf = (v: ImliView): Ally => (v.teams ? (a, b) => a % 2 === b % 2 : solo);
+
 /** what a sow gives each seat (by index in `seats`) */
 function sowGains(s: Node, pit: number, mover: number, players: number): { node: Node; gains: Map<number, number> } {
   const r = imliSow(s.pits, pit, players, s.kitty);
@@ -69,17 +74,17 @@ function turnOrder(v: ImliView, from: string): number[] {
   return out;
 }
 
-/** a rival's sow under my model of them: the most they bank now, less what the next seat could then bank */
-function rivalSow(s: Node, mover: number, next: number, players: number): number {
+/** a rival's sow under my model of them: the most they (2v2: their team) bank now, less what the next seat could then bank (2v2: plus a little when that is their partner) */
+function rivalSow(s: Node, mover: number, next: number, players: number, ally: Ally = solo): number {
   let best = -1;
   let bestV = -Infinity;
   for (const pit of nonEmpty(s.pits)) {
     const a = sowGains(s, pit, mover, players);
     let v = 0;
-    for (const [i, g] of a.gains) v += i === mover ? g : -g;
+    for (const [i, g] of a.gains) v += ally(i, mover) ? g : -g;
     let reply = 0;
     for (const q of nonEmpty(a.node.pits)) reply = Math.max(reply, sowGains(a.node, q, next, players).gains.get(next) ?? 0);
-    v -= 0.5 * reply;
+    v -= (next !== mover && ally(next, mover) ? -0.25 : 0.5) * reply;
     if (v > bestV) {
       bestV = v;
       best = pit;
@@ -88,17 +93,17 @@ function rivalSow(s: Node, mover: number, next: number, players: number): number
   return best;
 }
 
-/** my best over `mine` more sows of mine, rivals playing their own best between (value: my seeds minus the rivals' average) */
-function lookahead(s: Node, turns: number[], me: number, players: number, mine: number): number {
-  const rivals = Math.max(1, turns.length - 1);
-  // the rivals' sows up to my next turn
+/** my best over `mine` more sows of mine, rivals playing their own best between (value: my seeds minus the rivals' average; 2v2: my team's seeds, my partner's sows count as mine) */
+function lookahead(s: Node, turns: number[], me: number, players: number, mine: number, ally: Ally = solo): number {
+  const rivals = Math.max(1, turns.filter((t) => !ally(t, me)).length);
+  // the other seats' sows up to my next turn
   let node = s;
   let d = 0;
   for (let k = 1; k < turns.length; k++) {
-    const pit = rivalSow(node, turns[k], turns[(k + 1) % turns.length], players);
+    const pit = rivalSow(node, turns[k], turns[(k + 1) % turns.length], players, ally);
     if (pit < 0) return d;
     const a = sowGains(node, pit, turns[k], players);
-    for (const [i, g] of a.gains) d += i === me ? g : -g / rivals;
+    for (const [i, g] of a.gains) d += ally(i, me) ? g : -g / rivals;
     node = a.node;
   }
   if (mine <= 0) return d;
@@ -108,8 +113,8 @@ function lookahead(s: Node, turns: number[], me: number, players: number, mine: 
   for (const pit of moves) {
     const a = sowGains(node, pit, me, players);
     let v = 0;
-    for (const [i, g] of a.gains) v += i === me ? g : -g / rivals;
-    best = Math.max(best, v + lookahead(a.node, turns, me, players, mine - 1));
+    for (const [i, g] of a.gains) v += ally(i, me) ? g : -g / rivals;
+    best = Math.max(best, v + lookahead(a.node, turns, me, players, mine - 1, ally));
   }
   return d + best;
 }
@@ -127,6 +132,7 @@ export function decide(v: ImliView, me: string, level: BotLevel, rand: () => num
   const players = v.seats.length;
   const seat = v.seats.indexOf(me);
   const turns = turnOrder(v, me);
+  const ally = allyOf(v);
   const start: Node = { pits: v.pits, kitty: v.kitty };
   const gainOf = (pit: number, mover: number, s: Node = start) => {
     const { node, gains } = sowGains(s, pit, mover, players);
@@ -144,13 +150,15 @@ export function decide(v: ImliView, me: string, level: BotLevel, rand: () => num
   }
   if (level === 'hard') {
     const next = turns[1 % turns.length];
+    // 2v2: a capture left for my partner helps the team; one left for a rival hurts it
+    const w = next !== seat && ally(next, seat) ? -IMLI_BOT.hard.reply / 2 : IMLI_BOT.hard.reply;
     return {
       type: 'sow',
       pit: pickBest(
         moves.map((pit) => {
           const a = gainOf(pit, seat);
           const replies = nonEmpty(a.node.pits).map((q) => gainOf(q, next, a.node).net);
-          return { pit, v: a.net - IMLI_BOT.hard.reply * (replies.length ? Math.max(...replies) : 0) };
+          return { pit, v: a.net - w * (replies.length ? Math.max(...replies) : 0) };
         }),
         rand,
       ),
@@ -160,12 +168,12 @@ export function decide(v: ImliView, me: string, level: BotLevel, rand: () => num
   if (players === 2 && turns.length === 2 && v.pits.length <= 8) {
     return { type: 'sow', pit: pickBest(moves.map((pit) => { const { net, next } = net2(v.pits, pit); return { pit, v: net - imliSolve(next) }; }), rand) };
   }
-  // my sow, then whole rounds of rivals playing their own best and my best reply
-  const rivals = Math.max(1, turns.length - 1);
+  // my sow, then whole rounds of rivals playing their own best and my best reply (2v2: my partner plays for our team)
+  const rivals = Math.max(1, turns.filter((t) => !ally(t, seat)).length);
   return { type: 'sow', pit: pickBest(moves.map((pit) => {
     const { node, gains } = sowGains(start, pit, seat, players);
     let d = 0;
-    for (const [i, g] of gains) d += i === seat ? g : -g / rivals;
-    return { pit, v: d + lookahead(node, turns, seat, players, IMLI_BOT.expert.depth - 1) };
+    for (const [i, g] of gains) d += ally(i, seat) ? g : -g / rivals;
+    return { pit, v: d + lookahead(node, turns, seat, players, IMLI_BOT.expert.depth - 1, ally) };
   }), rand) };
 }

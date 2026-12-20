@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { decide } from '../src/games/raatbazaar/brain.js';
 import { RAAT_MIN_MS, RAAT_START_MS, RaatBazaarGame } from '../src/games/raatbazaar/game.js';
 import { RAAT_BIG, raatMap } from '../src/games/raatbazaar/map.js';
 import { parseRaatBazaarMove, raatbazaarModule } from '../src/games/raatbazaar/module.js';
@@ -292,5 +293,174 @@ describe('Raat Bazaar markets and the end', () => {
     expect(raatbazaarModule.describe(g, split, name)).toEqual(['play', 'A and B split the 3 stall: 25 each']);
     expect(raatbazaarModule.describe(g, { kind: 'raatbazaar', ev: { type: 'market', market: 2 } }, name)).toEqual(['round', 'Market 2 of 3 opens 🏮']);
     expect(raatbazaarModule.describe(g, { kind: 'raatbazaar', ev: { type: 'lock', playerId: 'A', auto: false } }, name)).toBeNull();
+  });
+});
+
+describe('Raat Bazaar 2v2', () => {
+  const four = ['A', 'B', 'C', 'D'];
+  function teamSetUp(opts: object = {}, teams = true, bots: string[] = [], seed = 1) {
+    const clock = { t: 1_000 };
+    const g = new RaatBazaarGame(four, { ...cfg(opts), teams }, intOf(seed), bots, mulberry32(seed + 3), () => clock.t);
+    return { g, clock };
+  }
+  /** a straight lane of junctions: A's and C's gates at 0, B's and D's at the far end */
+  function onLine4(g: RaatBazaarGame, stalls: RaatStall[], n = 7) {
+    g.nodes = Array.from({ length: n }, (_, i) => ({ x: i / (n - 1), y: 0.5 }));
+    g.lanes = Array.from({ length: n - 1 }, (_, i) => [i, i + 1] as [number, number]);
+    g.gates = [0, n - 1, 0, n - 1];
+    g.stalls = stalls;
+    g.runners = [0, 1, 2, 3].flatMap((seat) => [0, 1].map((k) => ({ seat, k, node: g.gates[seat], work: 0 })));
+  }
+  const put = (g: RaatBazaarGame, seat: number, k: number, node: number) => (g.runners.find((r) => r.seat === seat && r.k === k)!.node = node);
+  /** one minute where A + C open the 5 together, A + B split the 3, and B + C + D split the 2 */
+  function threeStalls(teams: boolean) {
+    const s = teamSetUp({ markets: 1 }, teams);
+    onLine4(s.g, [stall(2, 5), stall(4, 3), stall(5, 2)]);
+    put(s.g, 0, 0, 2);
+    put(s.g, 2, 0, 2);
+    put(s.g, 0, 1, 4);
+    put(s.g, 1, 0, 4);
+    put(s.g, 1, 1, 5);
+    put(s.g, 2, 1, 5);
+    put(s.g, 3, 0, 5);
+    s.g.setOrder('A', 0, 2);
+    s.g.setOrder('A', 1, 4);
+    s.g.setOrder('C', 0, 2);
+    s.g.setOrder('C', 1, 5);
+    s.g.setOrder('B', 0, 4);
+    s.g.setOrder('B', 1, 5);
+    s.g.setOrder('D', 0, 5);
+    s.g.lock('D');
+    const ev = tick(s.g, s.clock);
+    return { ...s, ev };
+  }
+
+  it('teams are seats 0 & 2 against 1 & 3, with pooled scores, team scores and own scores in every view', () => {
+    const { g } = teamSetUp();
+    expect(g.teams).toEqual([['A', 'C'], ['B', 'D']]);
+    const v = g.view('B', true);
+    expect(v).toMatchObject({ teams: [['A', 'C'], ['B', 'D']], teamScores: [0, 0], ownScores: { A: 0, B: 0, C: 0, D: 0 } });
+    expect(v.runners).toHaveLength(8);
+    // orders stay secret from the partner too
+    g.setOrder('A', 0, g.stalls[0].node);
+    expect(g.view('C', true).myOrders).toEqual([null, null]);
+    expect(g.view('W', false)).toMatchObject({ myOrders: null, teams: [['A', 'C'], ['B', 'D']] });
+  });
+
+  it('a stall splits between teams, not partners; a team share counts for its lower opening seat', () => {
+    const { g, ev } = threeStalls(true);
+    const full = raatPay(5, 1, false);
+    expect(g.stalls[0]).toMatchObject({ openedBy: [0, 2], minute: 1, paid: full });
+    expect(g.stalls[1]).toMatchObject({ openedBy: [0, 1], paid: Math.floor(raatPay(3, 1, false) / 2) });
+    expect(g.stalls[2]).toMatchObject({ openedBy: [1, 2, 3], paid: Math.floor(raatPay(2, 1, false) / 2) });
+    const own = { A: full + 28, B: 28 + 19, C: 19, D: 0 };
+    const v = g.view('A', true);
+    expect(v.ownScores).toEqual(own);
+    expect(v.teamScores).toEqual([own.A + own.C, own.B + own.D]);
+    expect(v.scores).toEqual({ A: own.A + own.C, C: own.A + own.C, B: own.B + own.D, D: own.B + own.D });
+    expect(ev).toContainEqual({ kind: 'raatbazaar', ev: { type: 'minute', market: 1, minute: 1, opened: [{ stall: 0, seats: ['A', 'C'], each: full }, { stall: 1, seats: ['A', 'B'], each: 28 }, { stall: 2, seats: ['B', 'C', 'D'], each: 19 }] } });
+    const minute = (opened: { stall: number; seats: string[]; each: number }[]) => ({ kind: 'raatbazaar', ev: { type: 'minute', market: 1, minute: 1, opened } }) as GameEvent;
+    expect(raatbazaarModule.describe(g, minute([{ stall: 0, seats: ['A', 'C'], each: full }]), name)).toEqual(['play', `A and C open the 5 stall together: +${full} 🏮`]);
+    expect(raatbazaarModule.describe(g, minute([{ stall: 1, seats: ['A', 'B'], each: 28 }]), name)).toEqual(['play', 'A and B split the 3 stall: 28 a team']);
+    // every stall open: the market and the game end; the pooled team wins together
+    expect(g.over).toBe(true);
+    expect(g.winners()).toEqual(['A', 'C']);
+    expect(g.view('A', true).places).toEqual({ A: 1, C: 1, B: 2, D: 2 });
+    expect(g.places).toEqual(['A', 'C', 'B', 'D']);
+    expect(g.losers()).toEqual(['B', 'D']);
+    expect(raatbazaarModule.describe(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', `Game over. A and C win with ${own.A + own.C} 🎉`]);
+    // best-score counters keep each player's own earnings
+    expect(raatbazaarModule.tallies!(g, 'C')).toMatchObject({ bestScore: 19, stalls: 2 });
+  });
+
+  it('level teams tie: everyone still in shares 1st', () => {
+    const { g, clock } = teamSetUp({ markets: 1 });
+    onLine4(g, [stall(3, 4)]);
+    put(g, 0, 0, 3);
+    put(g, 1, 0, 3);
+    g.setOrder('A', 0, 3);
+    g.setOrder('B', 0, 3);
+    for (const id of four) g.lock(id);
+    tick(g, clock);
+    expect(g.over).toBe(true);
+    expect(g.view('A', true).teamScores).toEqual([38, 38]);
+    expect(g.winners().sort()).toEqual(four);
+    expect(g.view('A', true).places).toEqual({ A: 1, B: 1, C: 1, D: 1 });
+    expect(raatbazaarModule.describe(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game over. Both teams tie with 38 🤝']);
+  });
+
+  it("a leaver's runners go and their money stays in the pool; the partner plays on; a team fully gone is a walk-out", () => {
+    const { g, clock } = teamSetUp({ markets: 1 });
+    g.scores.set('C', 50);
+    g.leave('C');
+    expect(g.over).toBe(false);
+    expect(g.runners.filter((r) => r.seat === 2)).toEqual([]);
+    expect(g.view('A', true).teamScores).toEqual([50, 0]);
+    expect(() => g.lock('C')).toThrow("You're not playing this game");
+    g.setOrder('A', 0, g.stalls[0].node);
+    tick(g, clock);
+    expect(g.minute).toBe(1);
+    g.leave('B');
+    expect(g.over).toBe(false);
+    g.leave('D');
+    expect(g.over && g.walkout).toBe(true);
+    expect(g.winners()).toEqual(['A']);
+    expect(g.view('A', true).places).toEqual({ A: 1, B: 2, C: 2, D: 2 });
+    expect(raatbazaarModule.describe(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game over. A wins 🎉']);
+    const w = teamSetUp();
+    w.g.leave('B');
+    w.g.leave('D');
+    expect(w.g.winners()).toEqual(['A', 'C']);
+    expect(raatbazaarModule.describe(w.g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game over. A and C win 🎉']);
+    // a kick that empties a team: nobody wins
+    const k = teamSetUp();
+    k.g.leave('B');
+    k.g.removePlayer('D');
+    expect(k.g.over && k.g.aborted).toBe(true);
+    expect(k.g.winners()).toEqual([]);
+    expect(raatbazaarModule.describe(k.g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game stopped, a team lost its players. No coins moved']);
+  });
+
+  it('a Hard bot leaves a stall its partner opens first and sends both runners elsewhere', () => {
+    const { g } = teamSetUp({ markets: 1 });
+    onLine4(g, [stall(1, 6), stall(5, 5), stall(6, 4)], 11);
+    for (const k of [0, 1]) {
+      put(g, 0, k, 3);
+      put(g, 2, k, 1);
+      put(g, 1, k, 10);
+      put(g, 3, k, 10);
+    }
+    for (let s = 1; s <= 20; s++) {
+      const want = decide(g.view('A', true), 'A', 'hard', mulberry32(s));
+      expect(want).not.toContain(1);
+      expect([...want].sort()).toEqual([5, 6]);
+    }
+  });
+
+  it('bots play whole 2v2 games at every level; partners always share the result', () => {
+    for (const level of ['normal', 'hard', 'expert'] as const) {
+      const clock = { t: 0 };
+      const g = new RaatBazaarGame(four, { ...cfg({ markets: 1 }), botLevel: level, teams: true }, intOf(7), four, mulberry32(9), () => clock.t);
+      for (let s = g.nextStep(), n = 0; s && n < 500; s = g.nextStep(), n++) {
+        clock.t = Math.max(clock.t, s.at);
+        s.run();
+      }
+      expect(g.over).toBe(true);
+      const v = g.view('A', true);
+      expect(v.places.A).toBe(v.places.C);
+      expect(v.places.B).toBe(v.places.D);
+      expect(v.teamScores![0] + v.teamScores![1]).toBe(Object.values(v.ownScores!).reduce((a, b) => a + b, 0));
+    }
+  });
+
+  it('the same 4-player game with teams off is unchanged: partners are rivals and split', () => {
+    const { g } = threeStalls(false);
+    expect(g.teams).toBeNull();
+    expect(g.stalls[0]).toMatchObject({ openedBy: [0, 2], paid: Math.floor(raatPay(5, 1, false) / 2) });
+    expect(g.stalls[2]).toMatchObject({ openedBy: [1, 2, 3], paid: Math.floor(raatPay(2, 1, false) / 3) });
+    const v = g.view('A', true);
+    expect(v).toMatchObject({ teams: null, teamScores: null, ownScores: null });
+    expect(v.scores.A).toBe(g.scores.get('A'));
+    expect(g.winners()).toEqual(['A']);
   });
 });

@@ -106,3 +106,24 @@ describe('Dhoop Chhaon bot levels', () => {
     expect(decide(g.view('B', true), 'B', 'expert', () => 0.5)).toEqual(before);
   });
 });
+
+describe('Dhoop Chhaon 2v2 bots', () => {
+  it('every level mix plays a whole 2v2 game through the checks; the higher team wins together', () => {
+    const tcfg = parseConfig({ decks: 1, bluffRule: 'one', game: 'dhoop', teams: true });
+    for (let seed = 1; seed <= 6; seed++) {
+      const ids = ['A', 'B', 'C', 'D'];
+      const levels = ids.map((_, i) => LEVELS[(seed + i) % 3]);
+      const r = mulberry32(seed);
+      const g = new DhoopGame(ids, tcfg, (m) => Math.floor(r() * m), [], () => 0);
+      while (!g.over) {
+        const phase = g.phase;
+        for (const id of g.waiting()) {
+          dhoopModule.move(g, id, decide(g.view(id, true), id, levels[ids.indexOf(id)], r));
+          if (g.phase !== phase) break;
+        }
+      }
+      const [a, b] = g.view('A', true).teamScores!;
+      expect(g.winners()).toEqual(a === b ? ['A', 'C', 'B', 'D'] : a > b ? ['A', 'C'] : ['B', 'D']);
+    }
+  }, 60_000);
+});

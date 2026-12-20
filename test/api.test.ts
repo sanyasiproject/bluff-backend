@@ -475,6 +475,23 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     expect((await api().get('/api/me').set(auth)).body.user.tutorials).toEqual(['crazy7', 'bluff']);
   });
 
+  it('keeps favourite games on the account: any number, starred and unstarred, on every phone', async () => {
+    const reg = await register('fav_games');
+    const auth = bearer(reg.body.token);
+    expect(reg.body.user.favGames).toEqual([]);
+    const star = (game: unknown, on: unknown) => api().post('/api/me/favourite-game').set(auth).send({ game, on });
+    expect((await api().post('/api/me/favourite-game').send({ game: 'ludo', on: true })).status).toBe(401);
+    expect((await star('poker', true)).status).toBe(400);
+    expect((await star('ludo', 'yes')).status).toBe(400);
+    for (const g of ['ludo', 'chess', 'barsaat', 'hissa']) expect((await star(g, true)).status).toBe(200);
+    expect((await star('ludo', true)).body.user.favGames).toEqual(['ludo', 'chess', 'barsaat', 'hissa']);
+    expect((await star('chess', false)).body.user.favGames).toEqual(['ludo', 'barsaat', 'hissa']);
+    expect((await api().get('/api/me').set(auth)).body.user.favGames).toEqual(['ludo', 'barsaat', 'hissa']);
+    // only this account's list
+    const other = await register('fav_other');
+    expect(other.body.user.favGames).toEqual([]);
+  });
+
   it('pays the daily login bonus once per day', async () => {
     const reg = await register('daily_d');
     expect(reg.body.user.coins).toBe(1200);

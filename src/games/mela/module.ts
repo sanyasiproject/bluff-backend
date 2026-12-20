@@ -21,7 +21,8 @@ export function parseMelaMove(raw: unknown): MelaMoveInput & { auto: boolean } {
 }
 
 function describe(g: MelaGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
-  if (e.kind === 'gameOver') return contestOver(g, (id) => g.scoreOf(id), n, 'coin');
+  // 2v2: pointsOf gives the team's coins
+  if (e.kind === 'gameOver') return contestOver(g, (id) => g.pointsOf(id), n, 'coin');
   if (e.kind !== 'mela') return null;
   const x = e.ev;
   if (x.type === 'start') return ['round', `Mela Maidan (${RULE_LABEL[g.rule]}): place stalls; most coins wins`];

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { chilliOdds } from '../src/games/mirchi/brain.js';
-import { NO_CHILLI } from '../src/games/mirchi/game.js';
+import { chilliOdds, decide } from '../src/games/mirchi/brain.js';
+import { MirchiGame, NO_CHILLI } from '../src/games/mirchi/game.js';
+import { mirchiModule } from '../src/games/mirchi/module.js';
+import { mulberry32 } from '../src/rand.js';
+import { parseConfig } from '../src/validate.js';
 import { playOut } from './mirchi-play.js';
 import { MIRCHI_CLOSED, MIRCHI_ROUNDS, type BotLevel } from '../src/types.js';
 const LEVELS: BotLevel[] = ['normal', 'hard', 'expert'];
@@ -56,4 +59,32 @@ describe('Mirchi bot levels', () => {
       expect(g.hidden.every((h) => h >= NO_CHILLI)).toBe(true);
     }
   });
+});
+
+describe('Mirchi bots in 2v2', () => {
+  it('play for the team: never dig a partner’s chilli; places 1 and 2 (or a tie)', () => {
+    const ids = ['A', 'B', 'C', 'D'];
+    const cfg = parseConfig({ decks: 1, bluffRule: 'one', game: 'mirchi', teams: true });
+    for (let seed = 1; seed <= 24; seed++) {
+      const r = mulberry32(seed);
+      const g = new MirchiGame(ids, cfg, (m) => Math.floor(r() * m));
+      const burns: { seat: number; planter: number }[] = [];
+      while (!g.over) {
+        for (const id of g.waiting()) {
+          if (g.over) break;
+          if (g.phase === 'play') {
+            // the partner's chillies read as certain
+            const odds = chilliOdds(g.view(id), LEVELS[(seed + ids.indexOf(id)) % 3]);
+            for (const c of g.view(id).partnerChillies ?? []) if (g.open[c] === MIRCHI_CLOSED) expect(odds[c]).toBe(1);
+          }
+          for (const e of mirchiModule.move(g, id, decide(g, id, LEVELS[(seed + ids.indexOf(id)) % 3], r))) if (e.kind === 'mirchi' && e.ev.type === 'reveal') burns.push(...e.ev.burns);
+        }
+      }
+      expect(burns.filter((b) => b.planter >= 0 && b.planter !== b.seat && b.planter % 2 === b.seat % 2)).toEqual([]);
+      const v = g.view('A');
+      const tie = v.teamScores![0] === v.teamScores![1];
+      expect(Object.values(v.places).sort()).toEqual(tie ? [1, 1, 1, 1] : [1, 1, 2, 2]);
+      expect(v.teamScores![0] + v.teamScores![1]).toBe(Object.values(v.ownScores!).reduce((x, y) => x + y, 0));
+    }
+  }, 120_000);
 });

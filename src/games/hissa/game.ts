@@ -2,7 +2,7 @@ import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, GameEvent, HissaEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
-  gameOpt, hissaAdd, hissaPieces, hissaScores, HISSA_CUT_MS, HISSA_GOODS, HISSA_ROUNDS, HISSA_SPOILED_RATE, HISSA_TILES,
+  contestTeamResult, contestTeams, gameOpt, hissaAdd, hissaPieces, hissaPool, hissaScores, HISSA_CUT_MS, HISSA_GOODS, HISSA_ROUNDS, HISSA_SPOILED_RATE, HISSA_TILES,
   type Card, type GameConfig, type HissaTile, type HissaView,
 } from '../../types.js';
 
@@ -37,7 +37,8 @@ export class HissaGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2: [seats 0 & 2, seats 1 & 3] (contestTeams); null in solo play */
+  readonly teams: [string[], string[]] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -71,6 +72,9 @@ export class HissaGame implements TableGame<Card> {
   cutEndsAt = 0;
   /** bumps on every change (the timers' key) */
   stepSeq = 0;
+  /** 2v2: the winners and places fixed at the end (contestTeamResult) */
+  private teamWon: string[] = [];
+  private teamPlaces: Record<string, number> = {};
 
   constructor(
     readonly order: string[],
@@ -81,6 +85,7 @@ export class HissaGame implements TableGame<Card> {
   ) {
     if (order.length < 2 || order.length > 5) throw new GameError('Hissa needs 2 to 5 players');
     this.bots = new Set(botIds);
+    this.teams = contestTeams(order, config.teams);
     this.split = gameOpt<string>(config, 'split') === 'free' ? 'free' : 'strip';
     this.rounds = HISSA_ROUNDS[order.length];
     this.tileCount = HISSA_TILES[order.length];
@@ -114,10 +119,25 @@ export class HissaGame implements TableGame<Card> {
     return this.order.filter((p) => !this.isOut(p));
   }
 
-  /** live scores by player (holdings of everyone, leavers too, decide the majorities) */
+  /** live scores by player (holdings of everyone, leavers too, decide the majorities); 2v2: each partner gets the team's score */
   scores(): Record<string, number> {
+    const t = this.teamScores();
+    if (t) return Object.fromEntries(this.order.map((id, i) => [id, t[i % 2]]));
     const s = hissaScores(this.order.map((id) => this.have[id]));
     return Object.fromEntries(this.order.map((id, i) => [id, s[i] || 0]));
+  }
+
+  /** 2v2: each team's pooled holdings [seats 0 & 2, seats 1 & 3]; null in solo play */
+  teamHave(): [number[], number[]] | null {
+    return this.teams ? hissaPool(this.order.map((id) => this.have[id])) : null;
+  }
+
+  /** 2v2: the two teams' scores on their pooled baskets; null in solo play */
+  teamScores(): [number, number] | null {
+    const pool = this.teamHave();
+    if (!pool) return null;
+    const [a, b] = hissaScores(pool);
+    return [a || 0, b || 0];
   }
 
   /** Play again: the worst place last game cuts first */
@@ -289,6 +309,7 @@ export class HissaGame implements TableGame<Card> {
     this.over = true;
     this.turnId = null;
     this.stepSeq++;
+    if (this.teams) return this.endTeams();
     const sc = this.scores();
     const still = this.alive().sort((a, b) => sc[b] - sc[a]);
     const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
@@ -297,6 +318,25 @@ export class HissaGame implements TableGame<Card> {
       const t = this.tally(p);
       t.bestScore = Math.max(t.bestScore, sc[p]);
     }
+    return [{ kind: 'gameOver', loserId: null }];
+  }
+
+  /** 2v2: the team with the higher pooled score wins (a team still in beats one that walked out); both partners place 1 */
+  private endTeams(): GameEvent[] {
+    const t = this.teamScores()!;
+    const r = contestTeamResult(this.teams!, t, this.out, [...this.kicked]);
+    this.teamWon = this.aborted || this.closed ? [] : r.winnerIds;
+    this.teamPlaces = r.places;
+    const won = this.teamWon;
+    const still = this.alive();
+    const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
+    this.places = [...won, ...still.filter((p) => !won.includes(p)), ...gone];
+    // best-score counters: Hissa only scores teams
+    this.order.forEach((p, i) => {
+      if (this.isOut(p)) return;
+      const tl = this.tally(p);
+      tl.bestScore = Math.max(tl.bestScore, t[i % 2]);
+    });
     return [{ kind: 'gameOver', loserId: null }];
   }
 
@@ -323,7 +363,9 @@ export class HissaGame implements TableGame<Card> {
   private dropOut(id: string, kicked: boolean): GameEvent[] {
     this.stepSeq++;
     const left = this.alive();
-    if (left.length <= 1) {
+    // 2v2: the game ends once a team has nobody still in (the partner plays on with their own seat)
+    const ended = this.teams ? this.teams.some((t) => t.every((p) => this.isOut(p))) : left.length <= 1;
+    if (ended) {
       // a kick leaves no fair winner; a walk-out hands the game to whoever is left
       if (kicked || left.length === 0) this.aborted = true;
       else this.walkout = true;
@@ -352,6 +394,7 @@ export class HissaGame implements TableGame<Card> {
 
   winners(): string[] {
     if (this.aborted || !this.over || this.closed) return [];
+    if (this.teams) return [...this.teamWon];
     const sc = this.scores();
     const still = this.alive();
     const best = Math.max(...still.map((p) => sc[p]));
@@ -368,6 +411,7 @@ export class HissaGame implements TableGame<Card> {
   /** once over: those still in by points (equal points share a place), then the leavers, the later out ranks better; kicked players have none */
   placeOf(id: string): number | null {
     if (!this.over || this.aborted || this.kicked.has(id) || !this.order.includes(id)) return null;
+    if (this.teams) return this.teamPlaces[id] ?? null;
     const still = this.alive();
     const sc = this.scores();
     if (still.includes(id)) return 1 + still.filter((p) => sc[p] > sc[id]).length;
@@ -390,6 +434,9 @@ export class HissaGame implements TableGame<Card> {
       over: this.over,
       winnerIds: this.winners(),
       places,
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: this.teamScores(),
+      ownScores: null,
       split: this.split,
       round: this.round,
       rounds: this.rounds,
@@ -400,6 +447,7 @@ export class HissaGame implements TableGame<Card> {
       pieces: this.pieces ? this.pieces.map((p) => [...p]) : null,
       taken: [...this.taken],
       have: Object.fromEntries(this.order.map((id) => [id, [...this.have[id]]])),
+      teamHave: this.teamHave(),
       last: this.last ? { ...this.last } : null,
     };
   }

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { decide } from '../src/games/hissa/brain.js';
 import { HissaGame, hissaStrip } from '../src/games/hissa/game.js';
 import { hissaModule, parseHissaMove, pieceWords } from '../src/games/hissa/module.js';
 import { mulberry32 } from '../src/rand.js';
-import { HISSA_ROUNDS, HISSA_TILES, hissaPieces, hissaScores, type HissaTile } from '../src/types.js';
+import { HISSA_ROUNDS, HISSA_TILES, hissaPieces, hissaPool, hissaScores, type HissaTile } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
 
 const cfg = (split = 'strip') => parseConfig({ decks: 1, bluffRule: 'one', game: 'hissa', opts: { split } });
@@ -181,5 +182,143 @@ describe('Hissa rules', () => {
   it('every view is the same for seats and watchers', () => {
     const g = game(3);
     expect(hissaModule.view(g, 'P0', true)).toEqual(hissaModule.view(g, 'x', false));
+  });
+});
+
+describe('Hissa 2v2', () => {
+  const ids = ['P0', 'P1', 'P2', 'P3'];
+  const teamGame = (teams = true, seed = 1, bots: string[] = []) => {
+    let t = 1_000_000;
+    const g = new HissaGame(ids, { ...cfg(), teams }, seeded(seed), bots, () => t++);
+    g.startWith('P0');
+    return g;
+  };
+  const mango = (k: number): HissaTile => ({ good: 0, baskets: k });
+  /** the last round on a strip of 12 one-mango tiles */
+  const lastRound = (g: HissaGame) => {
+    g.round = g.rounds;
+    g.tiles = Array.from({ length: 12 }, () => mango(1));
+  };
+
+  it('teams, pooled baskets and team scores; A1 cuts, B1 A2 B2 choose, A1 keeps the last', () => {
+    const g = teamGame();
+    expect(g.teams).toEqual([['P0', 'P2'], ['P1', 'P3']]);
+    g.have.P0 = [2, 0, 0, 0, 0, 0];
+    g.have.P2 = [2, 0, 0, 0, 0, 1];
+    g.have.P1 = [3, 0, 0, 0, 0, 0];
+    const v = g.view();
+    // pooled: team 0 holds 4 mango (one spoiled), team 1 holds 3
+    expect(v.teamHave).toEqual([[4, 0, 0, 0, 0, 1], [3, 0, 0, 0, 0, 0]]);
+    expect(v.teamScores).toEqual(hissaScores(hissaPool(ids.map((id) => g.have[id]))));
+    expect(v.teamScores).toEqual([6 - 2, 3]);
+    expect(v.scores).toEqual({ P0: 4, P2: 4, P1: 3, P3: 3 });
+    expect(v.ownScores).toBeNull();
+    expect(v.teams).toEqual([['P0', 'P2'], ['P1', 'P3']]);
+    g.cut('P0', [2, 5, 8]);
+    const turns: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      turns.push(g.turnId!);
+      g.take(g.turnId!, g.taken.indexOf(null));
+    }
+    expect(turns).toEqual(['P1', 'P2', 'P3']);
+    expect(g.taken).toEqual(['P1', 'P2', 'P3', 'P0']);
+  });
+
+  it('the team with more pooled points wins together; level teams tie and everyone is 1st', () => {
+    const g = teamGame();
+    lastRound(g);
+    g.cut('P0', [0, 1, 2]);
+    // P1 takes the 9-tile piece: team 1 has 10 mango, team 0 has 2
+    g.take('P1', 3);
+    g.take('P2', 0);
+    g.take('P3', 1);
+    expect(g.over).toBe(true);
+    expect(g.view().teamScores).toEqual([3, 6]);
+    expect(g.winners()).toEqual(['P1', 'P3']);
+    expect(g.view().places).toEqual({ P0: 2, P1: 1, P2: 2, P3: 1 });
+    expect(g.places).toEqual(['P1', 'P3', 'P0', 'P2']);
+    expect(hissaModule.describe(g, { kind: 'gameOver', loserId: null }, (id) => id ?? '?')).toEqual(['over', 'Game over. P1 and P3 win with 6 points 🎉']);
+    expect(hissaModule.tallies!(g, 'P3')).toMatchObject({ bestScore: 6 });
+    const tie = teamGame();
+    lastRound(tie);
+    tie.cut('P0', [2, 5, 8]);
+    for (let i = 0; i < 3; i++) tie.take(tie.turnId!, tie.taken.indexOf(null));
+    expect(tie.view().teamScores).toEqual([6, 6]);
+    expect(tie.winners()).toEqual(['P0', 'P2', 'P1', 'P3']);
+    expect(tie.view().places).toEqual({ P0: 1, P1: 1, P2: 1, P3: 1 });
+    expect(hissaModule.describe(tie, { kind: 'gameOver', loserId: null }, (id) => id ?? '?')).toEqual(['over', 'Game over. Both teams tie with 6 points 🤝']);
+  });
+
+  it("a leaver's baskets stay in the pool and the partner plays on; a team fully gone is a walk-out; a kick aborts", () => {
+    const g = teamGame();
+    g.have.P2 = [3, 0, 0, 0, 0, 0];
+    g.leave('P2');
+    expect(g.over).toBe(false);
+    expect(g.view().teamHave![0][0]).toBe(3);
+    g.cut('P0', [3, 7]);
+    expect(g.view().pieces).toHaveLength(3);
+    g.take('P1', 0);
+    expect(g.turnId).toBe('P3');
+    g.leave('P1');
+    expect(g.over).toBe(false);
+    g.leave('P3');
+    expect(g.over && g.walkout).toBe(true);
+    expect(g.winners()).toEqual(['P0']);
+    expect(g.view().places).toEqual({ P0: 1, P1: 2, P2: 2, P3: 2 });
+    expect(hissaModule.describe(g, { kind: 'gameOver', loserId: null }, (id) => id ?? '?')).toEqual(['over', 'Game over. P0 wins 🎉']);
+    const k = teamGame();
+    k.leave('P0');
+    k.removePlayer('P2');
+    expect(k.over && k.aborted).toBe(true);
+    expect(k.winners()).toEqual([]);
+    expect(hissaModule.describe(k, { kind: 'gameOver', loserId: null }, (id) => id ?? '?')).toEqual(['over', 'Game stopped, a team lost its players. No coins moved']);
+  });
+
+  it("a Hard chooser scores the team's pooled baskets: it leaves its partner's lead alone", () => {
+    const g = teamGame();
+    const v = g.view();
+    // P1 cut; P2 chooses first. P0 (partner) leads mango alone, P1 leads chilli
+    v.cutter = 'P1';
+    v.turnId = 'P2';
+    v.phase = 'choose';
+    v.tiles = [mango(2), { good: 1, baskets: 1 }, { good: -1, baskets: 0 }, { good: -1, baskets: 0 }];
+    v.pieces = [[0], [1], [2], [3]];
+    v.taken = [null, null, null, null];
+    v.have = { P0: [1, 0, 0, 0, 0, 0], P1: [0, 3, 0, 0, 0, 0], P2: [0, 0, 0, 0, 0, 0], P3: [0, 0, 0, 0, 0, 0] };
+    for (let s = 1; s <= 10; s++) {
+      expect(decide(v, 'P2', 'hard', mulberry32(s))).toEqual({ type: 'take', piece: 1 });
+      // without teams the same seat grabs the mango for itself
+      expect(decide({ ...v, teams: null }, 'P2', 'hard', mulberry32(s))).toEqual({ type: 'take', piece: 0 });
+    }
+  });
+
+  it('bots play whole 2v2 games at every level and both cuts; partners share the result', () => {
+    for (const level of ['normal', 'hard', 'expert'] as const) {
+      for (const split of ['strip', 'free']) {
+        const r = mulberry32(level.length * 7 + split.length);
+        const g = new HissaGame(ids, { ...cfg(split), teams: true }, (m) => Math.floor(r() * m), ids);
+        let guard = 0;
+        while (!g.over) {
+          const a = hissaModule.auto(g);
+          if (a) a.run();
+          else hissaModule.move(g, g.turnId!, hissaModule.botMove(g, g.turnId!, level, r));
+          if (++guard > 500) throw new Error('no end');
+        }
+        const v = g.view();
+        expect(v.places.P0).toBe(v.places.P2);
+        expect(v.places.P1).toBe(v.places.P3);
+        expect(v.scores.P0).toBe(v.teamScores![0]);
+      }
+    }
+  });
+
+  it('the same 4-player game with teams off is unchanged', () => {
+    const g = teamGame(false);
+    g.have.P0 = [2, 0, 0, 0, 0, 0];
+    g.have.P2 = [2, 0, 0, 0, 0, 1];
+    g.have.P1 = [3, 0, 0, 0, 0, 0];
+    const v = g.view();
+    expect(v).toMatchObject({ teams: null, teamScores: null, ownScores: null, teamHave: null });
+    expect(v.scores).toEqual({ P0: 3, P1: 6, P2: 1, P3: 0 });
   });
 });

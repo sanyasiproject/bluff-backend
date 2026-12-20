@@ -224,3 +224,95 @@ describe('Bandar Aaya! lock-in, views and the end', () => {
     expect(bandarModule.describe(g, { kind: 'gameOver', loserId: null }, (id) => id ?? '')).toEqual(['over', 'Game over. P0 and P1 win 🎉']);
   });
 });
+
+describe('Bandar Aaya! 2v2 (pooled mangoes; a partner can play decoy)', () => {
+  const teamCfg = (teams = true) => parseConfig({ decks: 1, bluffRule: 'one', game: 'bandar', teams, opts: {} });
+  const a = (r: number, c: number) => at(r, c, 11);
+  /** 4 players on the 11 x 11 yard: P0 & P2 against P1 & P3 */
+  function duo(teams = true) {
+    const r = mulberry32(42);
+    const ids = ['P0', 'P1', 'P2', 'P3'];
+    const g = new BandarGame(ids, teamCfg(teams), (m) => Math.floor(r() * m), [], r, () => 1_000_000);
+    return { g, ids };
+  }
+  const corners = () => [a(0, 0), a(0, 10), a(10, 0), a(10, 10)];
+  const said = (g: BandarGame) => bandarModule.describe(g, { kind: 'gameOver', loserId: null }, (id) => id ?? '');
+
+  it('teams are seats 0 & 2 against 1 & 3; scores pool by team, own mangoes stay apart', () => {
+    const { g, ids } = duo();
+    expect(g.teams).toEqual([['P0', 'P2'], ['P1', 'P3']]);
+    place(g, { kids: corners(), monkeys: [[a(4, 4), a(4, 4)]], mango: [a(1, 4)], mangoes: [2, 1, 3, 0] });
+    lockAll(g, ids, [STAY, STAY, STAY, STAY]);
+    const v = view(g, 'P1');
+    expect(v.teams).toEqual([['P0', 'P2'], ['P1', 'P3']]);
+    expect(v.teamScores).toEqual([5, 1]);
+    expect(v.ownScores).toEqual({ P0: 2, P1: 1, P2: 3, P3: 0 });
+    expect(v.scores).toEqual({ P0: 5, P1: 1, P2: 5, P3: 1 });
+  });
+
+  it('no rule changes: partners on one mango take nothing; a monkey chases the nearest kid, so a partner can lure it away', () => {
+    const { g, ids } = duo();
+    place(g, { kids: [a(0, 0), a(10, 10), a(0, 2), a(10, 6)], monkeys: [[a(6, 7), a(6, 7)]], mango: [a(0, 1)] });
+    lockAll(g, ids, [RIGHT, STAY, LEFT, STAY]);
+    expect(g.kids.map((k) => k.mangoes)).toEqual([0, 0, 0, 0]);
+    expect(g.mango[a(0, 1)]).toBe(true);
+    // P0 carries more, so at equal distance the monkey wants P0; P2 steps closer and draws it off
+    place(g, { kids: [a(0, 0), a(10, 10), a(0, 6), a(10, 6)], monkeys: [[a(0, 3), a(0, 3)]], mango: [a(1, 9)], mangoes: [5, 0, 0, 0] });
+    lockAll(g, ids, [STAY, STAY, LEFT, STAY]);
+    expect(g.monkeys[0].cell).toBe(a(0, 4));
+  });
+
+  it('after 20 rounds the team with more mangoes wins together; equal teams tie', () => {
+    for (const [own, line, places] of [
+      [[4, 1, 0, 2], 'P0 and P2 win with 4 mangoes 🥭', { P0: 1, P2: 1, P1: 2, P3: 2 }],
+      [[2, 1, 1, 2], 'Game over. Both teams tie with 3 mangoes 🤝', { P0: 1, P1: 1, P2: 1, P3: 1 }],
+    ] as const) {
+      const { g, ids } = duo();
+      for (let r = 0; r < 19; r++) lockAll(g, ids, [STAY, STAY, STAY, STAY]);
+      place(g, { kids: corners(), monkeys: [[a(4, 4), a(4, 4)]], mango: [a(1, 4)], mangoes: [...own] });
+      lockAll(g, ids, [STAY, STAY, STAY, STAY]);
+      expect(g.over).toBe(true);
+      const v = view(g, 'P1');
+      expect(v.places).toEqual(places);
+      expect(said(g)).toEqual(['over', line]);
+      if (own[0] === 4) {
+        expect(v.winnerIds).toEqual(['P0', 'P2']);
+        expect(g.losers()).toEqual(['P1', 'P3']);
+        expect(g.places).toEqual(['P0', 'P2', 'P3', 'P1']);
+      } else expect(g.winners()).toEqual(['P0', 'P2', 'P1', 'P3']);
+    }
+  });
+
+  it("a leaver's partner plays on; a whole team gone is a walk-out; a kick that empties a team stops the game", () => {
+    const { g, ids } = duo();
+    g.leave('P1');
+    expect(g.over).toBe(false);
+    expect(g.kids[1].cell).toBe(-1);
+    lockAll(g, ['P0', 'P2', 'P3'], [STAY, STAY, STAY]);
+    expect(g.round).toBe(2);
+    g.leave('P3');
+    expect(g.over && g.walkout).toBe(true);
+    expect(g.winners()).toEqual(['P0', 'P2']);
+    expect(view(g, ids[0]).places).toEqual({ P0: 1, P2: 1, P1: 2, P3: 2 });
+    expect(said(g)).toEqual(['over', 'Game over. P0 and P2 win 🎉']);
+    const k = duo().g;
+    k.leave('P0');
+    k.removePlayer('P2');
+    expect(k.over && k.aborted).toBe(true);
+    expect(k.winners()).toEqual([]);
+    expect(said(k)).toEqual(['over', 'Game stopped, a team lost its players. No coins moved']);
+  });
+
+  it('teams off with 4 players plays solo as before', () => {
+    const { g, ids } = duo(false);
+    expect(g.teams).toBeNull();
+    place(g, { kids: corners(), monkeys: [[a(4, 4), a(4, 4)]], mango: [a(1, 4)], mangoes: [2, 1, 3, 0] });
+    lockAll(g, ids, [STAY, STAY, STAY, STAY]);
+    const v = view(g, 'P1');
+    expect([v.teams, v.teamScores, v.ownScores]).toEqual([null, null, null]);
+    expect(v.scores).toEqual({ P0: 2, P1: 1, P2: 3, P3: 0 });
+    g.leave('P1');
+    g.leave('P3');
+    expect(g.over).toBe(false);
+  });
+});

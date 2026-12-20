@@ -1,4 +1,4 @@
-import { melaLegal, melaNeighbours, type BotLevel, type MelaRule, type MelaView } from '../../types.js';
+import { contestMate, melaLegal, melaNeighbours, type BotLevel, type MelaRule, type MelaView } from '../../types.js';
 
 /** playouts per expert decision, shared by its candidates */
 const PLAYOUTS = 320;
@@ -13,11 +13,18 @@ interface Pos {
   players: number;
   /** seats still playing */
   live: readonly boolean[];
+  /** 2v2: partners (seats 0 & 2, 1 & 3) may touch and play for one score */
+  duo?: boolean;
 }
+
+/** 2v2: a seat's partner seat index, -1 solo */
+const mateOf = (p: Pos, seat: number): number => (p.duo ? contestMate(seat) : -1);
+/** 2v2: seats a and b are partners (or the same seat) */
+const sameSide = (p: Pos, a: number, b: number): boolean => a === b || (!!p.duo && a % 2 === b % 2);
 
 const legal = (p: Pos, seat: number): number[] => {
   const plots = p.owner.map((o, i) => ({ x: 0, y: 0, coin: p.coin[i], owner: o }));
-  return melaLegal(plots, p.nb, seat, p.rule);
+  return melaLegal(plots, p.nb, seat, p.rule, mateOf(p, seat));
 };
 
 /** coins under each seat's stalls */
@@ -40,6 +47,12 @@ function heur(p: Pos, seat: number): number {
     if (who.length === 1) val[who[0]] += 0.7 * p.coin[i];
     else for (const s of who) val[s] += (0.25 * p.coin[i]) / who.length;
   });
+  if (p.duo) {
+    // 2v2: my team's worth against the other team's
+    let d = 0;
+    for (let s = 0; s < p.players; s++) d += sameSide(p, s, seat) ? val[s] : -val[s];
+    return d;
+  }
   let top = 0;
   for (let s = 0; s < p.players; s++) if (s !== seat && p.live[s]) top = Math.max(top, val[s]);
   return val[seat] - top;
@@ -53,7 +66,7 @@ function simple(p: Pos, seat: number, moves: number[], rand: () => number, noise
     let v = p.coin[i] + rand() * noise;
     for (const j of p.nb[i]) {
       if (p.owner[j] >= 0) continue;
-      const rivalCan = !p.nb[j].some((k) => p.owner[k] === seat);
+      const rivalCan = !p.nb[j].some((k) => p.owner[k] >= 0 && sameSide(p, p.owner[k], seat));
       v += 0.2 + (rivalCan ? 0.45 * p.coin[j] : 0);
     }
     if (v > bv) {
@@ -97,6 +110,7 @@ export function decide(v: MelaView, id: string, level: BotLevel, rand: () => num
     rule: v.rule,
     players: v.seats.length,
     live: v.seats.map((s) => !v.out.includes(s)),
+    duo: !!v.teams,
   };
   const moves = v.legal.length > 0 ? v.legal : legal(pos, seat);
   const first = pos.owner.findIndex((o) => o >= 0);
@@ -143,7 +157,12 @@ export function decide(v: MelaView, id: string, level: BotLevel, rand: () => num
     for (let k = 0; k < runs; k++) {
       const end = playout(c.q, (seat + 1) % pos.players, rand).map((x, s) => x + bonus[s]);
       let rival = -Infinity;
-      for (let s = 0; s < pos.players; s++) if (s !== seat && pos.live[s]) rival = Math.max(rival, end[s]);
+      if (pos.duo) {
+        // 2v2: my team's coins against the other team's
+        const t = [end[0] + end[2], end[1] + end[3]];
+        end[seat] = t[seat % 2];
+        rival = t[1 - (seat % 2)];
+      } else for (let s = 0; s < pos.players; s++) if (s !== seat && pos.live[s]) rival = Math.max(rival, end[s]);
       // winning counts most, then the margin
       total += Math.sign(end[seat] - rival) * 4 + (end[seat] - rival);
     }

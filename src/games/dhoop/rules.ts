@@ -49,8 +49,8 @@ export function dhoopCheck(b: DhoopBoard, seat: number, sun: number, actions: re
   return out;
 }
 
-/** every seat's checked actions at once: sales at one tariff, then grows, then plants (a clash or a taken cell is refunded), then income for the phase's shadow */
-export function dhoopResolve(b: DhoopBoard, tariff: number, phase: number, acts: readonly (readonly DhoopPaid[])[], earning: readonly boolean[]): DhoopOutcome {
+/** every seat's checked actions at once: sales at one tariff, then grows, then plants (a clash or a taken cell is refunded), then income for the phase's shadow (2v2: team, partners never shade each other) */
+export function dhoopResolve(b: DhoopBoard, tariff: number, phase: number, acts: readonly (readonly DhoopPaid[])[], earning: readonly boolean[], team: readonly number[] | null = null): DhoopOutcome {
   const n = acts.length;
   const owner = b.owner.slice();
   const height = b.height.slice();
@@ -88,7 +88,7 @@ export function dhoopResolve(b: DhoopBoard, tariff: number, phase: number, acts:
       done[s][k] = true;
     }),
   );
-  const income = dhoopIncome(owner, height, b.size, phase, n).map((v, s) => (earning[s] ? v : 0));
+  const income = dhoopIncome(owner, height, b.size, phase, n, team).map((v, s) => (earning[s] ? v : 0));
   return { owner, height, tariff: Math.max(0, tariff - sales), spent, sold, income, done };
 }
 

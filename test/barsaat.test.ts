@@ -178,3 +178,124 @@ describe('Barsaat Baandh', () => {
     expect(() => barsaatModule.checkStart!(cfg(), 6)).toThrow('Barsaat needs 2 to 5 players');
   });
 });
+
+describe('Barsaat 2v2', () => {
+  const ids = ['P0', 'P1', 'P2', 'P3'];
+  const duo = (mode?: BarsaatMode, teams = true, seed = 1, bots: string[] = []) => {
+    const t = 1_000_000;
+    const c = parseConfig({ decks: 1, bluffRule: 'one', game: 'barsaat', teams, ...(mode ? { opts: { mode } } : {}) });
+    return new BarsaatGame(ids, c, rnd(seed), bots, mulberry32(seed), () => t);
+  };
+  const tenth = (x: number) => Math.round(x * 10) / 10;
+  const over = (g: BarsaatGame) => barsaatModule.describe(g, { kind: 'gameOver', loserId: null }, n)!;
+  /** every seat still in piles the same inland square */
+  const round = (g: BarsaatGame) => {
+    const c = inland(g);
+    for (const id of g.still()) barsaatModule.move(g, id, { type: 'lock', action: { cell: c, act: c >= 0 ? 'pile' : 'dig' } });
+  };
+  /** Baandh's draft on edge squares only: the edge drains, so these fields never hold water */
+  const edgeDraft = (g: BarsaatGame) => {
+    const edge = g.fields.map((_, i) => i).filter((i) => [Math.floor(i / g.size), i % g.size].some((x) => x === 0 || x === g.size - 1));
+    while (g.phase === 'draft') barsaatModule.move(g, g.turnId!, { type: 'field', cell: edge.find((i) => g.fields[i] < 0)! });
+  };
+
+  it('Nadi Chor: partners hold opposite coasts; the team scores both coasts; draining stays by seat', () => {
+    const g = duo();
+    expect(g.teams).toEqual([['P0', 'P2'], ['P1', 'P3']]);
+    const s = g.size;
+    g.coast.forEach((k, i) => {
+      if (k >= 0) expect(g.coast[(s - 1 - Math.floor(i / s)) * s + (s - 1 - (i % s))]).toBe((k + 2) % 4);
+    });
+    round(g);
+    const v = view(g, 'P1');
+    expect(v.draining).toEqual(barsaatDrain(g.height, g.coast, s, 4).drained.map(tenth));
+    expect(v.ownScores).toEqual(v.last!.gained);
+    expect(v.teamScores).toEqual([tenth(v.last!.gained.P0 + v.last!.gained.P2), tenth(v.last!.gained.P1 + v.last!.gained.P3)]);
+    expect(v.scores).toEqual({ P0: v.teamScores![0], P1: v.teamScores![1], P2: v.teamScores![0], P3: v.teamScores![1] });
+    // teams off: own points, no team fields
+    const solo = duo('nadi', false);
+    round(solo);
+    const w = view(solo, 'P0');
+    expect([solo.teams, w.teams, w.teamScores, w.ownScores]).toEqual([null, null, null, null]);
+    expect(w.scores).toEqual(w.last!.gained);
+  });
+
+  it("Baandh: snake draft A1 B1 A2 B2 B2 A2 B1 A1; the extra block goes to both partners of the trailing team", () => {
+    const g = duo('baandh');
+    g.startWith('P0');
+    expect(g.draftQueue).toEqual(['P0', 'P1', 'P2', 'P3', 'P3', 'P2', 'P1', 'P0', 'P0', 'P1', 'P2', 'P3']);
+    edgeDraft(g);
+    expect(view(g, 'P0').blocks).toEqual({ P0: 2, P1: 2, P2: 2, P3: 2 });
+    // P2 is the lowest alone, but team 1 trails: 1 against 0.5
+    Object.assign(g.scores, { P0: 1, P1: 0, P2: 0, P3: 0.5 });
+    for (const id of ids) barsaatModule.move(g, id, { type: 'lock', blocks: [9, 9] });
+    expect(view(g, 'P0').blocks).toEqual({ P0: 2, P1: 3, P2: 2, P3: 3 });
+    expect(view(g, 'P0').teamScores).toEqual([1, 0.5]);
+    // teams level: nobody gets the extra block
+    Object.assign(g.scores, { P0: 1, P1: 0, P2: 0, P3: 1 });
+    for (const id of ids) barsaatModule.move(g, id, { type: 'lock', blocks: new Array(g.blocks[id]).fill(9) });
+    expect(view(g, 'P0').blocks).toEqual({ P0: 2, P1: 2, P2: 2, P3: 2 });
+    // teams off: the lowest players do
+    const s = duo('baandh', false);
+    s.startWith('P0');
+    edgeDraft(s);
+    Object.assign(s.scores, { P0: 1, P1: 0, P2: 0, P3: 0.5 });
+    for (const id of ids) barsaatModule.move(s, id, { type: 'lock', blocks: [9, 9] });
+    expect(view(s, 'P0').blocks).toEqual({ P0: 2, P1: 3, P2: 3, P3: 2 });
+  });
+
+  it('a team wins together; equal teams tie and everyone is 1st', () => {
+    const t = duo('baandh');
+    edgeDraft(t);
+    while (!t.over) for (const id of ids) barsaatModule.move(t, id, { type: 'lock', blocks: new Array(t.blocks[id]).fill(9) });
+    expect(t.teamScores()).toEqual([0, 0]);
+    expect(t.winners()).toEqual(['P0', 'P2', 'P1', 'P3']);
+    expect(view(t, 'P0').places).toEqual({ P0: 1, P1: 1, P2: 1, P3: 1 });
+    expect(over(t)).toEqual(['over', 'Game over. Both teams tie with 0 points 🤝']);
+    const g = duo('baandh');
+    edgeDraft(g);
+    g.scores.P3 = 4;
+    while (!g.over) for (const id of ids) barsaatModule.move(g, id, { type: 'lock', blocks: new Array(g.blocks[id]).fill(9) });
+    expect(g.winners()).toEqual(['P1', 'P3']);
+    expect(view(g, 'P0').places).toEqual({ P1: 1, P3: 1, P0: 2, P2: 2 });
+    expect(g.places).toEqual(['P1', 'P3', 'P0', 'P2']);
+    expect(over(g)).toEqual(['over', 'Game over. P1 and P3 win with 4 points 🎉']);
+  });
+
+  it("a leaver's points stay in the pool and the partner plays on; a team fully gone is a walk-out", () => {
+    const g = duo();
+    round(g);
+    const was = g.scores.P2;
+    g.leave('P2');
+    expect(g.over).toBe(false);
+    const c = inland(g);
+    for (const id of ['P0', 'P1']) barsaatModule.move(g, id, { type: 'lock', action: { cell: c, act: 'pile' } });
+    expect(g.round).toBe(2);
+    barsaatModule.move(g, 'P3', { type: 'lock', action: { cell: c, act: 'pile' } });
+    expect(g.round).toBe(3);
+    expect(g.scores.P2).toBe(was);
+    expect(g.last!.gained.P2).toBeUndefined();
+    expect(view(g, 'P1').scores.P0).toBe(tenth(g.scores.P0 + was));
+    g.leave('P0');
+    expect([g.over, g.walkout, g.winners()]).toEqual([true, true, ['P1', 'P3']]);
+    expect(view(g, 'P1').places).toEqual({ P1: 1, P3: 1, P0: 2, P2: 2 });
+    expect(over(g)).toEqual(['over', 'Game over. P1 and P3 win 🎉']);
+    const k = duo();
+    k.leave('P0');
+    k.removePlayer('P2');
+    expect([k.over, k.aborted, k.winners()]).toEqual([true, true, []]);
+    expect(over(k)).toEqual(['over', 'Game stopped, a team lost its players. No coins moved']);
+  });
+
+  it('bots play whole 2v2 games in both modes', () => {
+    for (const mode of ['nadi', 'baandh'] as BarsaatMode[]) {
+      const r = mulberry32(23);
+      const g = duo(mode, true, 4, ids);
+      while (!g.over) {
+        if (g.phase === 'draft') barsaatModule.move(g, g.turnId!, barsaatModule.botMove(g, g.turnId!, 'hard', r));
+        else for (const id of ids) if (!g.locks.has(id)) barsaatModule.move(g, id, barsaatModule.botMove(g, id, 'hard', r));
+      }
+      expect(Object.keys(view(g, 'P0').places)).toHaveLength(4);
+    }
+  });
+});

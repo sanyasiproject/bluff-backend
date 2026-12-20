@@ -97,6 +97,7 @@ export function toPublicUser(u: WithId<UserDoc>): PublicUser {
     createdAt: u.createdAt.toISOString(),
     giftLeft: giftLeftOf(u),
     tutorials: u.tutorials ?? [],
+    favGames: u.favGames ?? [],
     avatar: avatarOf(u),
     cardBack: cardBackChoice(u),
     tableTheme: tableThemeChoice(u),
@@ -496,7 +497,7 @@ export class UserService {
       $set: { username, displayName: DELETED_NAME, nameWords: [], blocked: true, deletedAt: now },
       $unset: {
         passwordHash: '', avatar: '', cardBack: '', tableTheme: '', habits: '', shop: '', giftsClaimed: '', resetCode: '',
-        tutorials: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '', passwordRequestAt: '',
+        tutorials: '', favGames: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '', passwordRequestAt: '',
       },
     });
     let updated: WithId<UserDoc> | null;
@@ -720,6 +721,13 @@ export class UserService {
   /** the practice tutorial for a game is done (finished or skipped); shown once per account */
   async markTutorial(userId: ObjectId, game: GameKind): Promise<PublicUser> {
     const user = await this.cols.users.findOneAndUpdate({ _id: userId }, { $addToSet: { tutorials: game } }, { returnDocument: 'after' });
+    if (!user) throw new ApiError(404, 'User not found');
+    return toPublicUser(user);
+  }
+
+  /** stars or unstars a game for this account; any number of games can be favourites */
+  async setFavGame(userId: ObjectId, game: GameKind, on: boolean): Promise<PublicUser> {
+    const user = await this.cols.users.findOneAndUpdate({ _id: userId }, on ? { $addToSet: { favGames: game } } : { $pull: { favGames: game } }, { returnDocument: 'after' });
     if (!user) throw new ApiError(404, 'User not found');
     return toPublicUser(user);
   }

@@ -2,6 +2,7 @@ import { GameError } from '../../errors.js';
 import type { GameEvent } from '../../tableTypes.js';
 import { HAWA_SHIFT_ROUND, type AnnounceKind, type HawaMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
+import { contestOver } from '../mindkit/contest.js';
 import { decide } from './brain.js';
 import { HawaGame, type HawaTally } from './game.js';
 
@@ -26,6 +27,8 @@ export function parseHawaMove(raw: unknown): HawaMoveInput {
 
 function describe(g: HawaGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
   if (e.kind === 'gameOver') {
+    // 2v2: the team lines (both winners named, or both teams tie)
+    if (g.teams) return contestOver(g, (id) => g.scoreOf(id), n);
     if (g.aborted) return ['over', 'Game stopped, not enough players left. No coins moved'];
     const won = g.winners();
     if (g.closed && won.length === 0) return ['over', 'Game over. Only bots are left playing'];

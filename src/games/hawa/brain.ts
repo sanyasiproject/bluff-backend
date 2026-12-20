@@ -94,21 +94,25 @@ export function decide(v: HawaView, meId: string, level: BotLevel, rand: () => n
   if (mine.length === 0 || v.over) return { type: 'lock', d };
   const set = SETTINGS[level] ?? SETTINGS.hard;
   const h = Math.max(1, Math.min(set.depth, v.rounds - v.round + 1));
-  const rivalsB = v.balloons.filter((b) => b.seat !== seat);
+  // 2v2: the partner's balloons are friends, never rivals to beat or jam; a village they hold (as if holding) is already the team's
+  const mateId = v.teams?.find((t) => t.includes(meId))?.find((id) => id !== meId);
+  const mate = mateId === undefined ? -1 : v.seats.indexOf(mateId);
+  const friends = v.balloons.filter((b) => b.seat === mate).map((b) => pathOf(v, b, new Array(h).fill(0)));
+  const rivalsB = v.balloons.filter((b) => b.seat !== seat && b.seat !== mate);
   // rival scenarios: everyone holds; expert also weighs rivals flying greedily
   const hold = rivalsB.map((b) => pathOf(v, b, new Array(h).fill(0)));
   const scenarios: Path[][] = [hold];
-  if (level === 'expert') scenarios.push(rivalsB.map((b) => greedyRival(v, b, [...hold, ...mine.map((m) => pathOf(v, m, new Array(h).fill(0)))], h)));
+  if (level === 'expert') scenarios.push(rivalsB.map((b) => greedyRival(v, b, [...hold, ...friends, ...mine.map((m) => pathOf(v, m, new Array(h).fill(0)))], h)));
   const all = seqs(h);
   const scoreOf = (p: Path, planned: Path[]) => scenarios.reduce((s, sc) => s + valueOf(v, p, sc, planned, set.deny, set.discount), 0) / scenarios.length;
   // each balloon's best path alone, then plan the strongest first so the others don't double up on its villages
   const solo = mine.map((b) => {
     let best = -Infinity;
-    for (const s of all) best = Math.max(best, scoreOf(pathOf(v, b, s), []));
+    for (const s of all) best = Math.max(best, scoreOf(pathOf(v, b, s), friends));
     return best;
   });
   const orderK = mine.map((_, i) => i).sort((a, b) => solo[b] - solo[a]);
-  const planned: Path[] = [];
+  const planned: Path[] = [...friends];
   for (const i of orderK) {
     const b = mine[i];
     if (b.out) {

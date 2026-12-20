@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { decide } from '../src/games/imli/brain.js';
 import { imliDeal, ImliGame } from '../src/games/imli/game.js';
 import { imliModule, parseImliMove } from '../src/games/imli/module.js';
 import { mulberry32 } from '../src/rand.js';
@@ -134,5 +135,138 @@ describe('Imli Daana match', () => {
     const g = new ImliGame(ids(3), cfg(), seeded(4));
     imliModule.onStart!(g, [{ id: 'A', userId: null, name: 'A', bot: false, host: true, lastPlace: 1 }, { id: 'B', userId: null, name: 'B', bot: false, host: false, lastPlace: 3 }, { id: 'C', userId: null, name: 'C', bot: false, host: false, lastPlace: 2 }]);
     expect([g.turnId, g.firstId]).toEqual(['B', 'B']);
+  });
+});
+
+describe('Imli Daana 2v2', () => {
+  const four = ['A', 'B', 'C', 'D'];
+  const name = (id: string | null) => id ?? '?';
+  /** a 2v2 table with a set ring, A to move */
+  function teamGame(pits: number[] | null, games = 'single', teams = true): ImliGame {
+    const g = new ImliGame(four, { ...cfg({ games }), teams }, seeded(1));
+    if (pits) g.pits = [...pits];
+    g.startWith('A');
+    return g;
+  }
+  const ring = (k: Record<number, number>) => Array.from({ length: 10 }, (_, i) => k[i] ?? 0);
+
+  it('partners sit opposite: turns alternate teams; banks pool by team; a stray seed goes to the kitty', () => {
+    const g = teamGame(ring({ 0: 1, 2: 3, 5: 1, 7: 3 }));
+    expect(g.teams).toEqual([['A', 'C'], ['B', 'D']]);
+    const seen: string[] = [];
+    // A strays into the kitty (pit 1 is empty)
+    seen.push(g.turnId!);
+    imliModule.move(g, 'A', { type: 'sow', pit: 0 });
+    expect([g.kitty, g.banks.A]).toEqual([1, 0]);
+    seen.push(g.turnId!);
+    imliModule.move(g, 'B', { type: 'sow', pit: 2 }); // 3 seeds: pits 3, 4, the last on 5 (1 seed) captures 2 + the kitty
+    seen.push(g.turnId!);
+    expect(g.banks.B).toBe(3);
+    g.banks.C = 4;
+    const v = g.view();
+    expect(seen).toEqual(['A', 'B', 'C']);
+    expect(v).toMatchObject({ teams: [['A', 'C'], ['B', 'D']], teamScores: [4, 3], ownScores: { A: 0, B: 3, C: 4, D: 0 } });
+    expect(v.scores).toEqual({ A: 4, C: 4, B: 3, D: 3 });
+    expect(v.banks).toEqual({ A: 0, B: 3, C: 4, D: 0 });
+  });
+
+  it('a match plays 4 games, the first mover rotating; the team with more pooled seeds wins together', () => {
+    const g = teamGame(ring({ 0: 1, 1: 1 }), 'match');
+    expect(g.games).toBe(4);
+    imliModule.move(g, 'A', { type: 'sow', pit: 0 }); // captures 2
+    imliModule.auto(g)!.run();
+    expect([g.game, g.firstId]).toEqual([2, 'B']);
+    for (const [first, next] of [['B', 'C'], ['C', 'D']]) {
+      g.pits = ring({ 9: 1 });
+      imliModule.move(g, first, { type: 'sow', pit: 9 }); // strays
+      imliModule.auto(g)!.run();
+      expect(g.firstId).toBe(next);
+    }
+    g.pits = ring({ 9: 1 });
+    imliModule.move(g, 'D', { type: 'sow', pit: 9 });
+    expect(g.over).toBe(true);
+    expect(g.winners()).toEqual(['A', 'C']);
+    const v = g.view();
+    expect(v.places).toEqual({ A: 1, C: 1, B: 2, D: 2 });
+    expect(g.places).toEqual(['A', 'C', 'B', 'D']);
+    expect(imliModule.describe(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game over. A and C win with 2 seeds 🎉']);
+    expect(imliModule.describe(g, { kind: 'imli', ev: { type: 'gameEnd', game: 1, banks: { A: 2, B: 0, C: 1, D: 0 }, lost: 0 } }, name)).toEqual(['round', 'Game 1 done. A and C banked the most: 3 seeds']);
+  });
+
+  it('level teams tie: everyone is 1st', () => {
+    const g = teamGame(ring({ 0: 1, 1: 1, 2: 1, 3: 1 }));
+    imliModule.move(g, 'A', { type: 'sow', pit: 0 });
+    imliModule.move(g, 'B', { type: 'sow', pit: 2 });
+    expect(g.over).toBe(true);
+    expect(g.view().teamScores).toEqual([2, 2]);
+    expect(g.winners()).toEqual(['A', 'C', 'B', 'D']);
+    expect(g.view().places).toEqual({ A: 1, B: 1, C: 1, D: 1 });
+    expect(imliModule.describe(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game over. Both teams tie with 2 seeds 🤝']);
+  });
+
+  it("a leaver's seeds stay in the pool and the partner sows on; a team fully gone is a walk-out; a kick aborts", () => {
+    const g = teamGame(ring({ 0: 3, 3: 3, 6: 3 }));
+    g.banks.C = 5;
+    g.leave('C');
+    expect(g.over).toBe(false);
+    expect(g.view().teamScores).toEqual([5, 0]);
+    imliModule.move(g, 'A', { type: 'sow', pit: 0 });
+    expect(g.turnId).toBe('B');
+    imliModule.move(g, 'B', { type: 'sow', pit: 6 });
+    expect(g.turnId).toBe('D');
+    g.leave('B');
+    expect(g.over).toBe(false);
+    g.leave('D');
+    expect(g.over && g.walkout).toBe(true);
+    expect(g.winners()).toEqual(['A']);
+    expect(g.view().places).toEqual({ A: 1, B: 2, C: 2, D: 2 });
+    expect(imliModule.describe(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game over. A wins 🎉']);
+    const k = teamGame(null);
+    k.leave('B');
+    k.removePlayer('D');
+    expect(k.over && k.aborted).toBe(true);
+    expect(k.winners()).toEqual([]);
+    expect(imliModule.describe(k, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game stopped, a team lost its players. No coins moved']);
+  });
+
+  it('a Hard bot leaves a capture for its partner, never for a rival', () => {
+    // sowing pit 1 strays and leaves a seed in pit 2, which pit 0 then captures with the kitty; sowing pit 0 leaves nothing
+    const pits = ring({ 0: 2, 1: 2 });
+    const rivalNext = teamGame(pits);
+    const partnerNext = teamGame(pits);
+    partnerNext.leave('B');
+    for (let s = 1; s <= 10; s++) {
+      expect(decide(rivalNext.view(), 'A', 'hard', mulberry32(s)).pit).toBe(0);
+      expect(decide(partnerNext.view(), 'A', 'hard', mulberry32(s)).pit).toBe(1);
+    }
+  });
+
+  it('bots play whole 2v2 matches at every level; partners share the result', () => {
+    for (const level of ['normal', 'hard', 'expert'] as const) {
+      const r = mulberry32(level.length);
+      const g = new ImliGame(four, { ...cfg(), teams: true }, (m) => Math.floor(r() * m), four);
+      let guard = 0;
+      while (!g.over) {
+        const a = imliModule.auto(g);
+        if (a) a.run();
+        else imliModule.move(g, g.turnId!, imliModule.botMove(g, g.turnId!, level, r));
+        if (++guard > 2000) throw new Error('no end');
+      }
+      const v = g.view();
+      expect(v.places.A).toBe(v.places.C);
+      expect(v.places.B).toBe(v.places.D);
+      expect(v.teamScores![0]).toBe(v.ownScores!.A + v.ownScores!.C);
+    }
+  });
+
+  it('the same 4-player game with teams off is unchanged', () => {
+    const g = teamGame(ring({ 0: 1, 1: 1 }), 'single', false);
+    imliModule.move(g, 'A', { type: 'sow', pit: 0 });
+    expect(g.over).toBe(true);
+    const v = g.view();
+    expect(v).toMatchObject({ teams: null, teamScores: null, ownScores: null });
+    expect(v.scores).toEqual({ A: 2, B: 0, C: 0, D: 0 });
+    expect(v.winnerIds).toEqual(['A']);
+    expect(v.places).toEqual({ A: 1, B: 2, C: 2, D: 2 });
   });
 });

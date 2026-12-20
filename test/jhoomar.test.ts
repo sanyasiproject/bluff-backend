@@ -211,3 +211,131 @@ describe('Jhoomar moves', () => {
     expect(jhoomarModule.describe(g, e2, (id) => id ?? '?')![1]).toBe('B snipped a thread: 1 bead fell, +1 for B');
   });
 });
+
+describe('Jhoomar 2v2', () => {
+  const tcfg = (teams: boolean) => parseConfig({ decks: 1, bluffRule: 'one', game: 'jhoomar', teams });
+  const game4 = (teams = true, seed = 1) => new JhoomarGame(IDS.slice(0, 4), tcfg(teams), seeded(seed));
+  const over = (g: JhoomarGame) => jhoomarModule.describe(g, { kind: 'gameOver', loserId: null }, (id) => id ?? '?');
+  /** beads and threads by hand: owners are team colours in 2v2 */
+  function hang(g: JhoomarGame, owners: number[], threads: [number, number][]): void {
+    g.beads = owners.map((owner, cell) => ({ cell, owner, alive: true }));
+    g.threads = threads.map(([a, b]) => ({ a, b, alive: true }));
+  }
+
+  it('teams are [[o0, o2], [o1, o3]]; the 4-player lattice is recoloured one colour per team', () => {
+    for (let seed = 1; seed <= 10; seed++) {
+      const g = game4(true, seed);
+      expect(g.teams).toEqual([['A', 'C'], ['B', 'D']]);
+      const [cols, rows] = JHOOMAR_GRID[4];
+      expect(g.beads).toHaveLength(cols * rows);
+      expect(g.beads.filter((b) => b.owner < 0)).toHaveLength(JHOOMAR_GOLD[4]);
+      expect(g.beads.filter((b) => b.owner === 0)).toHaveLength(18);
+      expect(g.beads.filter((b) => b.owner === 1)).toHaveLength(18);
+      expect(g.beads.every((b) => b.owner <= 1)).toBe(true);
+      // the same lattice as solo, recoloured
+      const solo = game4(false, seed);
+      expect(g.beads.map((b) => (b.owner < 0 ? -1 : b.owner))).toEqual(solo.beads.map((b) => (b.owner < 0 ? -1 : b.owner % 2)));
+      expect(g.threads).toEqual(solo.threads);
+      expect(g.snips).toEqual({ A: JHOOMAR_SNIPS[4], B: JHOOMAR_SNIPS[4], C: JHOOMAR_SNIPS[4], D: JHOOMAR_SNIPS[4] });
+    }
+  });
+
+  it('either partner snips by any team bead; the partner’s beads fall as your own (lost), rivals +1, gold +2', () => {
+    const g = game4();
+    tiny(g);
+    // tiny's owners read as team colours: 0 and 4 team 0, 1 and 3 team 1, 2 gold
+    g.turnId = 'C';
+    expect(g.legalFor('C')).toEqual([0, 1, 4]);
+    expect(g.legalFor('A')).toEqual([0, 1, 4]);
+    expect(g.legalFor('B')).toEqual([1, 2, 3, 4]);
+    g.snip('C', 0);
+    expect(g.basket.C).toBe(3);
+    expect(g.stats.get('C')!.tallies!.lost).toBe(1);
+    expect(g.turnId).toBe('D');
+  });
+
+  it('scores are pooled: both baskets plus the team’s beads still hanging; ownScores is the basket', () => {
+    const g = game4();
+    tiny(g);
+    g.basket.A = 2;
+    g.basket.C = 1;
+    g.basket.B = 4;
+    const v = g.view('A');
+    // team 0: 2 + 1 + beads 0 and 4 hanging; team 1: 4 + beads 1 and 3
+    expect(v.teamScores).toEqual([5, 6]);
+    expect(v.scores).toEqual({ A: 5, B: 6, C: 5, D: 6 });
+    expect(v.ownScores).toEqual({ A: 2, B: 4, C: 1, D: 0 });
+    expect(v.hanging).toEqual({ A: 2, B: 2, C: 2, D: 2 });
+    expect(v.teams).toEqual([['A', 'C'], ['B', 'D']]);
+  });
+
+  it('the end: both partners win, places 1 and 2; the line names both', () => {
+    const g = game4();
+    // A team bead up top, a B team bead under it
+    hang(g, [0, 1], [[-1, 0], [0, 1]]);
+    Object.assign(g.snips, { A: 1, B: 1, C: 0, D: 0 });
+    g.turnId = 'A';
+    g.snip('A', 1);
+    expect(g.over).toBe(true);
+    expect(g.view('A').teamScores).toEqual([2, 0]);
+    expect(g.winners()).toEqual(['A', 'C']);
+    expect(g.view('B').places).toEqual({ A: 1, B: 2, C: 1, D: 2 });
+    expect(g.places.slice(0, 2)).toEqual(['A', 'C']);
+    expect(g.losers()).toEqual(['B', 'D']);
+    expect(over(g)).toEqual(['over', 'Game over. A and C win with 2 points 🎉']);
+  });
+
+  it('a tie makes everyone 1st', () => {
+    const g = game4();
+    hang(g, [0, 1], [[-1, 0], [-1, 1]]);
+    Object.assign(g.snips, { A: 1, B: 1, C: 0, D: 0 });
+    g.turnId = 'A';
+    g.snip('A', 0);
+    g.snip('B', 1);
+    expect(g.over).toBe(true);
+    expect(g.winners()).toEqual(['A', 'C', 'B', 'D']);
+    expect(g.view('A').places).toEqual({ A: 1, B: 1, C: 1, D: 1 });
+    expect(over(g)).toEqual(['over', 'Game over. Both teams tie with 0 points 🤝']);
+  });
+
+  it('a leaver’s partner plays on (their basket stays in the pool); a team fully gone is a walk-out', () => {
+    const g = game4(true, 3);
+    g.basket.C = 4;
+    g.turnId = 'C';
+    g.leave('C');
+    expect(g.over).toBe(false);
+    expect(g.turnId).toBe('D');
+    expect(g.view('B').teamScores![0]).toBe(4 + g.hangingOf('A'));
+    g.leave('A');
+    expect(g.over && g.walkout).toBe(true);
+    expect(g.winners()).toEqual(['B', 'D']);
+    expect(g.view('B').places).toEqual({ A: 2, B: 1, C: 2, D: 1 });
+    expect(g.places).toEqual(['B', 'D', 'A', 'C']);
+    expect(over(g)).toEqual(['over', 'Game over. B and D win 🎉']);
+  });
+
+  it('a kick that empties a team stops the game with no winner', () => {
+    const g = game4();
+    g.removePlayer('B');
+    expect(g.over).toBe(false);
+    g.removePlayer('D');
+    expect(g.aborted).toBe(true);
+    expect(g.winners()).toEqual([]);
+    expect(g.placeOf('A')).toBeNull();
+  });
+
+  it('teams off with 4 players: seat colours and solo scores as before', () => {
+    const g = game4(false);
+    expect(g.teams).toBeNull();
+    expect(new Set(g.beads.filter((b) => b.owner >= 0).map((b) => b.owner))).toEqual(new Set([0, 1, 2, 3]));
+    tiny(g);
+    g.turnId = 'C';
+    // C (seat 2) has no bead in tiny
+    expect(g.legalFor('C')).toEqual([]);
+    const v = g.view('A');
+    expect(v.teams).toBeNull();
+    expect(v.teamScores).toBeNull();
+    expect(v.ownScores).toBeNull();
+    expect(v.scores).toEqual({ A: 2, B: 2, C: 0, D: 0 });
+  });
+});

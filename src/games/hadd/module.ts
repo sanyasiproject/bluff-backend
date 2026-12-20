@@ -17,7 +17,8 @@ export function parseHaddMove(raw: unknown): HaddMoveInput {
 function describe(g: HaddGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
   if (e.kind === 'gameOver') {
     const { score } = g.tally();
-    return contestOver(g, (id) => score[id], n, 'point', g.byCells ? ' (more cells)' : '');
+    // 2v2: the winners' team points
+    return contestOver(g, (id) => (g.teams ? g.pointsOf(id) : score[id]), n, 'point', g.byCells ? ' (more cells)' : '');
   }
   if (e.kind !== 'hadd') return null;
   if (e.ev.type === 'start') return ['round', `Hadd: ${g.turns} turns. Claim, fortify or chip one cell a turn`];

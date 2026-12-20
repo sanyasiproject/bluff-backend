@@ -1,7 +1,7 @@
 import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, GameEvent, ImliEvent, PlayerStats, TableGame } from '../../tableTypes.js';
-import { gameOpt, IMLI_DEAL_MAX, IMLI_DEAL_MIN, IMLI_SETUP, imliSow, type Card, type GameConfig, type ImliView } from '../../types.js';
+import { contestTeamResult, contestTeams, contestTeamTotals, gameOpt, IMLI_DEAL_MAX, IMLI_DEAL_MIN, IMLI_SETUP, imliSow, type Card, type GameConfig, type ImliView } from '../../types.js';
 
 /** Imli Daana's per-account counters (stats.perGame.imli) */
 export type ImliTally = { sows: number; captures: number; tolls: number; kitties: number; bestBank: number };
@@ -35,7 +35,8 @@ export class ImliGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2: [seats 0 & 2, seats 1 & 3] (contestTeams), partners opposite on the turn order; null in solo play */
+  readonly teams: [string[], string[]] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -70,6 +71,9 @@ export class ImliGame implements TableGame<Card> {
   last: ImliView['last'] = null;
   /** bumps on every change (the turn timer's key) */
   stepSeq = 0;
+  /** 2v2: the winners and places fixed at the end (contestTeamResult) */
+  private teamWon: string[] = [];
+  private teamPlaces: Record<string, number> = {};
 
   constructor(
     readonly order: string[],
@@ -79,6 +83,7 @@ export class ImliGame implements TableGame<Card> {
   ) {
     if (order.length < 2 || order.length > 5) throw new GameError('Imli Daana needs 2 to 5 players');
     this.bots = new Set(botIds);
+    this.teams = contestTeams(order, config.teams);
     this.games = gameOpt<string>(config, 'games') === 'single' ? 1 : order.length;
     for (const id of order) this.stats.set(id, emptyStats());
     this.banks = Object.fromEntries(order.map((id) => [id, 0]));
@@ -110,9 +115,21 @@ export class ImliGame implements TableGame<Card> {
     return this.order.filter((p) => !this.isOut(p));
   }
 
-  /** match total: finished games plus this one's bank */
+  /** match total: finished games plus this one's bank (a player's own; 2v2 see teamScoreOf) */
   scoreOf(id: string): number {
     return this.past[id] + this.banks[id];
+  }
+
+  /** 2v2: both teams' pooled match totals [seats 0 & 2, seats 1 & 3]; null in solo play */
+  teamScores(): [number, number] | null {
+    return this.teams ? contestTeamTotals(Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])), this.teams) : null;
+  }
+
+  /** the score that ranks a player: 2v2 the team's pooled banks, else their own */
+  teamScoreOf(id: string): number {
+    const t = this.teamScores();
+    if (!t || !this.teams) return this.scoreOf(id);
+    return this.teams[0].includes(id) ? t[0] : t[1];
   }
 
   /** Play again: the worst place last game starts (and the rotation runs on from there) */
@@ -211,6 +228,16 @@ export class ImliGame implements TableGame<Card> {
     this.turnId = null;
     this.dealing = false;
     this.stepSeq++;
+    if (this.teams) {
+      // 2v2: the team with more pooled seeds wins (a team still in beats one that walked out); both partners place 1
+      const r = contestTeamResult(this.teams, this.teamScores()!, this.out, [...this.kicked]);
+      this.teamWon = this.aborted || this.closed ? [] : r.winnerIds;
+      this.teamPlaces = r.places;
+      const won = this.teamWon;
+      const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
+      this.places = [...won, ...this.alive().filter((p) => !won.includes(p)), ...gone];
+      return [{ kind: 'gameOver', loserId: null }];
+    }
     const still = this.alive().sort((a, b) => this.scoreOf(b) - this.scoreOf(a));
     const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
     this.places = [...still, ...gone];
@@ -241,7 +268,9 @@ export class ImliGame implements TableGame<Card> {
   private dropOut(id: string, kicked: boolean): GameEvent[] {
     this.stepSeq++;
     const left = this.alive();
-    if (left.length <= 1) {
+    // 2v2: the game ends once a team has nobody still in (the partner sows on alone)
+    const ended = this.teams ? this.teams.some((t) => t.every((p) => this.isOut(p))) : left.length <= 1;
+    if (ended) {
       // a kick leaves no fair winner; a walk-out hands the game to whoever is left
       if (kicked || left.length === 0) this.aborted = true;
       else this.walkout = true;
@@ -255,6 +284,7 @@ export class ImliGame implements TableGame<Card> {
   /** the best match total among those still in; ties share */
   winners(): string[] {
     if (this.aborted || !this.over || this.closed) return [];
+    if (this.teams) return [...this.teamWon];
     const still = this.alive();
     const best = Math.max(...still.map((p) => this.scoreOf(p)));
     return still.filter((p) => this.scoreOf(p) === best);
@@ -270,6 +300,7 @@ export class ImliGame implements TableGame<Card> {
   /** once over: those still in by total (equal totals share), then the leavers, the later out ranks better; kicked players have none */
   placeOf(id: string): number | null {
     if (!this.over || this.aborted || this.kicked.has(id) || !this.order.includes(id)) return null;
+    if (this.teams) return this.teamPlaces[id] ?? null;
     const still = this.alive();
     if (still.includes(id)) return 1 + still.filter((p) => this.scoreOf(p) > this.scoreOf(id)).length;
     const gone = this.out.filter((p) => !this.kicked.has(p));
@@ -285,12 +316,15 @@ export class ImliGame implements TableGame<Card> {
     }
     return {
       seats: [...this.order],
-      scores: Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])),
+      scores: Object.fromEntries(this.order.map((id) => [id, this.teamScoreOf(id)])),
       out: [...this.out],
       moves: this.moves,
       over: this.over,
       winnerIds: this.winners(),
       places,
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: this.teamScores(),
+      ownScores: this.teams ? Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])) : null,
       pits: [...this.pits],
       banks: { ...this.banks },
       kitty: this.kitty,

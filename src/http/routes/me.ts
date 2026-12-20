@@ -22,7 +22,7 @@ import {
   type ShopLookKind,
   type ShopResponse,
 } from '../../types.js';
-import { asPayload, parseGameFilter, parseName, parseQueryInt } from '../../validate.js';
+import { asPayload, parseFlag, parseGameFilter, parseName, parseQueryInt } from '../../validate.js';
 import { ApiError } from '../errors.js';
 import { STAKED_GAME_TEXT } from '../../services/escrow.js';
 import { ah, currentUser, requireUser, userRateLimit } from '../middleware.js';
@@ -265,6 +265,17 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
       const pub = toPublicUser(user);
       onLookChanged(pub.id, { avatar: pub.avatar, back: pub.cardBack ?? DEFAULT_CARD_BACK, table: pub.tableTheme ?? DEFAULT_TABLE_THEME, shop: shopWearOf(user) });
       res.json({ shop, user: pub });
+    }),
+  );
+
+  // star or unstar a game: favourites lead the home list on every phone of this account
+  r.post(
+    '/favourite-game',
+    ah(async (req, res) => {
+      const b = asPayload(req.body);
+      const kind = GAME_CATALOG.find((g) => g.kind === b.game)?.kind;
+      if (!kind) throw new ApiError(400, 'Unknown game');
+      res.json({ user: await store.users.setFavGame(currentUser(res)._id, kind, parseFlag(b.on, 'Favourite')) });
     }),
   );
 

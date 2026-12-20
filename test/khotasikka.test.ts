@@ -252,3 +252,143 @@ describe('Khota Sikka secrets and seats', () => {
     expect(khotasikkaModule.auto(g)).toBeNull();
   });
 });
+
+describe('Khota Sikka 2v2 (partners see both forgeries)', () => {
+  const teamCfg = (teams = true, expert = 'off') => parseConfig({ decks: 1, bluffRule: 'one', game: 'khotasikka', teams, opts: { expert } });
+  /** A, B, C, D with dealt coins A 1 2 3, B 4 5 6, C 7 8 9, D 10 11 12; A weighs first; teams A & C against B & D */
+  function duo(teams = true, expert = 'off'): KhotaSikkaGame {
+    const ids = ['A', 'B', 'C', 'D'];
+    const g = new KhotaSikkaGame(ids, teamCfg(teams, expert), () => 0);
+    ids.forEach((id, s) => (g.dealt[id] = [s * 3 + 1, s * 3 + 2, s * 3 + 3]));
+    g.startWith('A');
+    return g;
+  }
+
+  it('teams are seats 0 & 2 against 1 & 3; only partners see each other’s forgery and Jugaad, once forged', () => {
+    const g = duo(true, 'jugaad');
+    expect(g.teams).toEqual([['A', 'C'], ['B', 'D']]);
+    mv(g, 'A', { type: 'forge', coin: 1, dir: 1 });
+    expect(g.view('C', true).partnerForgery).toBeNull();
+    mv(g, 'B', { type: 'forge', coin: 4, dir: -1 });
+    mv(g, 'C', { type: 'forge', coin: 7, dir: 1 });
+    mv(g, 'D', { type: 'forge', coin: 10, dir: -1 });
+    const c = g.view('C', true);
+    expect(c.teams).toEqual([['A', 'C'], ['B', 'D']]);
+    expect(c.partnerForgery).toEqual({ coin: 1, dir: 1 });
+    expect(c.partnerJugaad).toBe('ready');
+    expect(g.view('A', true).partnerForgery).toEqual({ coin: 7, dir: 1 });
+    expect(g.view('B', true).partnerForgery).toEqual({ coin: 10, dir: -1 });
+    mv(g, 'A', { type: 'jugaad', armed: true });
+    expect(g.view('C', true).partnerJugaad).toBe('armed');
+    // opponents and watchers never see A's or C's coin
+    for (const id of ['B', 'D']) {
+      const v = g.view(id, true);
+      expect([v.partnerForgery?.coin, v.myForgery?.coin]).not.toContain(1);
+      expect(JSON.stringify(v)).not.toContain('"coin":1,');
+      expect(JSON.stringify(v)).not.toContain('"coin":7,');
+    }
+    const w = g.view('W', false);
+    expect([w.partnerForgery, w.partnerJugaad]).toEqual([null, null]);
+    const sw = (khotasikkaModule.watchView!(g) as { khotasikka: KhotaSikkaView }).khotasikka;
+    expect([sw.partnerForgery, sw.partnerJugaad]).toEqual([null, null]);
+  });
+
+  it("a partner's coin can't be claimed; scores pool by team, own points stay apart", () => {
+    const g = duo();
+    forged(g, [[1, 1], [4, -1], [7, 1], [10, -1]]);
+    mv(g, 'A', { type: 'weigh', left: [4], right: [5] });
+    expect(err(() => mv(g, 'A', { type: 'claim', coin: 7, dir: 1 }))).toBe("That's your partner's coin");
+    expect(err(() => mv(g, 'D', { type: 'claim', coin: 4, dir: -1 }))).toBe("That's your partner's coin");
+    mv(g, 'A', { type: 'claim', coin: 4, dir: -1 });
+    mv(g, 'B', { type: 'claim', coin: 2, dir: 1 });
+    mv(g, 'C', { type: 'pass' });
+    mv(g, 'D', { type: 'claim', coin: 1, dir: 1 });
+    expect(g.scores).toEqual({ A: 3, B: -1, C: 0, D: 3 });
+    const v = g.view('B', true);
+    expect(v.teamScores).toEqual([3, 2]);
+    expect(v.ownScores).toEqual({ A: 3, B: -1, C: 0, D: 3 });
+    expect(v.scores).toEqual({ A: 3, B: 2, C: 3, D: 2 });
+    expect(v.teamScores![0] + v.teamScores![1]).toBe(Object.values(v.ownScores!).reduce((a, b) => a + b, 0));
+  });
+
+  it('the team with more pooled points wins together: places 1 and 2, both partners in winnerIds', () => {
+    const g = duo();
+    forged(g, [[1, 1], [4, -1], [7, 1], [10, -1]]);
+    // B and D catch nothing; A catches 4 and 10 over two windows; 1 and 7 stay hidden (+4 each)
+    mv(g, 'A', { type: 'weigh', left: [4], right: [5] });
+    mv(g, 'A', { type: 'claim', coin: 4, dir: -1 });
+    passAll(g);
+    mv(g, 'B', { type: 'weigh', left: [10], right: [11] });
+    mv(g, 'A', { type: 'claim', coin: 10, dir: -1 });
+    let evs = passAll(g);
+    while (!g.over) {
+      mv(g, g.turnId!, { type: 'weigh', left: [2], right: [3] });
+      evs = passAll(g);
+    }
+    expect(g.scores).toEqual({ A: 10, B: 0, C: 4, D: 0 });
+    const v = g.view('D', true);
+    expect(v.teamScores).toEqual([14, 0]);
+    expect(v.winnerIds).toEqual(['A', 'C']);
+    expect(v.places).toEqual({ A: 1, C: 1, B: 2, D: 2 });
+    expect(g.losers()).toEqual(['B', 'D']);
+    expect(g.places).toEqual(['A', 'C', 'B', 'D']);
+    expect(said(g, evs).at(-1)).toBe('Game over. A and C win with 14 points 🎉');
+  });
+
+  it('equal team scores tie: everyone still in is 1st', () => {
+    const g = duo();
+    forged(g, [[1, 1], [4, -1], [7, 1], [10, -1]]);
+    let evs: GameEvent[] = [];
+    while (!g.over) {
+      mv(g, g.turnId!, { type: 'weigh', left: [2], right: [3] });
+      evs = passAll(g);
+    }
+    expect(g.view('A', true).teamScores).toEqual([8, 8]);
+    expect(g.winners().sort()).toEqual(['A', 'B', 'C', 'D']);
+    expect(g.view('A', true).places).toEqual({ A: 1, B: 1, C: 1, D: 1 });
+    expect(said(g, evs).at(-1)).toBe('Game over. Both teams tie with 8 points 🤝');
+  });
+
+  it("a leaver's partner plays on; a whole team gone is a walk-out for the other; a kick that empties a team stops it", () => {
+    const g = duo();
+    forged(g, [[1, 1], [4, -1], [7, 1], [10, -1]]);
+    mv(g, 'A', { type: 'weigh', left: [2], right: [3] });
+    passAll(g);
+    expect(g.turnId).toBe('B');
+    g.leave('B');
+    expect(g.over).toBe(false);
+    expect(g.turnId).toBe('C');
+    mv(g, 'C', { type: 'weigh', left: [2], right: [3] });
+    passAll(g);
+    expect(g.turnId).toBe('D');
+    g.leave('D');
+    expect(g.over && g.walkout).toBe(true);
+    expect(g.winners()).toEqual(['A', 'C']);
+    expect(g.view('A', true).places).toEqual({ A: 1, C: 1, B: 2, D: 2 });
+    expect(g.places).toEqual(['A', 'C', 'D', 'B']);
+    expect(said(g, [{ kind: 'gameOver', loserId: null }])).toEqual(['Game over. A and C win 🎉']);
+    const k = duo();
+    forged(k, [[1, 1], [4, -1], [7, 1], [10, -1]]);
+    k.leave('A');
+    k.removePlayer('C');
+    expect(k.over && k.aborted).toBe(true);
+    expect(k.winners()).toEqual([]);
+    expect(said(k, [{ kind: 'gameOver', loserId: null }])).toEqual(['Game stopped, a team lost its players. No coins moved']);
+  });
+
+  it('teams off with 4 players plays solo as before', () => {
+    const g = duo(false);
+    expect(g.teams).toBeNull();
+    forged(g, [[1, 1], [4, -1], [7, 1], [10, -1]]);
+    mv(g, 'A', { type: 'weigh', left: [7], right: [8] });
+    // C's coin is a rival's in solo
+    mv(g, 'A', { type: 'claim', coin: 7, dir: 1 });
+    passAll(g);
+    const v = g.view('C', true);
+    expect([v.teams, v.teamScores, v.ownScores, v.partnerForgery, v.partnerJugaad]).toEqual([null, null, null, null, null]);
+    expect(v.scores).toEqual({ A: 3, B: 0, C: 0, D: 0 });
+    g.leave('B');
+    g.leave('C');
+    expect(g.over).toBe(false);
+  });
+});

@@ -2,7 +2,7 @@ import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, DhoopEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
-  DHOOP_LOCK_MS, DHOOP_PHASES, DHOOP_SIZE, DHOOP_START_SUN, DHOOP_SUN_PER_POINT, DHOOP_TARIFF, dhoopStarts,
+  DHOOP_LOCK_MS, DHOOP_PHASES, DHOOP_SIZE, DHOOP_START_SUN, DHOOP_SUN_PER_POINT, DHOOP_TARIFF, contestTeamIndex, contestTeamResult, contestTeams, contestTeamTotals, dhoopStarts,
   type Card, type DhoopAction, type DhoopView, type GameConfig,
 } from '../../types.js';
 import { dhoopCheck, dhoopResolve, type DhoopBoard, type DhoopPaid } from './rules.js';
@@ -26,7 +26,10 @@ export class DhoopGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2: [seats 0 & 2, seats 1 & 3] (contestTeams); null solo */
+  readonly teams: [string[], string[]] | null;
+  /** 2v2: each seat index's team, the dhoopIncome team argument; null solo */
+  readonly team: number[] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -61,6 +64,10 @@ export class DhoopGame implements TableGame<Card> {
   walkout = false;
   /** bumps on every change (timers are keyed on it) */
   stepSeq = 0;
+  /** 2v2 once over: the winning team's players still in (a tie: everyone still in) */
+  teamWinners: string[] = [];
+  /** 2v2 once over: 1 the winning team, 2 the other; kicked players have none */
+  teamPlaces: Record<string, number> = {};
 
   constructor(
     readonly order: string[],
@@ -71,6 +78,8 @@ export class DhoopGame implements TableGame<Card> {
   ) {
     if (order.length < 2 || order.length > 5) throw new GameError('Dhoop Chhaon needs 2 to 5 players');
     this.bots = new Set(botIds.filter((b) => order.includes(b)));
+    this.teams = contestTeams(order, config.teams);
+    this.team = contestTeamIndex(config.teams, order.length);
     this.size = DHOOP_SIZE[order.length];
     this.owner = new Array<number>(this.size * this.size).fill(-1);
     this.height = new Array<number>(this.size * this.size).fill(0);
@@ -122,6 +131,18 @@ export class DhoopGame implements TableGame<Card> {
     return this.alive().filter((p) => !this.locks[p]);
   }
 
+  /** 2v2: each team's pooled points [seats 0 & 2, seats 1 & 3]; null solo */
+  teamScores(): [number, number] | null {
+    return this.teams ? contestTeamTotals(this.scores, this.teams) : null;
+  }
+
+  /** the points the table shows: 2v2, the player's team's pooled points; solo, their own */
+  scoreOf(id: string): number {
+    const t = this.teamScores();
+    if (!t || !this.teams) return this.scores[id] ?? 0;
+    return t[this.teams[0].includes(id) ? 0 : 1];
+  }
+
   private tally(id: string): DhoopTally {
     return this.stats.get(id)!.tallies as DhoopTally;
   }
@@ -155,7 +176,7 @@ export class DhoopGame implements TableGame<Card> {
   /** every seat's locks at once, then the phase's income; the last phase adds leftover sunshine and ends the game */
   private resolve(): GameEvent[] {
     const acts = this.order.map((id) => this.locks[id] ?? []);
-    const res = dhoopResolve(this.board(), this.tariff, this.phase, acts, this.order.map((id) => !this.isOut(id)));
+    const res = dhoopResolve(this.board(), this.tariff, this.phase, acts, this.order.map((id) => !this.isOut(id)), this.team);
     const sold: Record<string, number> = {};
     const income: Record<string, number> = {};
     const actions: NonNullable<DhoopView['last']>['actions'] = {};
@@ -190,10 +211,26 @@ export class DhoopGame implements TableGame<Card> {
     this.locks = {};
     this.botAt = {};
     this.stepSeq++;
+    if (this.teams) return this.endTeams(this.teams);
     // by points (ties keep seat order), then the leavers, the later out first; kicked players get no place
     const still = this.alive().sort((a, b) => this.scores[b] - this.scores[a]);
     const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
     this.places = [...still, ...gone];
+    for (const p of still) {
+      const t = this.tally(p);
+      t.bestScore = Math.max(t.bestScore, this.scores[p]);
+    }
+    return [{ kind: 'gameOver', loserId: null }];
+  }
+
+  /** 2v2: the higher pooled score wins together (a team with nobody left loses); winners, the others still in, then leavers (the later out first) */
+  private endTeams(teams: [string[], string[]]): GameEvent[] {
+    const r = contestTeamResult(teams, this.teamScores()!, this.out, [...this.kicked]);
+    this.teamWinners = this.aborted || this.closed ? [] : r.winnerIds;
+    this.teamPlaces = r.places;
+    const still = this.alive();
+    const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
+    this.places = [...r.winnerIds, ...still.filter((p) => !r.winnerIds.includes(p)), ...gone];
     for (const p of still) {
       const t = this.tally(p);
       t.bestScore = Math.max(t.bestScore, this.scores[p]);
@@ -226,7 +263,8 @@ export class DhoopGame implements TableGame<Card> {
   private dropOut(kicked: boolean): GameEvent[] {
     this.stepSeq++;
     const left = this.alive();
-    if (left.length <= 1) {
+    // 2v2: the game ends once a team has nobody still in
+    if (this.teams ? this.teams.some((t) => t.every((p) => this.isOut(p))) : left.length <= 1) {
       // a kick leaves no fair winner; a walk-out hands the game to whoever is left
       if (kicked || left.length === 0) this.aborted = true;
       else this.walkout = true;
@@ -238,6 +276,7 @@ export class DhoopGame implements TableGame<Card> {
   /** the most points among those still in; ties share */
   winners(): string[] {
     if (this.aborted || !this.over || this.closed) return [];
+    if (this.teams) return [...this.teamWinners];
     const still = this.alive();
     const best = Math.max(...still.map((p) => this.scores[p]));
     return still.filter((p) => this.scores[p] === best);
@@ -253,6 +292,7 @@ export class DhoopGame implements TableGame<Card> {
   /** once over: those still in by points (equal points share a place), then the leavers, the later out ranks better; kicked players have none */
   placeOf(id: string): number | null {
     if (!this.over || this.aborted || this.kicked.has(id) || !this.order.includes(id)) return null;
+    if (this.teams) return this.teamPlaces[id] ?? null;
     const still = this.alive();
     if (still.includes(id)) return 1 + still.filter((p) => this.scores[p] > this.scores[id]).length;
     const gone = this.out.filter((p) => !this.kicked.has(p));
@@ -270,7 +310,10 @@ export class DhoopGame implements TableGame<Card> {
     const last = this.last;
     return {
       seats: [...this.order],
-      scores: { ...this.scores },
+      scores: this.teams ? Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])) : { ...this.scores },
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: this.teamScores(),
+      ownScores: this.teams ? { ...this.scores } : null,
       out: [...this.out],
       moves: this.moves,
       over: this.over,

@@ -1,7 +1,9 @@
 import { GameError } from '../../errors.js';
 import { secureRandom, type RandomInt } from '../../rand.js';
 import type { BetResult, GameEvent, MelaEvent, PlayerStats, TableGame } from '../../tableTypes.js';
-import { MELA_BONUS_MAX, gameOpt, melaLegal, melaNeighbours, type Card, type GameConfig, type MelaPlot, type MelaRule, type MelaView } from '../../types.js';
+import {
+  MELA_BONUS_MAX, contestMate, contestTeamResult, contestTeamTotals, contestTeams, gameOpt, melaLegal, melaNeighbours, type Card, type GameConfig, type MelaPlot, type MelaRule, type MelaView,
+} from '../../types.js';
 import { melaMap } from './map.js';
 
 /** Mela Maidan's per-account counters (stats.perGame.mela): stalls opened, best score */
@@ -22,7 +24,8 @@ export class MelaGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2: [seats 0 & 2, seats 1 & 3] (contestTeams); partners' stalls may touch; null in solo play */
+  readonly teams: [string[], string[]] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -59,6 +62,7 @@ export class MelaGame implements TableGame<Card> {
     const rule = gameOpt<string>(config, 'rule') as MelaRule;
     this.rule = RULES.includes(rule) ? rule : 'snort';
     this.bots = new Set(botIds);
+    this.teams = contestTeams(order, config.teams);
     for (const id of order) this.stats.set(id, emptyStats());
     const map = melaMap(order.length, rand);
     this.plots = map.plots;
@@ -114,7 +118,9 @@ export class MelaGame implements TableGame<Card> {
   }
 
   legalFor(id: string): number[] {
-    return melaLegal(this.plots, this.nb, this.order.indexOf(id), this.rule);
+    const seat = this.order.indexOf(id);
+    // 2v2: a partner's stall never stops a plot
+    return melaLegal(this.plots, this.nb, seat, this.rule, this.teams ? contestMate(seat) : -1);
   }
 
   canSwap(id: string): boolean {
@@ -126,8 +132,24 @@ export class MelaGame implements TableGame<Card> {
     return this.bonus[id] + this.plots.reduce((a, p) => a + (p.owner === seat ? p.coin : 0), 0);
   }
 
-  scores(): Record<string, number> {
+  /** own coins + bonus per player */
+  ownScores(): Record<string, number> {
     return Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)]));
+  }
+
+  /** 2v2: each team's coins + bonuses, [seats 0 & 2, seats 1 & 3]; null solo */
+  teamScores(): [number, number] | null {
+    return this.teams ? contestTeamTotals(this.ownScores(), this.teams) : null;
+  }
+
+  /** a player's points as shown: their own, or 2v2 their team's */
+  pointsOf(id: string): number {
+    const t = this.teamScores();
+    return t ? t[this.teams![0].includes(id) ? 0 : 1] : this.scoreOf(id);
+  }
+
+  scores(): Record<string, number> {
+    return Object.fromEntries(this.order.map((id) => [id, this.pointsOf(id)]));
   }
 
   /** a pass is due: the player on turn has no plot (and no swap) while someone else still can place */
@@ -204,6 +226,7 @@ export class MelaGame implements TableGame<Card> {
     this.turnId = null;
     this.swapOpen = false;
     this.turnSeq++;
+    if (this.teams) return this.endTeams();
     const score = this.scores();
     const sorted = (ids: string[]) => [...ids].sort((a, b) => score[b] - score[a] || this.order.indexOf(a) - this.order.indexOf(b));
     const still = sorted(this.still());
@@ -221,6 +244,21 @@ export class MelaGame implements TableGame<Card> {
     for (const id of this.order) {
       const t = this.tallyOf(id);
       t.bestScore = Math.max(t.bestScore, score[id]);
+    }
+    return [{ kind: 'gameOver', loserId: null }];
+  }
+
+  /** 2v2: the team with more coins wins (places 1 and 2); winners, then the rest still in, then leavers */
+  private endTeams(): GameEvent[] {
+    const out = this.order.filter((id) => this.isOut(id));
+    const r = contestTeamResult(this.teams!, this.teamScores()!, out, [...this.kicked]);
+    this.winnerIds = this.aborted || this.closed ? [] : r.winnerIds;
+    this.placeRec = r.places;
+    this.places = [...r.winnerIds, ...this.still().filter((id) => !r.winnerIds.includes(id)), ...this.order.filter((id) => this.forfeited.has(id))];
+    const own = this.ownScores();
+    for (const id of this.order) {
+      const t = this.tallyOf(id);
+      t.bestScore = Math.max(t.bestScore, own[id]);
     }
     return [{ kind: 'gameOver', loserId: null }];
   }
@@ -246,7 +284,13 @@ export class MelaGame implements TableGame<Card> {
   /** a player leaves: their stalls stay on the ground; their turn passes on */
   private drop(id: string, kicked: boolean): GameEvent[] {
     const still = this.still();
-    if (still.length <= 1) {
+    // 2v2: the game ends once a whole team is gone
+    if (this.teams && this.teams.some((t) => t.every((p) => this.isOut(p)))) {
+      this.aborted = kicked;
+      this.walkout = !kicked;
+      return this.end();
+    }
+    if (!this.teams && still.length <= 1) {
       this.aborted = kicked || still.length === 0;
       this.walkout = !this.aborted;
       return this.end();
@@ -283,9 +327,13 @@ export class MelaGame implements TableGame<Card> {
       const p = this.placeOf(id);
       if (p !== null) places[id] = p;
     }
+    const team = this.teamScores();
     return {
       seats: [...this.order],
       scores: this.scores(),
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: team,
+      ownScores: team ? this.ownScores() : null,
       out: this.order.filter((id) => this.isOut(id)),
       moves: this.moves,
       over: this.over,

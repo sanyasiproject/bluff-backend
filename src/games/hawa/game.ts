@@ -2,7 +2,7 @@ import { GameError } from '../../errors.js';
 import { secureRandom, type RandomInt } from '../../rand.js';
 import type { BetResult, GameEvent, HawaEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
-  HAWA_BALLOONS, HAWA_LOCK_MS, HAWA_ROUNDS, HAWA_ROWS, HAWA_SHIFT_ROUND, hawaHolders, hawaStep,
+  HAWA_BALLOONS, HAWA_LOCK_MS, HAWA_ROUNDS, HAWA_ROWS, HAWA_SHIFT_ROUND, contestTeamIndex, contestTeamResult, contestTeams, contestTeamTotals, hawaHolders, hawaStep,
   type BotLevel, type Card, type GameConfig, type HawaBalloon, type HawaView,
 } from '../../types.js';
 import { decide } from './brain.js';
@@ -30,7 +30,10 @@ export class HawaGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2: [seats 0 & 2, seats 1 & 3] (contestTeams); null solo */
+  readonly teams: [string[], string[]] | null;
+  /** 2v2: each seat index's team, the hawaHolders team argument; null solo */
+  readonly team: number[] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -80,6 +83,8 @@ export class HawaGame implements TableGame<Card> {
   ) {
     if (order.length < 2 || order.length > 5) throw new GameError('Hawa Ka Rukh needs 2 to 5 players');
     this.bots = new Set(botIds);
+    this.teams = contestTeams(order, config.teams);
+    this.team = contestTeamIndex(config.teams, order.length);
     const map = makeMap(order.length, rand);
     this.cols = map.cols;
     this.sector = map.sector;
@@ -87,7 +92,7 @@ export class HawaGame implements TableGame<Card> {
     this.villages = map.villages;
     this.balloons = map.balloons;
     this.per = HAWA_BALLOONS[order.length] ?? 2;
-    this.holders = hawaHolders(this.villages, this.balloons, this.cols);
+    this.holders = hawaHolders(this.villages, this.balloons, this.cols, this.team);
     for (const id of order) {
       this.stats.set(id, emptyStats());
       this.scores.set(id, 0);
@@ -115,6 +120,18 @@ export class HawaGame implements TableGame<Card> {
   /** players still in, in seat order */
   still(): string[] {
     return this.order.filter((p) => !this.isOut(p));
+  }
+
+  /** 2v2: each team's pooled score [seats 0 & 2, seats 1 & 3]; null solo */
+  teamScores(): [number, number] | null {
+    return this.teams ? contestTeamTotals(Object.fromEntries(this.scores), this.teams) : null;
+  }
+
+  /** the score the table shows: 2v2, the player's team's pooled score; solo, their own */
+  scoreOf(id: string): number {
+    const t = this.teamScores();
+    if (!t || !this.teams) return this.scores.get(id) ?? 0;
+    return t[this.teams[0].includes(id) ? 0 : 1];
   }
 
   private tallyOf(id: string): HawaTally {
@@ -207,7 +224,7 @@ export class HawaGame implements TableGame<Card> {
       if (s.lost) lost.push({ seat: b.seat, k: b.k });
       return { ...b, row: Math.max(0, Math.min(this.rows - 1, s.row)), col: s.col, layer: s.layer, out: s.lost };
     });
-    this.holders = hawaHolders(this.villages, this.balloons, this.cols);
+    this.holders = hawaHolders(this.villages, this.balloons, this.cols, this.team);
     const gained: Record<string, number> = Object.fromEntries(this.still().map((id) => [id, 0]));
     this.holders.forEach((seat, i) => {
       if (seat < 0) return;
@@ -237,6 +254,7 @@ export class HawaGame implements TableGame<Card> {
     this.botPlans.clear();
     this.locks.clear();
     this.drafts.clear();
+    if (this.teams) return this.endTeams(this.teams);
     const byScore = (ids: string[]) => [...ids].sort((a, b) => this.scores.get(b)! - this.scores.get(a)! || this.order.indexOf(a) - this.order.indexOf(b));
     const still = byScore(this.still());
     const quit = byScore(this.order.filter((p) => this.forfeited.has(p)));
@@ -250,6 +268,20 @@ export class HawaGame implements TableGame<Card> {
     rank(still, 1);
     rank(quit, still.length + 1);
     this.winnerIds = this.aborted || this.closed || still.length === 0 ? [] : still.filter((id) => this.placeRec[id] === 1);
+    for (const id of this.order) {
+      const t = this.tallyOf(id);
+      t.bestScore = Math.max(t.bestScore, this.scores.get(id)!);
+    }
+    return [{ kind: 'gameOver', loserId: null }];
+  }
+
+  /** 2v2: the higher pooled score wins together (a team with nobody left loses); winners, the others still in, then leavers */
+  private endTeams(teams: [string[], string[]]): GameEvent[] {
+    const r = contestTeamResult(teams, this.teamScores()!, this.order.filter((p) => this.isOut(p)), [...this.kicked]);
+    this.winnerIds = this.aborted || this.closed ? [] : r.winnerIds;
+    this.placeRec = r.places;
+    const still = this.still();
+    this.places = [...r.winnerIds, ...still.filter((p) => !r.winnerIds.includes(p)), ...this.order.filter((p) => this.forfeited.has(p))];
     for (const id of this.order) {
       const t = this.tallyOf(id);
       t.bestScore = Math.max(t.bestScore, this.scores.get(id)!);
@@ -280,12 +312,13 @@ export class HawaGame implements TableGame<Card> {
     this.stepSeq++;
     const seat = this.order.indexOf(id);
     this.balloons = this.balloons.filter((b) => b.seat !== seat);
-    this.holders = hawaHolders(this.villages, this.balloons, this.cols);
+    this.holders = hawaHolders(this.villages, this.balloons, this.cols, this.team);
     this.botPlans.delete(id);
     this.locks.delete(id);
     this.drafts.delete(id);
     const still = this.still();
-    if (still.length <= 1) {
+    // 2v2: the game ends once a team has nobody still in
+    if (this.teams ? this.teams.some((t) => t.every((p) => this.isOut(p))) : still.length <= 1) {
       // a kick leaves no fair winner; a walk-out hands the game to whoever is left
       this.aborted = kicked || still.length === 0;
       this.walkout = !this.aborted;
@@ -323,7 +356,10 @@ export class HawaGame implements TableGame<Card> {
     const lock = this.locks.get(me ?? '');
     return {
       seats: [...this.order],
-      scores: Object.fromEntries(this.order.map((id) => [id, this.scores.get(id)!])),
+      scores: Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])),
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: this.teamScores(),
+      ownScores: this.teams ? Object.fromEntries(this.order.map((id) => [id, this.scores.get(id)!])) : null,
       out: this.order.filter((id) => this.isOut(id)),
       moves: this.moves,
       over: this.over,

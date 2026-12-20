@@ -110,3 +110,49 @@ describe('Jhoomar bot levels', () => {
     expect(worst).toBeLessThan(JHOOMAR_BOT.expert.ms + 80);
   }, 60_000);
 });
+
+describe('Jhoomar 2v2 bots', () => {
+  const tcfg = () => parseConfig({ decks: 1, bluffRule: 'one', game: 'jhoomar', teams: true });
+  /** one 2v2 game to the end; every snip is checked legal before it is played */
+  function teamOut(levels: BotLevel[], seed: number): { g: JhoomarGame; worst: number } {
+    const ids = ['A', 'B', 'C', 'D'];
+    const r = mulberry32(seed);
+    const g = new JhoomarGame(ids, tcfg(), (m) => Math.floor(r() * m));
+    let worst = 0;
+    while (!g.over) {
+      const id = g.turnId!;
+      const t0 = performance.now();
+      const m = decide(g, id, levels[ids.indexOf(id)], r);
+      worst = Math.max(worst, performance.now() - t0);
+      expect(g.legalFor(id)).toContain(m.thread);
+      jhoomarModule.move(g, id, m);
+      if (g.moves > 400) throw new Error('too many snips');
+    }
+    return { g, worst };
+  }
+
+  it('30 games of every level mix end with the higher team winning together, in its time', () => {
+    let worst = 0;
+    for (let seed = 1; seed <= 30; seed++) {
+      const { g, worst: w } = teamOut([0, 1, 2, 3].map((i) => LEVELS[(seed + i) % 3]), seed);
+      worst = Math.max(worst, w);
+      const [a, b] = g.view('A').teamScores!;
+      expect(g.winners()).toEqual(a === b ? ['A', 'C', 'B', 'D'] : a > b ? ['A', 'C'] : ['B', 'D']);
+    }
+    expect(worst).toBeLessThan(JHOOMAR_BOT.expert.ms + 80);
+  }, 120_000);
+
+  it('Hard and Expert never drop their own team’s beads for a rival bead', () => {
+    for (const level of ['hard', 'expert'] as BotLevel[]) {
+      const g = new JhoomarGame(['A', 'B', 'C', 'D'], tcfg(), () => 0);
+      // team 0 chain: ceiling - 0 - 1 - 2 - 3 (team 1); ceiling - 5 (team 0) - 4 (team 1)
+      g.beads = [0, 0, 0, 1, 1, 0].map((owner, cell) => ({ cell, owner, alive: true }));
+      g.threads = [[-1, 0], [0, 1], [1, 2], [2, 3], [-1, 5], [5, 4]].map(([a, b]) => ({ a, b, alive: true }));
+      // C (seat 2) plays team 0's colour: its partner A's beads are its own
+      g.turnId = 'C';
+      const { thread } = decide(g, 'C', level, () => 0.5);
+      // only the two snips that drop a single rival bead
+      expect([3, 5]).toContain(thread);
+    }
+  });
+});

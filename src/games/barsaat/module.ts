@@ -22,7 +22,8 @@ export function parseBarsaatMove(raw: unknown): BarsaatMoveInput & { auto: boole
 const plus = (k: number) => `+${k}`;
 
 function describe(g: BarsaatGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
-  if (e.kind === 'gameOver') return contestOver(g, (id) => g.scores[id], n);
+  // 2v2: pointsOf gives the team's points
+  if (e.kind === 'gameOver') return contestOver(g, (id) => g.pointsOf(id), n);
   if (e.kind !== 'barsaat') return null;
   const x = e.ev;
   if (x.type === 'start') {

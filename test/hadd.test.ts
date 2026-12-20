@@ -126,3 +126,145 @@ describe('Hadd turns', () => {
     expect(() => haddModule.checkStart!(cfg(), 6)).toThrow('Hadd needs 2 to 5 players');
   });
 });
+
+describe('Hadd 2v2', () => {
+  const tcfg = (teams = true) => parseConfig({ decks: 1, bluffRule: 'one', game: 'hadd', teams });
+  const ids = ['P0', 'P1', 'P2', 'P3'];
+  const duo = (teams = true, seed = 1) => new HaddGame(ids, tcfg(teams), rnd(seed), [], mulberry32(seed), () => 1_000_000);
+  /** seat 2 owns column 1 from row 2 to row 6: the left starts (seats 0 and 2) join up */
+  const chain = (g: HaddGame) => {
+    for (let r = 2; r <= 6; r++) [g.owner[r * 9 + 1], g.level[r * 9 + 1]] = [2, 1];
+  };
+  const over = (g: HaddGame) => haddModule.describe(g, { kind: 'gameOver', loserId: null }, (id) => id ?? '')!;
+
+  it('partners sit opposite; scores are pooled and own scores add up', () => {
+    const g = duo();
+    expect(g.teams).toEqual([['P0', 'P2'], ['P1', 'P3']]);
+    chain(g);
+    const v = view(g, 'P1');
+    expect(v.teams).toEqual([['P0', 'P2'], ['P1', 'P3']]);
+    const own = v.ownScores!;
+    expect(v.teamScores).toEqual([own.P0 + own.P2, own.P1 + own.P3]);
+    expect([v.scores.P0, v.scores.P2, v.scores.P1, v.scores.P3]).toEqual([v.teamScores![0], v.teamScores![0], v.teamScores![1], v.teamScores![1]]);
+    expect(v.teamScores![0]).toBeGreaterThan(v.teamScores![1]);
+  });
+
+  it("one land network: a partner's cells are in reach and fortify, never chip or capture", () => {
+    const g = duo();
+    chain(g);
+    // P0 reaches past the partner's column; P2 reaches P0's start
+    expect(g.reachOf('P0')).toEqual(expect.arrayContaining([19, 28, 55, 64, 73]));
+    expect(g.reachOf('P2')).toContain(10);
+    g.lock('P0', 19);
+    g.lock('P2', 10);
+    g.lock('P1', g.pos[1]);
+    g.lock('P3', g.pos[3]);
+    expect(g.last!.results).toEqual({ P0: 'fortify', P1: 'fortify', P2: 'fortify', P3: 'fortify' });
+    expect([g.owner[19], g.level[19], g.pos[0]]).toEqual([2, 2, 19]);
+    expect([g.owner[10], g.level[10], g.pos[2]]).toEqual([0, 2, 10]);
+    // a rival still chips a partner's cell
+    const s = duo();
+    chain(s);
+    s.level[19] = 2;
+    s.owner[18] = 1;
+    s.pos[1] = 18;
+    s.lock('P1', 19);
+    s.lock('P0', 10);
+    s.lock('P2', 64);
+    s.lock('P3', 70);
+    expect(s.last!.results.P1).toBe('chip');
+    expect([s.owner[19], s.level[19]]).toEqual([2, 1]);
+  });
+
+  it('the same game with teams off is unchanged', () => {
+    const g = duo(false);
+    expect(g.teams).toBeNull();
+    chain(g);
+    const v = view(g, 'P0');
+    expect([v.teams, v.teamScores, v.ownScores]).toEqual([null, null, null]);
+    expect(v.scores).toEqual(g.tally().score);
+    expect(g.reachOf('P0')).toContain(19);
+    expect(g.reachOf('P0')).not.toContain(28);
+    g.lock('P0', 19);
+    g.lock('P1', g.pos[1]);
+    g.lock('P2', g.pos[2]);
+    g.lock('P3', g.pos[3]);
+    expect(g.last!.results.P0).toBe('capture');
+  });
+
+  it('a team wins together; equal teams tie and everyone is 1st', () => {
+    const g = duo();
+    // P0 claims one more cell, then everyone fortifies their own piece's cell
+    g.lock('P0', 11);
+    for (const id of ['P1', 'P2', 'P3']) g.lock(id, g.pos[ids.indexOf(id)]);
+    while (!g.over) for (const id of ids) g.lock(id, g.pos[ids.indexOf(id)]);
+    expect(g.winners()).toEqual(['P0', 'P2']);
+    expect(view(g, 'P1').places).toEqual({ P0: 1, P2: 1, P1: 2, P3: 2 });
+    expect(g.places).toEqual(['P0', 'P2', 'P1', 'P3']);
+    expect(over(g)[1]).toBe(`Game over. P0 and P2 win with ${g.pointsOf('P0')} points 🎉`);
+    const t = duo();
+    while (!t.over) for (const id of ids) t.lock(id, t.pos[ids.indexOf(id)]);
+    expect(t.winners()).toEqual(['P0', 'P2', 'P1', 'P3']);
+    expect(view(t, 'P0').places).toEqual({ P0: 1, P1: 1, P2: 1, P3: 1 });
+    expect(over(t)[1]).toBe(`Game over. Both teams tie with ${t.pointsOf('P0')} points 🤝`);
+  });
+
+  it('equal team points: more team cells win', () => {
+    const g = duo();
+    // three cells with value[a] + value[b] = value[c]: team 0 holds a and b, team 1 holds c, all at the cap
+    let pick: number[] | null = null;
+    for (let a = 0; a < 81 && !pick; a++) for (let b = a + 1; b < 81 && !pick; b++) {
+      const c = g.value.findIndex((x, i) => i !== a && i !== b && x === g.value[a] + g.value[b]);
+      if (c >= 0) pick = [a, b, c];
+    }
+    const [a, b, c] = pick!;
+    g.owner.fill(-1);
+    g.level.fill(0);
+    for (const [cell, seat] of [[a, 0], [b, 2], [c, 1]]) [g.owner[cell], g.level[cell]] = [seat, 3];
+    g.pos = [a, c, b, c];
+    g.turn = g.turns;
+    for (const id of ids) g.lock(id, g.pos[ids.indexOf(id)]);
+    expect(g.over).toBe(true);
+    expect(g.teamTally().score[0]).toBe(g.teamTally().score[1]);
+    expect(g.winners()).toEqual(['P0', 'P2']);
+    expect(over(g)[1]).toBe(`Game over. P0 and P2 win with ${g.pointsOf('P0')} points (more cells) 🎉`);
+  });
+
+  it("a leaver's partner plays on with the shared land; a team fully gone is a walk-out", () => {
+    const g = duo();
+    chain(g);
+    g.leave('P2');
+    expect(g.over).toBe(false);
+    expect(g.pos[2]).toBe(-1);
+    expect(g.reachOf('P0')).toContain(73);
+    g.lock('P0', 64);
+    g.lock('P1', g.pos[1]);
+    expect(g.turn).toBe(1);
+    g.lock('P3', g.pos[3]);
+    expect(g.turn).toBe(2);
+    expect([g.owner[64], g.level[64], g.pos[0]]).toEqual([2, 2, 64]);
+    expect(view(g, 'P1').scores.P0).toBe(g.teamTally().score[0]);
+    g.leave('P0');
+    expect(g.over).toBe(true);
+    expect(g.walkout).toBe(true);
+    expect(g.winners()).toEqual(['P1', 'P3']);
+    expect(view(g, 'P1').places).toEqual({ P1: 1, P3: 1, P0: 2, P2: 2 });
+    expect(over(g)).toEqual(['over', 'Game over. P1 and P3 win 🎉']);
+    // the last of a team removed: stopped, nobody wins
+    const k = duo();
+    k.leave('P1');
+    k.removePlayer('P3');
+    expect([k.over, k.aborted, k.winners()]).toEqual([true, true, []]);
+    expect(over(k)).toEqual(['over', 'Game stopped, a team lost its players. No coins moved']);
+  });
+
+  it('bots play a whole 2v2 game for their team', () => {
+    for (const level of ['normal', 'hard', 'expert'] as const) {
+      const r = mulberry32(31);
+      const g = new HaddGame(ids, tcfg(), (m) => Math.floor(r() * m), [], r, () => 0);
+      while (!g.over) for (const id of ids) if (g.inPlay(id)) haddModule.move(g, id, haddModule.botMove(g, id, level, r));
+      const w = g.winners();
+      expect(w.length === 4 || (w.length === 2 && w[0] === g.teams![ids.indexOf(w[0]) % 2][0])).toBe(true);
+    }
+  });
+});

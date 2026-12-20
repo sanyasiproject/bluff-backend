@@ -2,7 +2,7 @@ import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, GameEvent, JhoomarEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
-  JHOOMAR_CUT, JHOOMAR_GOLD_POINTS, JHOOMAR_HANGING, JHOOMAR_RIVAL, JHOOMAR_SNIPS, gameOpt,
+  JHOOMAR_CUT, JHOOMAR_GOLD_POINTS, JHOOMAR_HANGING, JHOOMAR_RIVAL, JHOOMAR_SNIPS, contestTeamResult, contestTeams, gameOpt, jhoomarColour,
   type Card, type GameConfig, type JhoomarBead, type JhoomarThread, type JhoomarView,
 } from '../../types.js';
 import { fallsOf, jhoomarLayout, legalOf, posOf, type JPos } from './core.js';
@@ -23,7 +23,8 @@ export class JhoomarGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2: [seats 0 & 2, seats 1 & 3] (contestTeams), one bead colour per team; null solo */
+  readonly teams: [string[], string[]] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -53,6 +54,10 @@ export class JhoomarGame implements TableGame<Card> {
   last: JhoomarView['last'] = null;
   /** bumps when a turn ends (the turn timer's key) */
   turnSeq = 0;
+  /** 2v2 once over: the winning team's players still in (a tie: everyone still in) */
+  teamWinners: string[] = [];
+  /** 2v2 once over: 1 the winning team, 2 the other; kicked players have none */
+  teamPlaces: Record<string, number> = {};
 
   constructor(
     readonly order: string[],
@@ -64,11 +69,13 @@ export class JhoomarGame implements TableGame<Card> {
     if (n < 2 || n > 5) throw new GameError('Jhoomar needs 2 to 5 players');
     this.duel = n === 2 && gameOpt<string>(config, 'duel') === 'lastcut' ? 'lastcut' : 'score';
     this.bots = new Set(botIds);
+    this.teams = contestTeams(order, config.teams);
     for (const id of order) this.stats.set(id, emptyStats());
     const lay = jhoomarLayout(n, rand);
     this.cols = lay.cols;
     this.rows = lay.rows;
-    this.beads = lay.beads;
+    // 2v2: the 4-player lattice recoloured, one colour per team (gold stays -1)
+    this.beads = this.teams ? lay.beads.map((b) => (b.owner < 0 ? b : { ...b, owner: jhoomarColour(b.owner, true) })) : lay.beads;
     this.threads = lay.threads;
     this.snips = Object.fromEntries(order.map((id) => [id, JHOOMAR_SNIPS[n] ?? 6]));
     this.basket = Object.fromEntries(order.map((id) => [id, 0]));
@@ -101,6 +108,17 @@ export class JhoomarGame implements TableGame<Card> {
     return this.order.indexOf(id);
   }
 
+  /** the bead colour a seat plays: its seat index; 2v2: its team's */
+  colourOf(seat: number): number {
+    return jhoomarColour(seat, this.teams !== null);
+  }
+
+  /** 2v2: a player's team index (0: seats 0 & 2), else null */
+  teamOf(id: string): 0 | 1 | null {
+    if (!this.teams) return null;
+    return this.teams[0].includes(id) ? 0 : 1;
+  }
+
   pos(): JPos {
     return posOf(this.beads, this.threads);
   }
@@ -109,20 +127,30 @@ export class JhoomarGame implements TableGame<Card> {
   legalFor(id: string): number[] {
     if (this.isOut(id) || this.over || !this.order.includes(id)) return [];
     if (this.duel === 'score' && (this.snips[id] ?? 0) <= 0) return [];
-    return legalOf(this.pos(), this.seatOf(id));
+    return legalOf(this.pos(), this.colourOf(this.seatOf(id)));
   }
 
   canSnip(id: string): boolean {
     return this.legalFor(id).length > 0;
   }
 
-  /** own beads still hanging */
+  /** own beads still hanging (2v2: the team's) */
   hangingOf(id: string): number {
-    const s = this.seatOf(id);
+    const s = this.colourOf(this.seatOf(id));
     return this.beads.filter((b) => b.alive && b.owner === s).length;
   }
 
+  /** 2v2: each team's score [seats 0 & 2, seats 1 & 3]: both partners' baskets plus the team's beads still hanging; null solo */
+  teamScores(): [number, number] | null {
+    if (!this.teams) return null;
+    const of = (t: string[]) => t.reduce((s, id) => s + this.basket[id], 0) + JHOOMAR_HANGING * this.beads.filter((b) => b.alive && b.owner === this.colourOf(this.seatOf(t[0]))).length;
+    return [of(this.teams[0]), of(this.teams[1])];
+  }
+
+  /** points (2v2: the player's team's pooled points) */
   scoreOf(id: string): number {
+    const team = this.teamOf(id);
+    if (team !== null) return this.teamScores()![team];
     return this.duel === 'lastcut' ? this.basket[id] : this.basket[id] + JHOOMAR_HANGING * this.hangingOf(id);
   }
 
@@ -149,7 +177,8 @@ export class JhoomarGame implements TableGame<Card> {
     if (this.turnId !== id) throw new GameError('Not your turn');
     if (!Number.isInteger(thread) || thread < 0 || thread >= this.threads.length || !this.threads[thread].alive) throw new GameError('That thread is already cut');
     if (!this.legalFor(id).includes(thread)) throw new GameError('Snip a thread touching one of your beads');
-    const seat = this.seatOf(id);
+    // the snipper's bead colour (2v2: the team's; a partner's beads are lost too)
+    const seat = this.colourOf(this.seatOf(id));
     const fell = fallsOf(this.pos(), thread);
     let gained = 0;
     let lost = 0;
@@ -207,12 +236,28 @@ export class JhoomarGame implements TableGame<Card> {
     this.over = true;
     this.turnId = null;
     this.turnSeq++;
+    if (this.teams) return this.endTeams(this.teams);
     const still = this.alive();
     const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
     this.places = [...still.sort((a, b) => (this.placeOf(a) ?? 9) - (this.placeOf(b) ?? 9)), ...gone];
     for (const p of still) {
       const t = this.tally(p);
       t.bestScore = Math.max(t.bestScore, this.scoreOf(p));
+    }
+    return [{ kind: 'gameOver', loserId: null }];
+  }
+
+  /** 2v2: the higher team score wins together (a team with nobody left loses); winners, the others still in, then leavers (the later out first) */
+  private endTeams(teams: [string[], string[]]): GameEvent[] {
+    const r = contestTeamResult(teams, this.teamScores()!, this.out, [...this.kicked]);
+    this.teamWinners = this.aborted || this.closed ? [] : r.winnerIds;
+    this.teamPlaces = r.places;
+    const still = this.alive();
+    const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
+    this.places = [...r.winnerIds, ...still.filter((p) => !r.winnerIds.includes(p)), ...gone];
+    for (const p of still) {
+      const t = this.tally(p);
+      t.bestScore = Math.max(t.bestScore, this.basket[p]);
     }
     return [{ kind: 'gameOver', loserId: null }];
   }
@@ -241,7 +286,8 @@ export class JhoomarGame implements TableGame<Card> {
   private dropOut(id: string, kicked: boolean): GameEvent[] {
     this.turnSeq++;
     const left = this.alive();
-    if (left.length <= 1) {
+    // 2v2: the game ends once a team has nobody still in
+    if (this.teams ? this.teams.some((t) => t.every((p) => this.isOut(p))) : left.length <= 1) {
       // a kick leaves no fair winner; a walk-out hands the game to whoever is left
       if (kicked || left.length === 0) this.aborted = true;
       else this.walkout = true;
@@ -255,6 +301,7 @@ export class JhoomarGame implements TableGame<Card> {
   /** first place: the most points among those still in (ties share); Last cut: whoever cut last */
   winners(): string[] {
     if (this.aborted || !this.over || this.closed) return [];
+    if (this.teams) return [...this.teamWinners];
     const still = this.alive();
     if (this.walkout) return still;
     if (this.duel === 'lastcut') return this.lastSnipper && still.includes(this.lastSnipper) ? [this.lastSnipper] : still;
@@ -272,6 +319,7 @@ export class JhoomarGame implements TableGame<Card> {
   /** once over: those still in by points (equal points share a place), then the leavers, the later out ranks better; kicked players have none */
   placeOf(id: string): number | null {
     if (!this.over || this.aborted || this.kicked.has(id) || !this.order.includes(id)) return null;
+    if (this.teams) return this.teamPlaces[id] ?? null;
     const still = this.alive();
     if (still.includes(id)) {
       if (this.walkout) return 1;
@@ -293,6 +341,9 @@ export class JhoomarGame implements TableGame<Card> {
     return {
       seats: [...this.order],
       scores: this.scores(),
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: this.teamScores(),
+      ownScores: this.teams ? { ...this.basket } : null,
       out: [...this.out],
       moves: this.moves,
       over: this.over,

@@ -2,7 +2,8 @@ import { GameError } from '../../errors.js';
 import { secureRandom, type RandomInt } from '../../rand.js';
 import type { BetResult, GameEvent, HaddEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
-  HADD_LOCK_MS, HADD_MAX_VALUE, HADD_SIZE, HADD_TURNS, haddReach, haddResolve, haddScores, haddStarts,
+  HADD_LOCK_MS, HADD_MAX_VALUE, HADD_SIZE, HADD_TURNS, contestMate, contestTeamIndex, contestTeamResult, contestTeamSums, contestTeams,
+  haddReach, haddResolve, haddScores, haddStarts,
   type BotLevel, type Card, type GameConfig, type HaddResult, type HaddView,
 } from '../../types.js';
 import { decide } from './brain.js';
@@ -53,7 +54,10 @@ export class HaddGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2: [seats 0 & 2, seats 1 & 3] (contestTeams); null in solo play */
+  readonly teams: [string[], string[]] | null;
+  /** 2v2: each seat index's team (contestTeamIndex), the helpers' team argument; null in solo play */
+  readonly team: number[] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -97,6 +101,8 @@ export class HaddGame implements TableGame<Card> {
     const n = order.length;
     if (n < 2 || n > 5) throw new GameError('Hadd needs 2 to 5 players');
     this.bots = new Set(botIds);
+    this.teams = contestTeams(order, config.teams);
+    this.team = this.teams ? contestTeamIndex(config.teams, n) : null;
     this.size = HADD_SIZE[n];
     this.turns = HADD_TURNS[n];
     this.value = haddValues(n, rand);
@@ -141,7 +147,19 @@ export class HaddGame implements TableGame<Card> {
     return this.stats.get(id)!.tallies as HaddTally;
   }
 
-  /** score and cells per player */
+  /** 2v2: each team's pooled points and cells, [seats 0 & 2, seats 1 & 3] */
+  teamTally(): { score: [number, number]; cells: [number, number] } {
+    const s = haddScores(this.owner, this.level, this.value, this.order.length);
+    return { score: contestTeamSums(s.score), cells: contestTeamSums(s.cells) };
+  }
+
+  /** a player's points as shown: their own, or 2v2 their team's pooled points */
+  pointsOf(id: string): number {
+    if (!this.teams) return this.tally().score[id] ?? 0;
+    return this.teamTally().score[this.teams[0].includes(id) ? 0 : 1];
+  }
+
+  /** score and cells per player (own, also in 2v2) */
   tally(): { score: Record<string, number>; cells: Record<string, number> } {
     const s = haddScores(this.owner, this.level, this.value, this.order.length);
     return { score: Object.fromEntries(this.order.map((id, i) => [id, s.score[i]])), cells: Object.fromEntries(this.order.map((id, i) => [id, s.cells[i]])) };
@@ -150,7 +168,8 @@ export class HaddGame implements TableGame<Card> {
   reachOf(id: string): number[] {
     const seat = this.order.indexOf(id);
     if (seat < 0 || !this.inPlay(id)) return [];
-    return haddReach(this.owner, this.size, this.pos[seat], seat);
+    // 2v2: the partner's land is part of my network
+    return haddReach(this.owner, this.size, this.pos[seat], seat, this.team ? contestMate(seat) : -1);
   }
 
   private planBots(from: number): void {
@@ -199,7 +218,7 @@ export class HaddGame implements TableGame<Card> {
     this.stepSeq++;
     const picks = this.order.map((id) => (this.isOut(id) ? -1 : (this.locks.get(id)?.cell ?? -1)));
     const before = this.owner.slice();
-    const r = haddResolve(this.owner, this.level, this.pos, picks);
+    const r = haddResolve(this.owner, this.level, this.pos, picks, this.team);
     this.owner = r.owner;
     this.level = r.level;
     this.pos = r.pos;
@@ -235,6 +254,7 @@ export class HaddGame implements TableGame<Card> {
     this.botPlans.clear();
     this.locks.clear();
     const { score, cells } = this.tally();
+    if (this.teams) return this.endTeams(score);
     const cmp = (a: string, b: string) => score[b] - score[a] || cells[b] - cells[a];
     const sorted = (ids: string[]) => [...ids].sort((a, b) => cmp(a, b) || this.order.indexOf(a) - this.order.indexOf(b));
     const still = sorted(this.still());
@@ -253,6 +273,24 @@ export class HaddGame implements TableGame<Card> {
     for (const id of this.order) {
       const t = this.tallyOf(id);
       t.bestScore = Math.max(t.bestScore, score[id]);
+    }
+    return [{ kind: 'gameOver', loserId: null }];
+  }
+
+  /** 2v2: the team with more pooled points wins, then more cells; places 1 and 2; winners, then the rest still in, then leavers */
+  private endTeams(own: Record<string, number>): GameEvent[] {
+    const teams = this.teams!;
+    const t = this.teamTally();
+    const out = this.order.filter((id) => this.isOut(id));
+    const r = contestTeamResult(teams, t.score, out, [...this.kicked], t.cells);
+    this.winnerIds = this.aborted || this.closed ? [] : r.winnerIds;
+    this.placeRec = r.places;
+    const still = this.still();
+    this.places = [...r.winnerIds, ...still.filter((id) => !r.winnerIds.includes(id)), ...this.order.filter((id) => this.forfeited.has(id))];
+    this.byCells = r.team !== null && this.winnerIds.length > 0 && !this.walkout && t.score[0] === t.score[1];
+    for (const id of this.order) {
+      const tl = this.tallyOf(id);
+      tl.bestScore = Math.max(tl.bestScore, own[id]);
     }
     return [{ kind: 'gameOver', loserId: null }];
   }
@@ -282,7 +320,13 @@ export class HaddGame implements TableGame<Card> {
     this.botPlans.delete(id);
     this.locks.delete(id);
     const still = this.still();
-    if (still.length <= 1) {
+    // 2v2: the game ends once a whole team is gone
+    if (this.teams && this.teams.some((t) => t.every((p) => this.isOut(p)))) {
+      this.aborted = kicked;
+      this.walkout = !kicked;
+      return this.end();
+    }
+    if (!this.teams && still.length <= 1) {
       this.aborted = kicked || still.length === 0;
       this.walkout = !this.aborted;
       return this.end();
@@ -317,9 +361,15 @@ export class HaddGame implements TableGame<Card> {
       if (p !== null) places[id] = p;
     }
     const { score, cells } = this.tally();
+    // 2v2: both partners show their team's pooled points
+    const team = this.teams ? this.teamTally().score : null;
+    const shown = team ? Object.fromEntries(this.order.map((id, i) => [id, team[i % 2]])) : score;
     return {
       seats: [...this.order],
-      scores: score,
+      scores: shown,
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: team,
+      ownScores: team ? { ...score } : null,
       out: this.order.filter((id) => this.isOut(id)),
       moves: this.moves,
       over: this.over,

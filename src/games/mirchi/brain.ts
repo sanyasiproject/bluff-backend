@@ -17,8 +17,10 @@ export function chilliOdds(v: MirchiView, level: BotLevel): number[] {
   const cells = s * s;
   const p: number[] = new Array(cells).fill(-1);
   const mine = new Set(v.myChillies);
+  // 2v2: my partner's chillies are as good as known
+  const mates = new Set(v.partnerChillies ?? []);
   const sniff = new Map(v.mySniffed.map((x) => [x.cell, x.chilli]));
-  const known = (i: number) => mine.has(i) || sniff.get(i) === true;
+  const known = (i: number) => mine.has(i) || mates.has(i) || sniff.get(i) === true;
   const unknown: number[] = [];
   for (let i = 0; i < cells; i++) {
     if (v.open[i] !== MIRCHI_CLOSED) continue;
@@ -29,7 +31,7 @@ export function chilliOdds(v: MirchiView, level: BotLevel): number[] {
   }
   const n = v.seats.length;
   const total = n * (MIRCHI_PLANT[n] ?? 4) + (MIRCHI_NEUTRAL[n] ?? 4);
-  const left = Math.max(1, total - v.burnt.length - mine.size);
+  const left = Math.max(1, total - v.burnt.length - mine.size - mates.size);
   const dens = Math.min(0.9, Math.max(0.02, left / Math.max(1, unknown.length)));
   for (const i of unknown) p[i] = dens;
   if (level === 'normal') return p;
@@ -40,6 +42,8 @@ export function chilliOdds(v: MirchiView, level: BotLevel): number[] {
   const late = (j: number): boolean => {
     if (v.open[j] === MIRCHI_BURNT) return (burntBy.get(j) ?? -1) >= 0;
     if (mine.has(j)) return spared > 0;
+    // a partner's spare may have gone in after the number opened
+    if (mates.has(j)) return true;
     return sniff.get(j) === true;
   };
   // lo..hi chillies still to find round each number (expert: a number never counts a chilli planted after it opened,
@@ -167,6 +171,8 @@ function stepsFrom(v: MirchiView, from: number[]): number[] {
 interface Plan {
   v: MirchiView;
   me: number;
+  /** 2v2: my partner's seat (-1 none); their diggers are no rivals */
+  mate: number;
   level: BotLevel;
   rand: () => number;
   odds: number[];
@@ -226,10 +232,11 @@ function orderFor(pl: Plan, d: MirchiDigger, k: number): MirchiOrder {
   if (level === 'expert' && onHome && !holding && d.carry === 0 && v.mySpares > 0 && pl.left > 6 && pl.rand() < TRAP_ODDS) return { kind: 'pickup' };
   if (level === 'expert' && holding) {
     // where a reader of the numbers alone would dig without fear
-    const naive = pl.naive ?? (pl.naive = chilliOdds({ ...v, myChillies: [], mySniffed: [] }, 'hard'));
+    const naive = pl.naive ?? (pl.naive = chilliOdds({ ...v, myChillies: [], mySniffed: [], partnerChillies: null }, 'hard'));
+    const rivals = v.diggers.filter((x) => x.seat !== pl.me && x.seat !== pl.mate);
     const spot = gridNear8(v.size, d.cell)
       .filter((c) => v.open[c] === MIRCHI_CLOSED && !v.gold[c] && Math.floor(c / v.size) !== v.homeRow && naive[c] <= 0.05 && pl.odds[c] < 0.5 && !pl.digs.has(c))
-      .sort((a, b) => Math.min(...v.diggers.filter((x) => x.seat !== pl.me).map((r) => gridKing(v.size, r.cell, a))) - Math.min(...v.diggers.filter((x) => x.seat !== pl.me).map((r) => gridKing(v.size, r.cell, b))))[0];
+      .sort((a, b) => Math.min(...rivals.map((r) => gridKing(v.size, r.cell, a))) - Math.min(...rivals.map((r) => gridKing(v.size, r.cell, b))))[0];
     if (spot !== undefined) return { kind: 'plant', cell: spot };
   }
   const dig = bestDig(pl, d);
@@ -272,6 +279,8 @@ function orderFor(pl: Plan, d: MirchiDigger, k: number): MirchiOrder {
 function plantFor(g: MirchiGame, id: string, level: BotLevel, rand: () => number): number[] {
   const need = MIRCHI_PLANT[g.order.length] ?? 4;
   const seat = g.order.indexOf(id);
+  // 2v2: the partner's diggers count as my own (no trap for them)
+  const mate = g.mateSeat(seat);
   const ok: number[] = [];
   for (let i = 0; i < g.open.length; i++) if (g.plantable(i)) ok.push(i);
   const weight = (c: number): number => {
@@ -282,8 +291,8 @@ function plantFor(g: MirchiGame, id: string, level: BotLevel, rand: () => number
     if (gridNear8(g.size, c).some((j) => g.gold[j])) w += 3;
     if (g.centre.some((j) => gridKing(g.size, j, c) === 2)) w += 2;
     if (level === 'expert') {
-      const rival = g.diggers.filter((d) => d.seat !== seat).some((d) => gridKing(g.size, d.cell, c) <= 2);
-      const own = g.diggers.filter((d) => d.seat === seat).some((d) => gridKing(g.size, d.cell, c) <= 1);
+      const rival = g.diggers.filter((d) => d.seat !== seat && d.seat !== mate).some((d) => gridKing(g.size, d.cell, c) <= 2);
+      const own = g.diggers.filter((d) => d.seat === seat || d.seat === mate).some((d) => gridKing(g.size, d.cell, c) <= 1);
       if (rival) w += 3;
       if (own) w = Math.max(0.3, w - 3);
     }
@@ -307,7 +316,7 @@ export function decide(g: MirchiGame, id: string, level: BotLevel, rand: () => n
   const v = g.view(id);
   const me = g.order.indexOf(id);
   const home = Array.from({ length: v.size }, (_, c) => v.homeRow * v.size + c);
-  const pl: Plan = { v, me, level, rand, odds: chilliOdds(v, level), home, left: v.rounds - v.round + 1, digs: new Set(), sniffing: false };
+  const pl: Plan = { v, me, mate: g.mateSeat(me), level, rand, odds: chilliOdds(v, level), home, left: v.rounds - v.round + 1, digs: new Set(), sniffing: false };
   const orders = v.diggers.filter((d) => d.seat === me).map((d, k) => orderFor(pl, d, k));
   // anything the rules refuse becomes a wait
   let pickups = v.mySpares;

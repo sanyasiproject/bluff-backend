@@ -20,7 +20,20 @@ export function parseRaatBazaarMove(raw: unknown): RaatBazaarMoveInput {
 
 const joined = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
+/** 2v2's end line: both winners named, or a tie (money has no unit, as in solo play) */
+function teamOver(g: RaatBazaarGame, n: (id: string | null) => string): [AnnounceKind, string] {
+  if (g.aborted) return ['over', 'Game stopped, a team lost its players. No coins moved'];
+  const won = g.winners();
+  if (won.length === 0) return ['over', 'Game over. Only bots are left playing'];
+  const k = g.scoreOf(won[0]);
+  if (g.teams!.every((t) => t.some((id) => won.includes(id)))) return ['over', `Game over. Both teams tie with ${k} 🤝`];
+  const w = joined(won.map((id) => n(id)));
+  const verb = won.length > 1 ? 'win' : 'wins';
+  return ['over', g.walkout ? `Game over. ${w} ${verb} 🎉` : `Game over. ${w} ${verb} with ${k} 🎉`];
+}
+
 function describe(g: RaatBazaarGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
+  if (e.kind === 'gameOver' && g.teams) return teamOver(g, n);
   if (e.kind === 'gameOver') {
     if (g.aborted) return ['over', 'Game stopped, not enough players left. No coins moved'];
     const won = g.winners();
@@ -37,7 +50,12 @@ function describe(g: RaatBazaarGame, e: GameEvent, n: (id: string | null) => str
   // the table hears about split stalls and big ones; small openings only show on the board
   for (const o of x.opened) {
     const rate = g.stalls[o.stall]?.rate ?? 0;
-    if (o.seats.length > 1) return ['play', `${joined(o.seats.map((id) => n(id)))} split the ${rate} stall: ${o.each} each`];
+    if (o.seats.length < 2) continue;
+    const who = joined(o.seats.map((id) => n(id)));
+    // 2v2: partners opening together keep it all; two teams split it
+    const sides = g.teams ? new Set(o.seats.map((id) => (g.teams![0].includes(id) ? 0 : 1))).size : o.seats.length;
+    if (sides === 1) return ['play', `${who} open the ${rate} stall together: +${o.each} 🏮`];
+    return ['play', `${who} split the ${rate} stall: ${o.each} ${g.teams ? 'a team' : 'each'}`];
   }
   const big = x.opened.find((o) => (g.stalls[o.stall]?.rate ?? 0) >= RAAT_BIG);
   if (big) return ['play', `${n(big.seats[0])} opens the ${g.stalls[big.stall].rate} stall: +${big.each} 🏮`];

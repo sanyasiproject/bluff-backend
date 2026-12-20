@@ -3,7 +3,8 @@ import { GameError } from '../../errors.js';
 import type { BetResult, GameEvent, KhotaSikkaEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
   KHOTA_CATCH, KHOTA_CATCH_SHARED, KHOTA_CLAIM_MS, KHOTA_COINS, KHOTA_DEALT, KHOTA_FORGE_MS, KHOTA_HIDDEN, KHOTA_PAN_MAX,
-  KHOTA_SCALES_USES, KHOTA_WEIGHINGS, KHOTA_WRONG, gameOpt, khotaReading, khotaThreePan,
+  KHOTA_SCALES_USES, KHOTA_WEIGHINGS, KHOTA_WRONG, contestMate, contestTeamIndex, contestTeamResult, contestTeams, contestTeamTotals, gameOpt,
+  khotaReading, khotaThreePan,
   type Card, type GameConfig, type KhotaClaim, type KhotaExpert, type KhotaForgery, type KhotaSikkaView, type KhotaWeighing,
 } from '../../types.js';
 
@@ -28,7 +29,14 @@ export class KhotaSikkaGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2 (config.teams, 4 players): [seats 0 & 2, seats 1 & 3]; null otherwise */
+  readonly teams: [string[], string[]] | null;
+  /** 2v2: each seat index's team; null otherwise */
+  readonly team: number[] | null;
+  /** 2v2 once over: the winning team's players still in (a tie: everyone still in) */
+  teamWinners: string[] = [];
+  /** 2v2 once over: 1 the winning team, 2 the other (kicked players none) */
+  placeRec: Record<string, number> = {};
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -96,6 +104,8 @@ export class KhotaSikkaGame implements TableGame<Card> {
     const jug = this.expert === 'jugaad' || this.expert === 'both';
     this.jugaad = Object.fromEntries(order.map((id) => [id, jug ? 'ready' : 'off']));
     this.scores = Object.fromEntries(order.map((id) => [id, 0]));
+    this.teams = contestTeams(order, config.teams);
+    this.team = contestTeamIndex(config.teams, n);
     this.starter = order[rand(n)];
     this.endsAt = Date.now() + KHOTA_FORGE_MS;
   }
@@ -119,6 +129,24 @@ export class KhotaSikkaGame implements TableGame<Card> {
   /** players still in, in seat order */
   alive(): string[] {
     return this.order.filter((p) => !this.isOut(p));
+  }
+
+  /** 2v2: my partner's id; null otherwise */
+  mateOf(id: string): string | null {
+    const s = this.order.indexOf(id);
+    return this.teams && s >= 0 ? this.order[contestMate(s)] : null;
+  }
+
+  /** 2v2: each team's pooled points; null otherwise */
+  teamScores(): [number, number] | null {
+    return this.teams ? contestTeamTotals(this.scores, this.teams) : null;
+  }
+
+  /** what the table counts for a player: 2v2 their team's pooled points, else their own */
+  scoreOf(id: string): number {
+    const ts = this.teamScores();
+    const s = this.order.indexOf(id);
+    return ts && this.team && s >= 0 ? ts[this.team[s]] : (this.scores[id] ?? 0);
   }
 
   /** Play again: the worst place last game weighs first */
@@ -197,6 +225,8 @@ export class KhotaSikkaGame implements TableGame<Card> {
     const c = this.checkCoin(coin);
     const d = this.checkDir(dir);
     if (this.forgery[id]?.coin === c) throw new GameError("You can't claim your own fake");
+    const mate = this.mateOf(id);
+    if (mate && this.forgery[mate]?.coin === c) throw new GameError("That's your partner's coin");
     if (this.isCaught(c)) throw new GameError('That coin is already caught');
     this.picks[id] = { coin: c, dir: d };
     return this.lock(id, auto);
@@ -366,7 +396,7 @@ export class KhotaSikkaGame implements TableGame<Card> {
     const mine = this.order.flatMap((id) => (this.picks[id] ? [{ id, ...this.picks[id]! }] : []));
     const right = new Set<string>();
     for (const f of this.hidden()) {
-      const hits = mine.filter((c) => c.coin === f.coin && c.dir === f.dir && c.id !== f.owner);
+      const hits = mine.filter((c) => c.coin === f.coin && c.dir === f.dir && c.id !== f.owner && c.id !== this.mateOf(f.owner));
       if (hits.length === 0) continue;
       const pts = hits.length > 1 ? KHOTA_CATCH_SHARED : KHOTA_CATCH;
       for (const h of hits) {
@@ -430,6 +460,13 @@ export class KhotaSikkaGame implements TableGame<Card> {
     const still = this.alive().sort((a, b) => this.scores[b] - this.scores[a]);
     const gone = [...this.out].reverse().filter((p) => !this.kicked.has(p));
     this.places = [...still, ...gone];
+    if (this.teams) {
+      // 2v2: the team with more pooled points wins together; a team with nobody left loses
+      const r = contestTeamResult(this.teams, this.teamScores()!, this.out, [...this.kicked]);
+      this.teamWinners = this.aborted || this.closed ? [] : r.winnerIds;
+      this.placeRec = r.places;
+      this.places = [...r.winnerIds, ...still.filter((p) => !r.winnerIds.includes(p)), ...gone];
+    }
     for (const p of still) {
       const t = this.tally(p);
       t.bestScore = Math.max(t.bestScore, this.scores[p]);
@@ -460,7 +497,9 @@ export class KhotaSikkaGame implements TableGame<Card> {
   private dropOut(id: string, kicked: boolean): GameEvent[] {
     this.stepSeq++;
     const left = this.alive();
-    if (left.length <= 1) {
+    // 2v2: the game ends once a whole team is gone
+    const done = this.teams ? this.teams.some((t) => t.every((p) => this.isOut(p))) : left.length <= 1;
+    if (done) {
       // a kick leaves no fair winner; a walk-out hands the game to whoever is left
       if (kicked || left.length === 0) this.aborted = true;
       else this.walkout = true;
@@ -478,6 +517,7 @@ export class KhotaSikkaGame implements TableGame<Card> {
   /** the best score among those still in; ties share */
   winners(): string[] {
     if (this.aborted || !this.over || this.closed) return [];
+    if (this.teams) return [...this.teamWinners];
     const still = this.alive();
     const best = Math.max(...still.map((p) => this.scores[p]));
     return still.filter((p) => this.scores[p] === best);
@@ -493,13 +533,14 @@ export class KhotaSikkaGame implements TableGame<Card> {
   /** once over: those still in by score (equal scores share), then the leavers, the later out ranks better; kicked players have none */
   placeOf(id: string): number | null {
     if (!this.over || this.aborted || this.kicked.has(id) || !this.order.includes(id)) return null;
+    if (this.teams) return this.placeRec[id] ?? null;
     const still = this.alive();
     if (still.includes(id)) return 1 + still.filter((p) => this.scores[p] > this.scores[id]).length;
     const gone = this.out.filter((p) => !this.kicked.has(p));
     return still.length + gone.length - gone.indexOf(id);
   }
 
-  /** the table as `meId` sees it: secrets only for their own seat; watchers see none until the end */
+  /** the table as `meId` sees it: secrets only for their own seat (2v2: also the partner's forgery and Jugaad); watchers see none until the end */
   view(meId: string, seated: boolean): KhotaSikkaView {
     const me = seated && this.order.includes(meId) ? meId : null;
     const places: Record<string, number> = {};
@@ -509,9 +550,14 @@ export class KhotaSikkaGame implements TableGame<Card> {
     }
     const pick = me ? this.picks[me] : undefined;
     const myLock = me && this.locked.includes(me) ? { forge: this.phase === 'forge' && pick ? { ...pick } : null, claim: this.phase === 'claim' && pick ? { ...pick } : null } : null;
+    const mate = me ? this.mateOf(me) : null;
+    const mateForgery = mate ? this.forgery[mate] : null;
     return {
       seats: [...this.order],
-      scores: { ...this.scores },
+      scores: Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])),
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: this.teamScores(),
+      ownScores: this.teams ? { ...this.scores } : null,
       out: [...this.out],
       moves: this.moves,
       over: this.over,
@@ -532,6 +578,8 @@ export class KhotaSikkaGame implements TableGame<Card> {
       myJugaad: me ? this.jugaad[me] : 'off',
       myLock,
       forgeries: this.over ? Object.fromEntries(this.order.flatMap((id) => (this.forgery[id] ? [[id, { ...this.forgery[id]! }]] : []))) : null,
+      partnerForgery: mateForgery ? { ...mateForgery } : null,
+      partnerJugaad: mate ? this.jugaad[mate] : null,
     };
   }
 }

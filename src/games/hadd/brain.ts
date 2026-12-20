@@ -1,4 +1,4 @@
-import { HADD_MAX_LEVEL, gridNear4, haddReach, haddResolve, haddScores, type BotLevel, type HaddView } from '../../types.js';
+import { HADD_MAX_LEVEL, contestMate, contestTeamIndex, gridNear4, haddReach, haddResolve, haddScores, type BotLevel, type HaddView } from '../../types.js';
 
 /** class weights of AHC061's opponent policy: empty, own below the cap, rival at level 1, rival higher */
 interface Style {
@@ -24,13 +24,20 @@ interface Board {
   owner: readonly number[];
   level: readonly number[];
   pos: readonly number[];
+  /** 2v2: each seat index's team (partners share land and never chip each other); null solo */
+  team?: readonly number[] | null;
 }
+
+/** 2v2: a seat's partner seat index, -1 solo */
+const mateOf = (b: Board, seat: number): number => (b.team ? contestMate(seat) : -1);
 
 /** one seat's greedy worth of each cell it may pick */
 function greedy(b: Board, seat: number, st: Style, rivalsReach: Set<number> | null): { cell: number; w: number }[] {
-  const reach = haddReach(b.owner, b.size, b.pos[seat], seat);
+  const mate = mateOf(b, seat);
+  const reach = haddReach(b.owner, b.size, b.pos[seat], seat, mate);
   return reach.map((t) => {
-    const o = b.owner[t];
+    // 2v2: a partner's cell counts as my own (fortify only)
+    const o = mate >= 0 && b.owner[t] === mate ? seat : b.owner[t];
     const v = b.value[t];
     let w: number;
     if (o < 0) {
@@ -45,11 +52,11 @@ function greedy(b: Board, seat: number, st: Style, rivalsReach: Set<number> | nu
   });
 }
 
-/** every cell some rival may pick this turn */
+/** every cell some rival may pick this turn (2v2: the partner's too, so partners don't bounce each other) */
 function rivalReach(b: Board, seat: number): Set<number> {
   const out = new Set<number>();
   b.pos.forEach((p, s) => {
-    if (s !== seat && p >= 0) for (const c of haddReach(b.owner, b.size, p, s)) out.add(c);
+    if (s !== seat && p >= 0) for (const c of haddReach(b.owner, b.size, p, s, mateOf(b, s))) out.add(c);
   });
   return out;
 }
@@ -65,6 +72,7 @@ function pickBy(opts: { cell: number; w: number }[], st: Style, rand: () => numb
 /** the board after a turn, scored for a seat: own points against the rivals', plus open land next to its land while turns remain */
 function worth(b: Board, seat: number, players: number, left: number): number {
   const s = haddScores(b.owner, b.level, b.value, players);
+  if (b.team) return teamWorth(b, s.score, seat, players, left);
   let rivals = 0;
   let top = 0;
   let n = 0;
@@ -81,11 +89,23 @@ function worth(b: Board, seat: number, players: number, left: number): number {
   return s.score[seat] - 0.5 * top - (n > 0 ? (0.5 * rivals) / n : 0) + Math.min(1, left / 6) * 0.35 * open;
 }
 
+/** 2v2: my team's points against the other team's, plus open land next to our network while turns remain */
+function teamWorth(b: Board, score: readonly number[], seat: number, players: number, left: number): number {
+  let d = 0;
+  for (let p = 0; p < players; p++) d += b.team![p] === b.team![seat] ? score[p] : -score[p];
+  let open = 0;
+  if (b.pos[seat] >= 0) {
+    for (const c of haddReach(b.owner, b.size, b.pos[seat], seat, mateOf(b, seat))) if (b.owner[c] < 0) open += b.value[c];
+  }
+  return d + Math.min(1, left / 6) * 0.35 * open;
+}
+
 /** a bot's (or a stand-in's) cell: normal and hard follow AHC061's greedy policy with their weights; expert samples rivals' picks */
 export function decide(v: HaddView, id: string, level: BotLevel, rand: () => number): { type: 'lock'; cell: number } {
   const seat = v.seats.indexOf(id);
-  const b: Board = { size: v.size, value: v.value, owner: v.owner, level: v.level, pos: v.pos };
-  const reach = v.reach.length > 0 ? v.reach : haddReach(v.owner, v.size, v.pos[seat], seat);
+  const team = v.teams ? contestTeamIndex(true, v.seats.length) : null;
+  const b: Board = { size: v.size, value: v.value, owner: v.owner, level: v.level, pos: v.pos, team };
+  const reach = v.reach.length > 0 ? v.reach : haddReach(v.owner, v.size, v.pos[seat], seat, mateOf(b, seat));
   if (level !== 'expert') {
     const st = STYLES[level === 'hard' ? 'hard' : 'normal'];
     const cell = pickBy(greedy(b, seat, st, level === 'hard' ? rivalReach(b, seat) : null), st, rand);
@@ -118,8 +138,8 @@ export function decide(v: HaddView, id: string, level: BotLevel, rand: () => num
     for (const plan of plans) {
       const picks = plan.slice();
       picks[seat] = m.cell;
-      const r = haddResolve(v.owner, v.level, v.pos, picks);
-      total += worth({ size: v.size, value: v.value, owner: r.owner, level: r.level, pos: r.pos }, seat, players, left);
+      const r = haddResolve(v.owner, v.level, v.pos, picks, team);
+      total += worth({ size: v.size, value: v.value, owner: r.owner, level: r.level, pos: r.pos, team }, seat, players, left);
     }
     if (total > bestScore + 1e-9) {
       bestScore = total;

@@ -5,7 +5,12 @@ export interface KhotaInfo {
   view: KhotaSikkaView;
   me: string;
   myFlip: number | null;
+  /** 2v2: the weighing my partner's Jugaad flipped (null: none yet, or no partner) */
+  mateFlip?: number | null;
 }
+
+/** 2v2: my partner's id from the view's teams; null otherwise */
+export const mateIn = (v: KhotaSikkaView, me: string): string | null => v.teams?.find((t) => t.includes(me))?.find((id) => id !== me) ?? null;
 
 /** by level: claim when the best guess is at least this likely; weighings tried; whether rival Jugaad flips are modelled */
 export const KHOTA_BOT = {
@@ -39,17 +44,21 @@ const NO_FLIP = 0.6;
 const sideOf = (pans: number[][], c: number) => (pans[0].includes(c) ? 1 : pans[1].includes(c) ? -1 : 0);
 const panOf = (pans: number[][], c: number) => pans.findIndex((p) => p.includes(c));
 
-/** every rival forgery set consistent with the public weighings, my own coin and my flip taken out */
+/** every rival forgery set consistent with the public weighings, my own coin and my flip taken out (2v2: my partner's too) */
 export function believe(info: KhotaInfo, flips: boolean, rand: () => number): KhotaBelief {
   const v = info.view;
   const mine = v.myForgery;
   const hist = v.history;
   const jug = flips && (v.expert === 'jugaad' || v.expert === 'both');
   const caughtCoins = new Set(v.caught.map((c) => c.coin));
+  // 2v2: my partner's forgery is known, so it is no rival's
+  const mateId = mateIn(v, info.me);
+  const mateF = mateId ? (v.partnerForgery ?? null) : null;
+  const ours = new Set(mateF && mateId ? [info.me, mateId] : [info.me]);
   const cands: number[] = [];
-  for (let c = 1; c <= v.coins; c++) if (!caughtCoins.has(c) && !v.myDealt.includes(c)) cands.push(c);
-  const rivalsCaught = v.caught.filter((c) => c.owner !== info.me);
-  const k = v.seats.filter((id) => id !== info.me).length - rivalsCaught.length;
+  for (let c = 1; c <= v.coins; c++) if (!caughtCoins.has(c) && !v.myDealt.includes(c) && c !== mateF?.coin) cands.push(c);
+  const rivalsCaught = v.caught.filter((c) => !ours.has(c.owner));
+  const k = v.seats.filter((id) => !ours.has(id)).length - rivalsCaught.length;
   const H = hist.length;
   const tilt = hist.map((h) => h.ask === 'tilt');
   // residual readings after my own coin
@@ -66,6 +75,7 @@ export function believe(info: KhotaInfo, flips: boolean, rand: () => number): Kh
     }
   };
   if (mine) add(mine.coin, mine.dir, info.myFlip ?? -1, 1);
+  if (mateF) add(mateF.coin, mateF.dir, info.mateFlip ?? -1, 1);
   const onPans = (c: number) => hist.flatMap((h, i) => (h.pans.some((p) => p.includes(c)) ? [i] : []));
   const flipOpts = (c: number): [number, number][] => {
     const on = jug ? onPans(c) : [];
@@ -204,11 +214,13 @@ function randomLoad(coins: number[], pans: number, size: number, rand: () => num
   return Array.from({ length: pans }, (_, p) => pick.slice(p * size, (p + 1) * size).sort((a, b) => a - b));
 }
 
-/** what my own forgery on these pans tells the table, in bits (an armed Jugaad turns it into a lie: a small bonus) */
+/** what my own forgery on these pans tells the table, in bits (an armed Jugaad turns it into a lie: a small bonus); 2v2: my partner's too */
 function leak(info: KhotaInfo, pans: number[][]): number {
-  const f = info.view.myForgery;
-  if (!f || !pans.some((p) => p.includes(f.coin))) return 0;
-  return info.view.myJugaad === 'armed' ? -0.4 : 0.6;
+  const one = (f: KhotaForgery | null | undefined, jug: string | null | undefined) => {
+    if (!f || !pans.some((p) => p.includes(f.coin))) return 0;
+    return jug === 'armed' ? -0.4 : 0.6;
+  };
+  return one(info.view.myForgery, info.view.myJugaad) + one(info.view.partnerForgery, info.view.partnerJugaad);
 }
 
 /** my weighing turn: Normal loads at random; Hard picks the most informative of a few; Expert also hides its own coin */

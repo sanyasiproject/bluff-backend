@@ -1,7 +1,8 @@
-import { hissaAdd, hissaPieces, hissaScores, type BotLevel, type HissaMoveInput, type HissaTile, type HissaView } from '../../types.js';
+import { hissaAdd, hissaPieces, hissaPool, hissaScores, type BotLevel, type HissaMoveInput, type HissaTile, type HissaView } from '../../types.js';
 
 // Hissa bots. Normal: piles by size and picks by raw baskets. Hard: greedy majority gain, cuts against greedy rivals.
 // Expert: simulates the rest of the round (rivals greedy), scores itself against the best rival, and searches free splits.
+// 2v2: every level above Normal scores the team's pooled baskets (hissaPool), so a bot never takes from its partner's majorities.
 
 type Have = number[][];
 
@@ -18,25 +19,37 @@ interface Ctx {
   cutter: number;
   /** rounds still to come after this one */
   later: number;
+  /** 2v2: seats 0 & 2 against 1 & 3, scored on pooled baskets */
+  teams: boolean;
 }
 
 function ctxOf(v: HissaView): Ctx {
   const alive = v.seats.flatMap((id, i) => (v.out.includes(id) ? [] : [i]));
-  return { tiles: v.tiles, seats: v.seats, have: v.seats.map((id) => [...v.have[id]]), alive, cutter: v.seats.indexOf(v.cutter), later: v.rounds - v.round };
+  return { tiles: v.tiles, seats: v.seats, have: v.seats.map((id) => [...v.have[id]]), alive, cutter: v.seats.indexOf(v.cutter), later: v.rounds - v.round, teams: !!v.teams };
 }
 
-/** what a piece adds to seat p now: its score change plus a little per basket (baskets help later majorities) */
-function gain(have: Have, p: number, tiles: readonly HissaTile[], w = 0.25): number {
-  const before = hissaScores(have)[p];
+/** seat p's score: its own, or 2v2 its team's on the pooled baskets */
+const scoreOf = (have: Have, p: number, teams: boolean): number => (teams ? hissaScores(hissaPool(have))[p % 2] : hissaScores(have)[p]);
+
+/** what a piece adds to seat p now: its score change (2v2: the team's) plus a little per basket (baskets help later majorities) */
+function gain(have: Have, p: number, tiles: readonly HissaTile[], w = 0.25, teams = false): number {
+  const before = scoreOf(have, p, teams);
   const h2 = have.map((h, i) => (i === p ? hissaAdd(h, tiles) : h));
-  return hissaScores(h2)[p] - before + w * baskets(tiles);
+  return scoreOf(h2, p, teams) - before + w * baskets(tiles);
 }
 
 /** baskets count for more while rounds remain (they build later majorities) */
 const bw = (c: Ctx) => (c.later > 0 ? 0.6 : 0.15);
 
-/** how Expert judges a table for seat p: its score against the best rival, with baskets counting while rounds remain */
-function standing(have: Have, p: number, alive: readonly number[], later: number): number {
+/** how Expert judges a table for seat p: its score against the best rival, with baskets counting while rounds remain (2v2: team against team) */
+function standing(have: Have, p: number, alive: readonly number[], later: number, teams = false): number {
+  if (teams) {
+    const pool = hissaPool(have);
+    const ts = hissaScores(pool);
+    const mine = p % 2;
+    const bk = (t: number) => pool[t].slice(0, 5).reduce((a, b) => a + b, 0);
+    return ts[mine] - ts[1 - mine] + (later > 0 ? 0.3 * (bk(mine) - bk(1 - mine)) : 0);
+  }
   const sc = hissaScores(have);
   const rivals = alive.filter((i) => i !== p);
   const best = rivals.length ? Math.max(...rivals.map((i) => sc[i])) : 0;
@@ -66,7 +79,7 @@ function playOut(c: Ctx, pieces: readonly HissaTile[][], free: boolean[], queue:
     let bv = -Infinity;
     for (let i = 0; i < pieces.length; i++) {
       if (!left[i]) continue;
-      const v = gain(h, p, pieces[i], bw(c));
+      const v = gain(h, p, pieces[i], bw(c), c.teams);
       if (v > bv) {
         bv = v;
         best = i;
@@ -82,7 +95,7 @@ function playOut(c: Ctx, pieces: readonly HissaTile[][], free: boolean[], queue:
     let bv = -Infinity;
     for (let i = 0; i < pieces.length; i++) {
       if (!left[i]) continue;
-      const v = gain(h, c.cutter, pieces[i], bw(c));
+      const v = gain(h, c.cutter, pieces[i], bw(c), c.teams);
       if (v > bv) {
         bv = v;
         best = i;
@@ -98,7 +111,8 @@ function cutValue(c: Ctx, piles: readonly number[][], level: BotLevel): number {
   const pieces = piles.map((p) => p.map((t) => c.tiles[t]));
   const free = pieces.map(() => true);
   const after = playOut(c, pieces, free, choosers(c), c.have);
-  if (level === 'expert') return standing(after, c.cutter, c.alive, c.later);
+  // 2v2: the cut is judged by the team's standing after the round (the partner's pick counts)
+  if (level === 'expert' || c.teams) return standing(after, c.cutter, c.alive, c.later, c.teams);
   const mine = after[c.cutter];
   // what the leftover gave me
   const gotTiles: HissaTile[] = [];
@@ -243,13 +257,13 @@ function takeMove(v: HissaView, me: number, c: Ctx, level: BotLevel, rand: () =>
     if (!free[i]) continue;
     let val: number;
     if (level === 'normal') val = baskets(pieces[i]) - 2 * spoiled(pieces[i]) + rand() * 3;
-    else if (level === 'hard') val = gain(c.have, me, pieces[i], bw(c)) + rand() * 0.1;
+    else if (level === 'hard') val = gain(c.have, me, pieces[i], bw(c), c.teams) + rand() * 0.1;
     else {
       const h = c.have.map((x, j) => (j === me ? hissaAdd(x, pieces[i]) : [...x]));
       const left = free.map((f, j) => f && j !== i);
       // I am the cutter picking among leftovers: nobody takes after me
       const out = me === c.cutter ? h : playOut({ ...c }, pieces, left, after, h);
-      val = standing(out, me, c.alive, c.later) + rand() * 0.01;
+      val = standing(out, me, c.alive, c.later, c.teams) + rand() * 0.01;
     }
     if (val > bv) {
       bv = val;

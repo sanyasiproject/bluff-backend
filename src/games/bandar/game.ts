@@ -2,7 +2,8 @@ import { GameError } from '../../errors.js';
 import { secureRandom, type RandomInt } from '../../rand.js';
 import type { BandarEvent, BetResult, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
-  BANDAR_GROW_EVERY, BANDAR_LOCK_MS, BANDAR_ROUNDS, BANDAR_SCATTER, BANDAR_SNATCH, bandarKidStep, bandarYard, gridKing,
+  BANDAR_GROW_EVERY, BANDAR_LOCK_MS, BANDAR_ROUNDS, BANDAR_SCATTER, BANDAR_SNATCH, bandarKidStep, bandarYard, contestTeamIndex, contestTeamResult,
+  contestTeams, contestTeamTotals, gridKing,
   type BandarKid, type BandarMonkey, type BandarView, type BotLevel, type Card, type GameConfig,
 } from '../../types.js';
 import { decide } from './brain.js';
@@ -30,7 +31,10 @@ export class BandarGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2 (config.teams, 4 players): [seats 0 & 2, seats 1 & 3]; null otherwise */
+  readonly teams: [string[], string[]] | null;
+  /** 2v2: each seat index's team; null otherwise */
+  readonly team: number[] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -75,6 +79,8 @@ export class BandarGame implements TableGame<Card> {
   ) {
     if (order.length < 2 || order.length > 5) throw new GameError('Bandar Aaya! needs 2 to 5 players');
     this.bots = new Set(botIds);
+    this.teams = contestTeams(order, config.teams);
+    this.team = contestTeamIndex(config.teams, order.length);
     const yard = bandarYard(order.length);
     this.size = yard.size;
     this.trees = yard.trees;
@@ -110,8 +116,21 @@ export class BandarGame implements TableGame<Card> {
     return this.order.filter((p) => !this.isOut(p));
   }
 
+  /** a player's own kid's mangoes */
   scoreOf(id: string): number {
     return this.kids[this.order.indexOf(id)]?.mangoes ?? 0;
+  }
+
+  /** 2v2: each team's pooled mangoes (both kids'); null otherwise */
+  teamScores(): [number, number] | null {
+    return this.teams ? contestTeamTotals(Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])), this.teams) : null;
+  }
+
+  /** what the table counts for a player: 2v2 their team's mangoes, else their own */
+  pointsOf(id: string): number {
+    const ts = this.teamScores();
+    const s = this.order.indexOf(id);
+    return ts && this.team && s >= 0 ? ts[this.team[s]] : this.scoreOf(id);
   }
 
   private tallyOf(id: string): BandarTally {
@@ -262,6 +281,14 @@ export class BandarGame implements TableGame<Card> {
     this.places = [...still, ...quit];
     const done = this.aborted || this.closed || still.length === 0;
     this.winnerIds = done ? [] : still.filter((id) => this.placeNum.get(id) === 1);
+    if (this.teams) {
+      // 2v2: the team with more mangoes wins together; a team with nobody left loses
+      const r = contestTeamResult(this.teams, this.teamScores()!, this.order.filter((p) => this.isOut(p)), [...this.kicked]);
+      this.placeNum.clear();
+      for (const [id, p] of Object.entries(r.places)) this.placeNum.set(id, p);
+      this.winnerIds = this.aborted || this.closed ? [] : r.winnerIds;
+      this.places = [...r.winnerIds, ...still.filter((p) => !r.winnerIds.includes(p)), ...quit];
+    }
     for (const id of this.order) this.tallyOf(id).bestScore = this.scoreOf(id);
     return [{ kind: 'gameOver', loserId: null }];
   }
@@ -291,7 +318,9 @@ export class BandarGame implements TableGame<Card> {
     this.locks.delete(id);
     this.kids[this.order.indexOf(id)].cell = -1;
     const still = this.still();
-    if (still.length <= 1) {
+    // 2v2: the game ends once a whole team is gone
+    const gone = this.teams ? this.teams.some((t) => t.every((p) => this.isOut(p))) : still.length <= 1;
+    if (gone) {
       // a kick leaves no fair winner; a walk-out hands the game to whoever is left
       this.aborted = kicked || still.length === 0;
       this.walkout = !this.aborted;
@@ -318,7 +347,7 @@ export class BandarGame implements TableGame<Card> {
     return this.placeNum.get(id) ?? null;
   }
 
-  /** what one member sees: the whole yard; only their own locked move (watchers: none) */
+  /** what one member sees: the whole yard; only their own locked move (watchers: none); 2v2 scores are the team's */
   view(meId: string, seated: boolean): BandarView {
     const me = seated && this.order.includes(meId) ? meId : null;
     const mine = me ? this.locks.get(me) : undefined;
@@ -326,7 +355,10 @@ export class BandarGame implements TableGame<Card> {
     if (this.over) for (const [id, p] of this.placeNum) places[id] = p;
     return {
       seats: [...this.order],
-      scores: Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])),
+      scores: Object.fromEntries(this.order.map((id) => [id, this.pointsOf(id)])),
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: this.teamScores(),
+      ownScores: this.teams ? Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])) : null,
       out: this.order.filter((id) => this.isOut(id)),
       moves: this.moves,
       over: this.over,

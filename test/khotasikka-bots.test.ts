@@ -106,3 +106,44 @@ describe('Khota Sikka bot levels', () => {
     expect(avg.hard).toBeGreaterThan(avg.normal);
   }, 120_000);
 });
+
+describe('Khota Sikka bots in 2v2', () => {
+  const teamCfg = (expert = 'off') => parseConfig({ decks: 1, bluffRule: 'one', game: 'khotasikka', teams: true, opts: { expert } });
+
+  it('play whole games for the team: never claim the partner’s coin, the belief holds the rivals’ true forgeries', () => {
+    for (let seed = 1; seed <= 24; seed++) {
+      const ids = ['A', 'B', 'C', 'D'];
+      const r = mulberry32(seed);
+      const g = new KhotaSikkaGame(ids, teamCfg(EXPERTS[seed % 4]), (m) => Math.floor(r() * m), ids);
+      let steps = 0;
+      while (!g.over) {
+        if (++steps > 500) throw new Error('too many steps');
+        if (g.locking) {
+          const id = g.waiting()[0];
+          if (g.phase === 'claim') {
+            const m = decide(khotaInfo(g, id), LEVELS[(seed + ids.indexOf(id)) % 3], r);
+            if (m.type === 'claim') {
+              expect(m.coin).not.toBe(g.forgery[g.mateOf(id)!]?.coin);
+              expect(m.coin).not.toBe(g.forgery[id]?.coin);
+            }
+          }
+          botLock(g, id, LEVELS[(seed + ids.indexOf(id)) % 3], r);
+        } else khotasikkaModule.move(g, g.turnId!, decide(khotaInfo(g, g.turnId!), 'hard', r));
+      }
+      const v = g.view('A', true);
+      expect(Object.values(v.places).sort()).toEqual(v.teamScores![0] === v.teamScores![1] ? [1, 1, 1, 1] : [1, 1, 2, 2]);
+      expect(g.winners().length === 2 || g.winners().length === 4).toBe(true);
+      if (EXPERTS[seed % 4] === 'off' || EXPERTS[seed % 4] === 'scales') {
+        // with no flips, A's belief (its own and its partner's coin known) keeps every hidden rival forgery
+        const info = khotaInfo(g, 'A');
+        const b = believe({ ...info, view: { ...info.view, myForgery: g.forgery.A, partnerForgery: g.forgery.C } }, true, mulberry32(seed));
+        expect(b.cands).not.toContain(g.forgery.C!.coin);
+        for (const id of ['B', 'D']) {
+          const f = g.forgery[id]!;
+          if (g.isCaught(f.coin)) continue;
+          expect(b.marg.get(f.coin * 2 + (f.dir > 0 ? 1 : 0)) ?? 0).toBeGreaterThan(0);
+        }
+      }
+    }
+  }, 120_000);
+});

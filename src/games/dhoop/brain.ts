@@ -1,6 +1,6 @@
 // Dhoop Chhaon bots: Normal plays loose random moves, Hard follows the contest's heuristics, Expert plays each good pair out to the end
 import {
-  DHOOP_CENTRE_BONUS, DHOOP_MAX_HEIGHT, DHOOP_PHASES, DHOOP_SUN_PER_POINT, dhoopApply, dhoopCentre, dhoopCost,
+  DHOOP_CENTRE_BONUS, DHOOP_MAX_HEIGHT, DHOOP_PHASES, DHOOP_SUN_PER_POINT, contestTeamIndex, dhoopApply, dhoopCentre, dhoopCost,
   type BotLevel, type DhoopAction, type DhoopMoveInput, type DhoopView,
 } from '../../types.js';
 import { dhoopResolve, type DhoopBoard, type DhoopPaid } from './rules.js';
@@ -103,6 +103,8 @@ interface Sim {
   tariff: number;
   phase: number;
   earning: boolean[];
+  /** 2v2: each seat's team (partners never shade each other, and play for one score); missing: solo */
+  team?: number[] | null;
 }
 
 /** every seat on Hard from here to the end (mine: my actions this phase); final points per seat */
@@ -112,7 +114,7 @@ function playOut(s: Sim, seat: number, mine: DhoopPaid[]): number[] {
   const score = s.score.slice();
   for (let phase = s.phase; phase < DHOOP_PHASES; phase++) {
     const acts = sun.map((x, p) => (!s.earning[p] ? [] : phase === s.phase && p === seat ? mine : dhoopHard(board, p, x, phase, tariff)));
-    const res = dhoopResolve(board, tariff, phase, acts, s.earning);
+    const res = dhoopResolve(board, tariff, phase, acts, s.earning, s.team ?? null);
     board = { size: board.size, owner: res.owner, height: res.height };
     tariff = res.tariff;
     sun.forEach((_, p) => {
@@ -142,7 +144,13 @@ function expert(s: Sim, seat: number): DhoopPaid[] {
   for (const c of tries) {
     const fin = playOut(s, seat, c.acts);
     const rival = Math.max(...fin.filter((_, p) => p !== seat && s.earning[p]), 0);
-    const v = fin[seat] - 0.5 * rival;
+    let v = fin[seat] - 0.5 * rival;
+    // 2v2: my team's points (the partner's too) against the other team's
+    if (s.team) {
+      const t = s.team;
+      const sum = (side: number) => fin.reduce((a, x, p) => a + (t[p] === side ? x : 0), 0);
+      v = sum(t[seat]) - 0.5 * sum(1 - t[seat]);
+    }
     if (v > bv) {
       bv = v;
       best = c.acts;
@@ -163,10 +171,12 @@ export function decide(v: DhoopView, me: string, level: BotLevel, rand: () => nu
     const sim: Sim = {
       board,
       sun: v.seats.map((id) => v.sun[id] ?? 0),
-      score: v.seats.map((id) => v.scores[id] ?? 0),
+      // 2v2: scores are pooled; the play-out adds up each seat's own
+      score: v.seats.map((id) => v.ownScores?.[id] ?? v.scores[id] ?? 0),
       tariff: v.tariff,
       phase: v.phase,
       earning: v.seats.map((id) => !v.out.includes(id)),
+      team: contestTeamIndex(!!v.teams, v.seats.length),
     };
     picks = expert(sim, seat);
   }

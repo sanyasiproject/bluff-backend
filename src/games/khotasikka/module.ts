@@ -1,6 +1,7 @@
 import { GameError } from '../../errors.js';
 import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, BotLevel } from '../../types.js';
+import { contestOver } from '../mindkit/contest.js';
 import { payload } from '../mindkit/kit.js';
 import type { GameModule } from '../module.js';
 import { decide, type KhotaInfo } from './brain.js';
@@ -15,8 +16,11 @@ const PAN = ['A', 'B', 'C'];
 const and = (xs: string[]) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 const heavy = (dir: number) => (dir > 0 ? 'heavy' : 'light');
 
-/** what a bot (or a stand-in) reads */
-export const khotaInfo = (g: KhotaSikkaGame, id: string): KhotaInfo => ({ view: g.view(id, true), me: id, myFlip: g.flipOf(id) });
+/** what a bot (or a stand-in) reads; 2v2: also the weighing its partner's Jugaad flipped (the partner sees it happen) */
+export const khotaInfo = (g: KhotaSikkaGame, id: string): KhotaInfo => {
+  const mate = g.mateOf(id);
+  return { view: g.view(id, true), me: id, myFlip: g.flipOf(id), mateFlip: mate ? g.flipOf(mate) : null };
+};
 
 /** plays a game:move payload: forge, weigh, scales, claim, pass, jugaad */
 function play(g: KhotaSikkaGame, id: string, raw: unknown): GameEvent[] {
@@ -55,6 +59,8 @@ export function botLock(g: KhotaSikkaGame, id: string, level: BotLevel, rand: ()
 
 function describe(g: KhotaSikkaGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
   if (e.kind === 'gameOver') {
+    // 2v2: both partners named, or both teams tie
+    if (g.teams) return contestOver(g, (id) => g.scoreOf(id), n);
     if (g.aborted) return ['over', 'Game stopped, not enough players left. No coins moved'];
     if (g.closed) return ['over', 'Game over. Only bots are left playing'];
     const won = g.winners();

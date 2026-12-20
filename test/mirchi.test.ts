@@ -310,3 +310,107 @@ describe('Mirchi locks, timers, leaving and the end', () => {
     for (const c of gridNear8(g.size, 49)) expect(g.view('B').open[c]).toBe(g.open[c]);
   });
 });
+
+describe('Mirchi 2v2 (partners see both plantings; one basket)', () => {
+  const teamCfg = (teams = true) => parseConfig({ decks: 1, bluffRule: 'one', game: 'mirchi', teams });
+  const ids = IDS.slice(0, 4);
+  const said = (g: MirchiGame) => mirchiModule.describe(g, { kind: 'gameOver', loserId: null }, (id) => id ?? '');
+  /** 4 players (A & C against B & D) past the plant, the field set by hand as in field() */
+  function duo(chillies: Record<number, number>, teams = true): MirchiGame {
+    const r = mulberry32(9);
+    const g = new MirchiGame(ids, teamCfg(teams), (m) => Math.floor(r() * m));
+    for (const id of g.order) mirchiModule.move(g, id, decide(g, id, 'normal', r));
+    g.hidden = g.hidden.map(() => NO_CHILLI);
+    g.open = g.open.map(() => MIRCHI_CLOSED);
+    g.gold = g.gold.map(() => false);
+    for (const [c, p] of Object.entries(chillies)) g.hidden[Number(c)] = p;
+    for (let c = 0; c < g.size; c++) g.open[g.homeRow * g.size + c] = g.countAround(g.homeRow * g.size + c);
+    for (const c of g.centre) g.open[c] = g.countAround(c);
+    return g;
+  }
+  /** diggers on the 10 x 10 home row: A at 90 and 95, B 91 and 96, C 93 and 98, D 94 and 99 */
+  const dig = (cell: number): MirchiOrder => ({ kind: 'dig', cell });
+
+  it('only partners see each other’s chillies, from the end of the plant on (later plants too); never rivals or watchers', () => {
+    const r = mulberry32(3);
+    const g = new MirchiGame(ids, teamCfg(), (m) => Math.floor(r() * m));
+    expect(g.teams).toEqual([['A', 'C'], ['B', 'D']]);
+    const ok = g.open.map((_, i) => i).filter((i) => g.plantable(i));
+    const picks = ids.map((_, s) => ok.slice(s * 4, s * 4 + 4));
+    g.plant('A', picks[0]);
+    expect(g.view('C').partnerChillies).toBeNull();
+    picks.slice(1).forEach((cells, s) => g.plant(ids[s + 1], cells));
+    expect(g.phase).toBe('play');
+    expect(g.view('A').partnerChillies).toEqual(picks[2]);
+    expect(g.view('C').partnerChillies).toEqual(picks[0]);
+    expect(g.view('B').partnerChillies).toEqual(picks[3]);
+    for (const id of ['B', 'D']) {
+      const v = g.view(id);
+      for (const c of [...picks[0], ...picks[2]]) expect([...v.myChillies, ...(v.partnerChillies ?? [])]).not.toContain(c);
+    }
+    expect(g.view('W', false).partnerChillies).toBeNull();
+    const w = mirchiModule.watchView!(g);
+    expect(w.kind === 'mirchi' && w.mirchi.partnerChillies).toBeNull();
+    // a spare planted later shows to the partner too
+    const h = duo({});
+    round(h, { C: [{ kind: 'pickup' }, wait] });
+    round(h, { C: [{ kind: 'plant', cell: 83 }, wait] });
+    expect(h.view('A').partnerChillies).toEqual([83]);
+    expect(h.view('B').partnerChillies).toEqual([]);
+    expect(h.view('D').partnerChillies).toEqual([]);
+  });
+
+  it("any chilli burns, the partner's too, but burn pay goes only to the other team; one basket pools the team's score", () => {
+    const g = duo({ 80: 2, 85: 1 });
+    round(g, { A: [dig(80), dig(85)], C: [dig(83), wait] });
+    expect(g.last!.burns.map((b) => [b.seat, b.planter])).toEqual([[0, 2], [0, 1]]);
+    expect(g.scores).toEqual({ A: 0, B: 2, C: 1, D: 0 });
+    const v = g.view('B');
+    expect(v.teamScores).toEqual([1, 2]);
+    expect(v.ownScores).toEqual({ A: 0, B: 2, C: 1, D: 0 });
+    expect(v.scores).toEqual({ A: 1, B: 2, C: 1, D: 2 });
+    let events: GameEvent[] = [];
+    while (!g.over) events = round(g, {});
+    expect(g.winners()).toEqual(['B', 'D']);
+    expect(g.view('A').places).toEqual({ B: 1, D: 1, A: 2, C: 2 });
+    expect(g.places).toEqual(['B', 'D', 'C', 'A']);
+    expect(mirchiModule.describe(g, events.at(-1)!, (id) => id ?? '')).toEqual(['over', 'Game over. B and D win with 2 points 🎉']);
+  });
+
+  it('equal team scores tie: everyone still in is 1st', () => {
+    const g = duo({});
+    while (!g.over) round(g, {});
+    expect(g.winners()).toEqual(['A', 'C', 'B', 'D']);
+    expect(g.view('A').places).toEqual({ A: 1, B: 1, C: 1, D: 1 });
+    expect(said(g)).toEqual(['over', 'Game over. Both teams tie with 0 points 🤝']);
+  });
+
+  it("a leaver's partner plays on; a whole team gone is a walk-out; a kick that empties a team stops the game", () => {
+    const g = duo({});
+    g.lock('A', g.diggersOf('A').map(() => wait));
+    g.leave('B');
+    expect(g.over).toBe(false);
+    g.lock('C', g.diggersOf('C').map(() => wait));
+    g.lock('D', g.diggersOf('D').map(() => wait));
+    expect(g.round).toBe(2);
+    g.leave('D');
+    expect(g.over && g.walkout).toBe(true);
+    expect(g.winners()).toEqual(['A', 'C']);
+    expect(g.view('A').places).toEqual({ A: 1, C: 1, B: 2, D: 2 });
+    expect(said(g)).toEqual(['over', 'Game over. A and C win 🎉']);
+    const k = duo({});
+    k.leave('A');
+    k.removePlayer('C');
+    expect(k.over && k.aborted).toBe(true);
+    expect(said(k)).toEqual(['over', 'Game stopped, a team lost its players. No coins moved']);
+  });
+
+  it('teams off with 4 players plays solo as before: a burn on seat 2’s chilli pays seat 2', () => {
+    const g = duo({ 80: 2 }, false);
+    round(g, { A: [dig(80), wait] });
+    expect(g.scores).toEqual({ A: 0, B: 0, C: 2, D: 0 });
+    const v = g.view('C');
+    expect([v.teams, v.teamScores, v.ownScores, v.partnerChillies]).toEqual([null, null, null, null]);
+    expect(v.scores).toEqual({ A: 0, B: 0, C: 2, D: 0 });
+  });
+});

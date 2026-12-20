@@ -1,6 +1,7 @@
 import { GameError } from '../../errors.js';
 import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, BandarMoveInput } from '../../types.js';
+import { names } from '../mindkit/contest.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { BandarGame, type BandarTally } from './game.js';
@@ -15,6 +16,17 @@ export function parseBandarMove(raw: unknown): BandarMoveInput {
 }
 
 function describe(g: BandarGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
+  if (e.kind === 'gameOver' && g.teams) {
+    // 2v2: both partners named, or both teams tie
+    if (g.aborted) return ['over', 'Game stopped, a team lost its players. No coins moved'];
+    const won = g.winners();
+    if (g.closed || won.length === 0) return ['over', 'Game over. Only bots are left playing'];
+    const k = g.pointsOf(won[0]);
+    if (g.teams.every((t) => t.some((id) => won.includes(id)))) return ['over', `Game over. Both teams tie with ${k} mangoes 🤝`];
+    const verb = won.length > 1 ? 'win' : 'wins';
+    if (g.walkout) return ['over', `Game over. ${names(won.map((id) => n(id)))} ${verb} 🎉`];
+    return ['over', `${names(won.map((id) => n(id)))} ${verb} with ${k} mangoes 🥭`];
+  }
   if (e.kind === 'gameOver') {
     if (g.aborted) return ['over', 'Game stopped, not enough players left. No coins moved'];
     const won = g.winners();

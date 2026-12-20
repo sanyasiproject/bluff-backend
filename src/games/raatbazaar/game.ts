@@ -2,7 +2,7 @@ import { GameError } from '../../errors.js';
 import { secureRandom, type RandomInt } from '../../rand.js';
 import type { BetResult, GameEvent, PlayerStats, RaatBazaarEvent, TableGame } from '../../tableTypes.js';
 import {
-  RAAT_LOCK_MS, RAAT_MINUTES, RAAT_RUNNERS, RAAT_SETUP_MINUTES, gameOpt, raatDistances, raatNextHop, raatPay,
+  RAAT_LOCK_MS, RAAT_MINUTES, RAAT_RUNNERS, RAAT_SETUP_MINUTES, contestTeamIndex, contestTeamResult, contestTeams, contestTeamTotals, gameOpt, raatDistances, raatNextHop, raatPay,
   type BotLevel, type Card, type GameConfig, type RaatBazaarView, type RaatNode, type RaatRunner, type RaatStall,
 } from '../../types.js';
 import { decide } from './brain.js';
@@ -31,7 +31,10 @@ export class RaatBazaarGame implements TableGame<Card> {
   readonly stats = new Map<string, PlayerStats>();
   readonly kicked = new Set<string>();
   readonly forfeited = new Set<string>();
-  readonly teams = null;
+  /** 2v2: [seats 0 & 2, seats 1 & 3] (contestTeams); null in solo play */
+  readonly teams: [string[], string[]] | null;
+  /** 2v2: each seat index's team; null in solo play */
+  readonly team: number[] | null;
   readonly bets: BetResult[] = [];
   readonly endedEarly = false;
   pile: Card[] = [];
@@ -64,6 +67,7 @@ export class RaatBazaarGame implements TableGame<Card> {
   nextAt: number | null = null;
   /** each bot's planned decision time this minute */
   readonly botPlans = new Map<string, number>();
+  /** what each player earned themselves (2v2: their part of the team's pool) */
   readonly scores = new Map<string, number>();
   moves = 0;
   last: RaatBazaarView['last'] = null;
@@ -81,6 +85,8 @@ export class RaatBazaarGame implements TableGame<Card> {
   ) {
     if (order.length < 2 || order.length > 5) throw new GameError('Raat Bazaar needs 2 to 5 players');
     this.bots = new Set(botIds);
+    this.teams = contestTeams(order, config.teams);
+    this.team = contestTeamIndex(config.teams, order.length);
     this.advanced = gameOpt<boolean>(config, 'advanced') === true;
     this.markets = Number(gameOpt<number>(config, 'markets')) === 1 ? 1 : 3;
     for (const id of order) {
@@ -112,6 +118,18 @@ export class RaatBazaarGame implements TableGame<Card> {
   /** players still in, in seat order */
   still(): string[] {
     return this.order.filter((p) => !this.isOut(p));
+  }
+
+  /** the score that ranks a player: 2v2 the team's pooled earnings, else their own */
+  scoreOf(id: string): number {
+    if (!this.teams) return this.scores.get(id) ?? 0;
+    const [a, b] = this.teamScores()!;
+    return this.teams[0].includes(id) ? a : b;
+  }
+
+  /** 2v2: each team's pooled earnings [seats 0 & 2, seats 1 & 3]; null in solo play */
+  teamScores(): [number, number] | null {
+    return this.teams ? contestTeamTotals(Object.fromEntries(this.scores), this.teams) : null;
   }
 
   private tallyOf(id: string): RaatTally {
@@ -238,15 +256,16 @@ export class RaatBazaarGame implements TableGame<Card> {
     for (const [si, seats] of [...openers].sort((a, b) => a[0] - b[0])) {
       const s = this.stalls[si];
       const by = [...seats].sort((a, b) => a - b);
-      const each = Math.floor(raatPay(s.rate, t, s.setup) / by.length);
+      // 2v2 splits between teams (partners together get it all); a team's share goes to its lower opening seat
+      const team = this.team;
+      const paidSeats = team ? by.filter((seat, i) => by.findIndex((x) => team[x] === team[seat]) === i) : by;
+      const each = Math.floor(raatPay(s.rate, t, s.setup) / paidSeats.length);
       s.openedBy = by;
       s.minute = t;
       s.paid = each;
       const ids = by.map((seat) => this.order[seat]);
-      for (const id of ids) {
-        this.scores.set(id, this.scores.get(id)! + each);
-        this.tallyOf(id).stalls++;
-      }
+      for (const seat of paidSeats) this.scores.set(this.order[seat], this.scores.get(this.order[seat])! + each);
+      for (const id of ids) this.tallyOf(id).stalls++;
       opened.push({ stall: si, seats: ids, each });
     }
     // orders to an opened stall clear; work there stops
@@ -290,6 +309,7 @@ export class RaatBazaarGame implements TableGame<Card> {
     this.nextAt = null;
     this.botPlans.clear();
     this.stepSeq++;
+    if (this.teams) return this.endTeams();
     const sc = (id: string) => this.scores.get(id)!;
     const seat = (id: string) => this.order.indexOf(id);
     const rank = (ids: string[]) => [...ids].sort((a, b) => sc(b) - sc(a) || seat(a) - seat(b));
@@ -306,6 +326,21 @@ export class RaatBazaarGame implements TableGame<Card> {
     const top = still.length ? sc(still[0]) : 0;
     this.winnerIds = this.aborted || this.closed || still.length === 0 ? [] : still.filter((id) => sc(id) === top);
     for (const id of this.order) this.tallyOf(id).bestScore = sc(id);
+    return [{ kind: 'gameOver', loserId: null }];
+  }
+
+  /** 2v2: the team with more pooled earnings wins (a team still in beats one that walked out); both partners place 1 */
+  private endTeams(): GameEvent[] {
+    const teams = this.teams!;
+    const out = this.order.filter((p) => this.isOut(p));
+    const r = contestTeamResult(teams, this.teamScores()!, out, [...this.kicked]);
+    this.winnerIds = this.aborted || this.closed ? [] : r.winnerIds;
+    this.placeMap = r.places;
+    const won = this.winnerIds;
+    const still = this.still();
+    this.places = [...won, ...still.filter((p) => !won.includes(p)), ...this.order.filter((p) => this.forfeited.has(p))];
+    // best-score counters keep each player's own earnings
+    for (const id of this.order) this.tallyOf(id).bestScore = this.scores.get(id)!;
     return [{ kind: 'gameOver', loserId: null }];
   }
 
@@ -336,7 +371,9 @@ export class RaatBazaarGame implements TableGame<Card> {
     this.orders.set(id, new Array<number | null>(RAAT_RUNNERS).fill(null));
     this.locked.delete(id);
     const still = this.still();
-    if (still.length <= 1) {
+    // 2v2: the game ends once a team has nobody still in (the partner plays on alone)
+    const ended = this.teams ? this.teams.some((t) => t.every((p) => this.isOut(p))) : still.length <= 1;
+    if (ended) {
       // a kick leaves no fair winner; a walk-out hands the game to whoever is left
       this.aborted = kicked || still.length === 0;
       this.walkout = !this.aborted;
@@ -368,12 +405,15 @@ export class RaatBazaarGame implements TableGame<Card> {
     const open = !this.over && this.nextAt === null;
     return {
       seats: [...this.order],
-      scores: Object.fromEntries(this.order.map((id) => [id, this.scores.get(id)!])),
+      scores: Object.fromEntries(this.order.map((id) => [id, this.scoreOf(id)])),
       out: this.order.filter((id) => this.isOut(id)),
       moves: this.moves,
       over: this.over,
       winnerIds: this.winners(),
       places: this.over && !this.aborted ? { ...this.placeMap } : {},
+      teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
+      teamScores: this.teamScores(),
+      ownScores: this.teams ? Object.fromEntries(this.order.map((id) => [id, this.scores.get(id)!])) : null,
       advanced: this.advanced,
       market: this.market,
       markets: this.markets,

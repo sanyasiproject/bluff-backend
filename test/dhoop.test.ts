@@ -229,3 +229,91 @@ describe('Dhoop Chhaon module', () => {
     ]);
   });
 });
+
+describe('Dhoop Chhaon 2v2', () => {
+  const tcfg = (teams: boolean) => parseConfig({ decks: 1, bluffRule: 'one', game: 'dhoop', teams });
+  const four = (teams = true) => new DhoopGame(['A', 'B', 'C', 'D'], tcfg(teams), () => 0, [], () => clock);
+  const over = (g: DhoopGame) => dhoopModule.describe(g, { kind: 'gameOver', loserId: null }, name);
+  const at8 = (r: number, c: number) => at(r, c, 8);
+
+  it('teams are [[o0, o2], [o1, o3]]; the 4-player park and starts', () => {
+    const g = four();
+    expect(g.teams).toEqual([['A', 'C'], ['B', 'D']]);
+    const v = g.view('A', true);
+    expect(v.teams).toEqual([['A', 'C'], ['B', 'D']]);
+    expect(v.size).toBe(8);
+    expect(dhoopStarts(4).map((s) => v.owner[s.array])).toEqual([0, 1, 2, 3]);
+    expect(v.teamScores).toEqual([0, 0]);
+    expect(v.ownScores).toEqual({ A: 0, B: 0, C: 0, D: 0 });
+  });
+
+  it('partners never shade each other: the shadow passes over a partner and still darkens a rival', () => {
+    const g = four();
+    // morning: shadows fall west; A's tower at (4,4) passes over C's panel at (4,3) and shades B's panel at (4,2)
+    lay(g, [[0, at8(4, 4), 3], [2, at8(4, 3), 1], [1, at8(4, 2), 1]]);
+    waitAll(g);
+    expect(g.last!.income).toEqual({ A: 3, B: 0, C: 1, D: 0 });
+    // teams off: C's panel is shaded like anyone's
+    const s = four(false);
+    lay(s, [[0, at8(4, 4), 3], [2, at8(4, 3), 1], [1, at8(4, 2), 1]]);
+    waitAll(s);
+    expect(s.last!.income).toEqual({ A: 3, B: 0, C: 0, D: 0 });
+    expect(s.view('A', true).teams).toBeNull();
+    expect(s.view('A', true).teamScores).toBeNull();
+    expect(s.view('A', true).ownScores).toBeNull();
+  });
+
+  it('scores are pooled (sales and leftover sun); the higher team wins together, places 1 and 2', () => {
+    const g = four();
+    // only B's array earns: 4 + 2 x 12 = 28 sun -> 9; everyone else keeps 4 -> 1
+    lay(g, [[1, at8(0, 0), 2]]);
+    g.scores.D = 3;
+    for (let k = 0; k < DHOOP_PHASES; k++) waitAll(g);
+    expect(g.over).toBe(true);
+    const v = g.view('A', true);
+    expect(v.ownScores).toEqual({ A: 1, B: 9, C: 1, D: 4 });
+    expect(v.teamScores).toEqual([2, 13]);
+    expect(v.scores).toEqual({ A: 2, B: 13, C: 2, D: 13 });
+    expect(v.winnerIds).toEqual(['B', 'D']);
+    expect(v.places).toEqual({ A: 2, B: 1, C: 2, D: 1 });
+    expect(g.places.slice(0, 2)).toEqual(['B', 'D']);
+    expect(g.losers()).toEqual(['A', 'C']);
+    expect(over(g)).toEqual(['over', 'Game over. B and D win with 13 points 🎉']);
+  });
+
+  it('a tie makes everyone 1st', () => {
+    const g = four();
+    lay(g, []);
+    for (let k = 0; k < DHOOP_PHASES; k++) waitAll(g);
+    expect(g.winners()).toEqual(['A', 'C', 'B', 'D']);
+    expect(g.view('A', true).places).toEqual({ A: 1, B: 1, C: 1, D: 1 });
+    expect(over(g)).toEqual(['over', 'Game over. Both teams tie with 2 points 🤝']);
+  });
+
+  it('a leaver’s partner plays on (their points stay in the pool); a team fully gone is a walk-out', () => {
+    const g = four();
+    g.scores.C = 5;
+    g.lock('A', []);
+    g.lock('B', []);
+    g.lock('D', []);
+    const evs = dhoopEvs(g.leave('C'));
+    // the rest had all locked: the phase resolved without C
+    expect(evs[0]).toMatchObject({ type: 'reveal', phase: 0, income: { C: 0 } });
+    expect(g.over).toBe(false);
+    expect(g.view('B', true).teamScores![0]).toBe(5);
+    g.leave('A');
+    expect([g.over, g.walkout, g.winners()]).toEqual([true, true, ['B', 'D']]);
+    expect(g.view('B', true).places).toEqual({ A: 2, B: 1, C: 2, D: 1 });
+    expect(g.places).toEqual(['B', 'D', 'A', 'C']);
+    expect(over(g)).toEqual(['over', 'Game over. B and D win 🎉']);
+  });
+
+  it('a kick that empties a team stops the game with no winner', () => {
+    const g = four();
+    g.removePlayer('B');
+    expect(g.over).toBe(false);
+    g.removePlayer('D');
+    expect([g.over, g.aborted, g.winners()]).toEqual([true, true, []]);
+    expect(g.placeOf('A')).toBeNull();
+  });
+});

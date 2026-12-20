@@ -2,6 +2,7 @@ import { GameError } from '../../errors.js';
 import type { GameEvent } from '../../tableTypes.js';
 import { DHOOP_ACTIONS, DHOOP_PHASE_NAMES, type AnnounceKind, type DhoopAction, type DhoopMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
+import { contestOver } from '../mindkit/contest.js';
 import { decide } from './brain.js';
 import { DhoopGame, type DhoopTally } from './game.js';
 
@@ -49,6 +50,8 @@ function standIns(g: DhoopGame): GameEvent[] {
 
 function describe(g: DhoopGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
   if (e.kind === 'gameOver') {
+    // 2v2: the team lines (both winners named, or both teams tie)
+    if (g.teams) return contestOver(g, (id) => g.scoreOf(id), n);
     if (g.aborted) return ['over', 'Game stopped, not enough players left. No coins moved'];
     if (g.closed) return ['over', 'Game over. Only bots are left playing'];
     const won = g.winners();

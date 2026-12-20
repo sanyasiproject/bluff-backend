@@ -44,11 +44,14 @@ function greedy(b: BandarBoard, i: number, rand: () => number, noise = 0.3): num
   return best;
 }
 
-/** how good the board after a round is for seat i (mangoes it can count on) */
-function value(before: BandarBoard, after: BandarBoard, out: ReturnType<typeof playRound>, i: number, deep: boolean): number {
+/** how good the board after a round is for seat i (mangoes it can count on); 2v2 (mate >= 0): the partner's mangoes count too */
+function value(before: BandarBoard, after: BandarBoard, out: ReturnType<typeof playRound>, i: number, deep: boolean, mate = -1): number {
   const kid = after.kids[i];
   let s = 0;
   if (out.picked.includes(i)) s += 1;
+  // 2v2: the partner's mango is the team's; luring a monkey onto them costs the team
+  if (mate >= 0 && out.picked.includes(mate)) s += 1;
+  if (mate >= 0 && out.caught.includes(mate)) s -= Math.min(BANDAR_SNATCH, before.kids[mate].mangoes) + 1.5;
   if (out.caught.includes(i)) return s - Math.min(BANDAR_SNATCH, before.kids[i].mangoes) - 1.5;
   // monkeys close by next round
   for (const m of after.monkeys) {
@@ -59,9 +62,9 @@ function value(before: BandarBoard, after: BandarBoard, out: ReturnType<typeof p
   }
   s -= (deep ? EXPERT.mango : 0.12) * mangoDist(after, kid.cell);
   if (deep) {
-    // rivals' losses are my gain in the standings
-    const rivals = after.kids.filter((k, j) => j !== i && k.cell >= 0).length || 1;
-    for (const j of out.caught) if (j !== i) s += (EXPERT.rival * Math.min(BANDAR_SNATCH, before.kids[j].mangoes)) / rivals;
+    // rivals' losses are my gain in the standings (2v2: the other team's only)
+    const rivals = after.kids.filter((k, j) => j !== i && j !== mate && k.cell >= 0).length || 1;
+    for (const j of out.caught) if (j !== i && j !== mate) s += (EXPERT.rival * Math.min(BANDAR_SNATCH, before.kids[j].mangoes)) / rivals;
     // a kid boxed in by trees and edges is easier to catch
     s += EXPERT.room * legalMoves(after, kid.cell).length;
   }
@@ -71,6 +74,9 @@ function value(before: BandarBoard, after: BandarBoard, out: ReturnType<typeof p
 /** a bot's move from its own view */
 export function decide(v: BandarView, me: string, level: BotLevel, rand: () => number = Math.random): BandarMoveInput {
   const i = v.seats.indexOf(me);
+  // 2v2: the partner's seat (their kid plays for the same score)
+  const mateId = v.teams?.find((t) => t.includes(me))?.find((id) => id !== me);
+  const mate = mateId ? v.seats.indexOf(mateId) : -1;
   const b = boardOf(v);
   const kid = b.kids[i];
   if (!kid || kid.cell < 0 || v.over) return { type: 'lock', move: STAY };
@@ -88,14 +94,14 @@ export function decide(v: BandarView, me: string, level: BotLevel, rand: () => n
     const after = copyBoard(b);
     const picks = b.kids.map((k, j) => (j === i ? p : k.cell < 0 ? null : { move: rivals[j] ?? STAY, banana: false }));
     const out = playRound(after, picks);
-    const s = value(b, after, out, i, deep) - (p.banana ? bananaCost : 0);
+    const s = value(b, after, out, i, deep, mate) - (p.banana ? bananaCost : 0);
     if (!deep || out.caught.includes(i) || v.round >= v.rounds) return s;
     // the Expert looks one round further: its best next move with rivals standing still
     let next = -Infinity;
     for (const m of legalMoves(after, after.kids[i].cell)) {
       const again = copyBoard(after);
       const o2 = playRound(again, again.kids.map((k, j) => (j === i ? { move: m, banana: false } : k.cell < 0 ? null : { move: STAY, banana: false })));
-      next = Math.max(next, value(after, again, o2, i, false));
+      next = Math.max(next, value(after, again, o2, i, false, mate));
     }
     return s + EXPERT.look * next;
   };

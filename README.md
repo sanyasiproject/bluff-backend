@@ -682,6 +682,16 @@ always lists everyone in seat order; in the pile games an out player gets their 
   marks, ask where it splits the candidates best, dig at 50%+ (Expert) / 40%+ (Hard) odds; Normal digs with 3 or fewer
   cells left.
 
+### 2v2 in the 12 contest games (Barsaat … Mela)
+- `config.teams` with exactly 4 players (no Pair up): seats A1 B1 A2 B2, partners opposite (`contestTeams` → `[[o0,o2],[o1,o3]]`).
+- Every view adds `teams`, `teamScores` and `ownScores` (what each player earned; null in Hissa); `scores[id]` is the
+  team's pooled score. `contestTeamResult` ends it: both partners win, places 1 and 2, a tie puts everyone 1st. A
+  leaver's partner plays on; a team with nobody left loses by walk-out (aborted if its last player was kicked).
+- Partner rules: Hadd one land network (no chipping a partner), Hawa and Dhoop no jamming / shading a partner, Jhoomar
+  one bead colour per team, Mela partners' stalls may touch, Raat Bazaar a stall's pay splits between teams, Hissa
+  pooled baskets. Secrets go to partners only in Khota Sikka (`partnerForgery`, `partnerJugaad`) and Mirchi
+  (`partnerChillies`). Bots never hurt their partner.
+
 ### Barsaat (`config.game: 'barsaat'`, `src/games/barsaat/`)
 
 - 2–5 players, lock-in. `opts.mode`: `nadi` (Nadi Chor, default) or `baandh`. Unlocked seats at the deadline get the
@@ -969,6 +979,7 @@ All bodies are JSON. Protected routes need `Authorization: Bearer <token>` (the 
 | `POST /api/me/back` | logged in | `{ back: id \| null }` (ids in `CARD_BACKS`) | `{ user }`; 400 "Reach level N for that card back" when locked; null goes back to the classic one. Rooms they're in update at once; every seat carries its player's `back`, and `pileTopBy` says who played each of the top Bluff pile cards, so everyone sees each player's cards in that player's back |
 | `POST /api/me/table` | logged in | `{ table: id \| null }` (ids in `TABLE_THEMES`) | `{ user }`; 400 "Reach level N for that table" when locked; null goes back to classic green. Rooms they're in update at once; every seat carries its player's `table`, so everyone sees that player's seat box in their table style |
 | `POST /api/me/tutorial` | logged in | `{ game: GameKind }` (any `GAME_CATALOG` kind, else 400 'Unknown game') | `{ user }`; that game's practice tutorial is done (finished or skipped), so it isn't offered again (`user.tutorials`) |
+| `POST /api/me/favourite-game` | logged in | `{ game, on: boolean }` | `{ user }`; stars or unstars a game for this account (`user.favGames`, any number). The apps list favourites first on the home page (most played by me first), then NEW games, then most played by everyone |
 | `GET /api/friends` | logged in | – | `{ friends, incoming, outgoing }` (blocked accounts left out, also from the profile's friend count) with `online`, `lastSeen` (when an offline friend last had the app open; `null` while online and for requests), `inRoom` and `roomPhase` (the stage of a friend's other room) |
 | `GET /api/players/:username` | logged in | – | `{ profile }`: name, level, joined date, online (friends and yourself only, else `null`), `lastSeen` (an offline friend's last online time, else `null`), game stats and friend status; never coins, role or login times |
 | `GET /api/friends/search` | logged in | `?q=` (2+ letters; the start of the username, the display name or any word of it, `users.nameWords`) | `{ players }` with `level`, `online` and `lastSeen` (friends only, else `null`), `status` |

@@ -1,6 +1,7 @@
 import { GameError } from '../../errors.js';
 import type { GameEvent } from '../../tableTypes.js';
 import { HISSA_GOODS, type AnnounceKind, type HissaMoveInput, type HissaTile } from '../../types.js';
+import { contestOver } from '../mindkit/contest.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { HISSA_DEAL_MS, HissaGame, type HissaTally } from './game.js';
@@ -39,6 +40,8 @@ export function pieceWords(tiles: readonly HissaTile[]): string {
 }
 
 function describe(g: HissaGame, e: GameEvent, n: (id: string | null) => string): [AnnounceKind, string] | null {
+  // 2v2: both winners named, or both teams tie
+  if (e.kind === 'gameOver' && g.teams) return contestOver(g, (id) => g.scores()[id] ?? 0, n);
   if (e.kind === 'gameOver') {
     if (g.aborted) return ['over', 'Game stopped, not enough players left. No coins moved'];
     const won = g.winners();

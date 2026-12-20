@@ -2,6 +2,7 @@ import { GameError } from '../../errors.js';
 import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, JhoomarMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
+import { contestOver } from '../mindkit/contest.js';
 import { decide } from './brain.js';
 import { JhoomarGame, type JhoomarTally } from './game.js';
 
@@ -28,6 +29,8 @@ function describe(g: JhoomarGame, e: GameEvent, n: (id: string | null) => string
     return ['play', `${who} snipped a thread: ${parts.join(', ')}`];
   }
   if (e.kind !== 'gameOver') return null;
+  // 2v2: the team lines (both winners named, or both teams tie)
+  if (g.teams) return contestOver(g, (id) => g.scoreOf(id), n);
   if (g.aborted) return ['over', 'Game stopped, not enough players left. No coins moved'];
   if (g.closed) return ['over', 'Game over. Only bots are left playing'];
   const won = g.winners();

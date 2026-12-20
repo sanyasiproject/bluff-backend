@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { decide as decideHawa } from '../src/games/hawa/brain.js';
 import { HawaGame } from '../src/games/hawa/game.js';
 import { makeMap, makeSector } from '../src/games/hawa/map.js';
 import { hawaModule, parseHawaMove } from '../src/games/hawa/module.js';
@@ -254,5 +255,168 @@ describe('Hawa Ka Rukh endings', () => {
     expect(() => hawaModule.checkStart!(cfg(), 1)).toThrow();
     expect(() => hawaModule.checkStart!(cfg(), 6)).toThrow();
     expect(() => hawaModule.checkStart!(cfg(), 5)).not.toThrow();
+  });
+});
+
+describe('Hawa Ka Rukh 2v2', () => {
+  const tcfg = (teams: boolean) => parseConfig({ decks: 1, bluffRule: 'one', game: 'hawa', teams });
+  /** a 4-seat game (2v2 unless teams is false) on a fake clock */
+  function make4(teams = true, seed = 1, bots: string[] = []) {
+    const ids = ['P0', 'P1', 'P2', 'P3'];
+    let t = 1_000_000;
+    const g = new HawaGame(ids, tcfg(teams), seeded(seed), bots, mulberry32(seed + 1), () => t);
+    return { g, ids, tick: (ms: number) => (t += ms) };
+  }
+  /** still air on every layer, one village and the balloons given */
+  function still(g: HawaGame, village: { cell: number; value: number }, balloons: HawaBalloon[]) {
+    for (const l of g.wind) for (let i = 0; i < l.length; i++) l[i] = [0, 0];
+    g.villages.length = 0;
+    g.villages.push(village);
+    g.balloons = balloons;
+  }
+  const lockAll = (g: HawaGame) => {
+    for (const id of g.still()) if (!g.locks.has(id)) hawaModule.move(g, id, { type: 'lock', d: [0, 0] });
+  };
+  const name = (id: string | null) => id ?? '?';
+
+  it('teams are [[o0, o2], [o1, o3]]; solo 4 players has none', () => {
+    const { g } = make4();
+    expect(g.teams).toEqual([['P0', 'P2'], ['P1', 'P3']]);
+    const v = view(g, 'P0');
+    expect(v.teams).toEqual([['P0', 'P2'], ['P1', 'P3']]);
+    expect(v.teamScores).toEqual([0, 0]);
+    const s = make4(false).g;
+    expect(s.teams).toBeNull();
+    expect(view(s, 'P0').teams).toBeNull();
+    expect(view(s, 'P0').teamScores).toBeNull();
+    expect(view(s, 'P0').ownScores).toBeNull();
+  });
+
+  it('scores are pooled: a village goes to the team; teamScores and ownScores add up', () => {
+    const { g } = make4();
+    const cols = g.cols;
+    still(g, { cell: 3 * cols + 5, value: 3 }, [ball(0, 3, 6), ball(0, 7, 15, 1), ball(1, 0, 20), ball(1, 7, 20, 1), ball(2, 0, 12), ball(2, 7, 12, 1), ball(3, 0, 23), ball(3, 7, 23, 1)]);
+    lockAll(g);
+    const v = view(g, 'P1');
+    expect(v.ownScores).toEqual({ P0: 3, P1: 0, P2: 0, P3: 0 });
+    expect(v.teamScores).toEqual([3, 0]);
+    expect(v.scores).toEqual({ P0: 3, P1: 0, P2: 3, P3: 0 });
+    expect(v.last!.gained).toEqual({ P0: 3, P1: 0, P2: 0, P3: 0 });
+  });
+
+  it('partners never jam each other: a tie between partners goes to the lower seat; a tie with a rival still jams', () => {
+    const cols = 24;
+    const vil = [{ cell: 3 * cols + 5 }];
+    const team = [0, 1, 0, 1];
+    expect(hawaHolders(vil, [ball(0, 3, 6), ball(2, 3, 4)], cols, team)).toEqual([0]);
+    expect(hawaHolders(vil, [ball(2, 3, 6), ball(0, 3, 4)], cols, team)).toEqual([0]);
+    expect(hawaHolders(vil, [ball(0, 3, 6), ball(1, 3, 4)], cols, team)).toEqual([-2]);
+    expect(hawaHolders(vil, [ball(0, 3, 6), ball(2, 3, 4), ball(3, 4, 5)], cols, team)).toEqual([-2]);
+    // in the game: the team scores it, the lower seat gets the own credit
+    const { g } = make4();
+    still(g, { cell: 3 * g.cols + 5, value: 2 }, [ball(0, 3, 6), ball(0, 7, 15, 1), ball(2, 3, 4), ball(2, 7, 12, 1), ball(1, 0, 20), ball(1, 7, 20, 1), ball(3, 0, 23), ball(3, 7, 23, 1)]);
+    lockAll(g);
+    expect(g.holders).toEqual([0]);
+    expect(view(g, 'P0').ownScores).toEqual({ P0: 2, P1: 0, P2: 0, P3: 0 });
+    expect(view(g, 'P0').teamScores).toEqual([2, 0]);
+  });
+
+  it('the same tie with teams off and 4 players jams as before', () => {
+    const { g } = make4(false);
+    still(g, { cell: 3 * g.cols + 5, value: 2 }, [ball(0, 3, 6), ball(0, 7, 15, 1), ball(2, 3, 4), ball(2, 7, 12, 1), ball(1, 0, 20), ball(1, 7, 20, 1), ball(3, 0, 23), ball(3, 7, 23, 1)]);
+    lockAll(g);
+    expect(g.holders).toEqual([-2]);
+    expect(view(g, 'P0').scores).toEqual({ P0: 0, P1: 0, P2: 0, P3: 0 });
+  });
+
+  it('choices stay secret from the partner', () => {
+    const { g } = make4();
+    hawaModule.move(g, 'P0', { type: 'set', balloon: 1, d: 1 });
+    expect(view(g, 'P0').myDraft).toEqual([0, 1]);
+    expect(view(g, 'P2').myDraft).toEqual([0, 0]);
+    hawaModule.move(g, 'P0', { type: 'lock' });
+    expect(view(g, 'P2').myLock).toBeNull();
+  });
+
+  it('the end: both partners win, places 1 and 2; the line names both winners', () => {
+    const { g } = make4();
+    still(g, { cell: 3 * g.cols + 5, value: 1 }, [ball(1, 3, 6), ball(1, 7, 15, 1), ball(0, 0, 20), ball(0, 7, 20, 1), ball(2, 0, 12), ball(2, 7, 12, 1), ball(3, 0, 23), ball(3, 7, 23, 1)]);
+    for (let r = 0; r < 12; r++) lockAll(g);
+    expect(g.over).toBe(true);
+    expect(view(g, 'P0').teamScores).toEqual([0, 12]);
+    expect(g.winners()).toEqual(['P1', 'P3']);
+    expect(view(g, 'P0').places).toEqual({ P0: 2, P1: 1, P2: 2, P3: 1 });
+    expect(g.places.slice(0, 2)).toEqual(['P1', 'P3']);
+    expect(g.losers().sort()).toEqual(['P0', 'P2']);
+    expect(hawaModule.describe!(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game over. P1 and P3 win with 12 points 🎉']);
+  });
+
+  it('a tie makes everyone 1st', () => {
+    const { g } = make4();
+    g.villages.length = 0;
+    for (let r = 0; r < 12; r++) lockAll(g);
+    expect(g.winners().sort()).toEqual(['P0', 'P1', 'P2', 'P3']);
+    expect(view(g, 'P0').places).toEqual({ P0: 1, P1: 1, P2: 1, P3: 1 });
+    expect(hawaModule.describe!(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game over. Both teams tie with 0 points 🤝']);
+  });
+
+  it('a leaver’s partner plays on; their points stay in the pool; a team fully gone is a walk-out', () => {
+    const { g } = make4();
+    g.scores.set('P2', 5);
+    g.leave('P2');
+    expect(g.over).toBe(false);
+    expect(g.balloons.some((b) => b.seat === 2)).toBe(false);
+    expect(view(g, 'P1').teamScores![0]).toBe(5);
+    lockAll(g);
+    expect(g.round).toBe(2);
+    g.leave('P0');
+    expect(g.over).toBe(true);
+    expect(g.walkout).toBe(true);
+    expect(g.winners()).toEqual(['P1', 'P3']);
+    expect(view(g, 'P1').places).toEqual({ P0: 2, P1: 1, P2: 2, P3: 1 });
+    expect(hawaModule.describe!(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game over. P1 and P3 win 🎉']);
+  });
+
+  it('a kick that empties a team stops the game with no winner', () => {
+    const { g } = make4();
+    g.removePlayer('P1');
+    expect(g.over).toBe(false);
+    g.removePlayer('P3');
+    expect(g.aborted).toBe(true);
+    expect(g.winners()).toEqual([]);
+    expect(hawaModule.describe!(g, { kind: 'gameOver', loserId: null }, name)).toEqual(['over', 'Game stopped, a team lost its players. No coins moved']);
+  });
+
+  it('bots never fly in to jam their partner’s village', () => {
+    const { g } = make4();
+    const cols = g.cols;
+    // low blows west, mid holds, high blows east
+    g.wind[0].fill([-1, 0]);
+    g.wind[1].fill([0, 0]);
+    g.wind[2].fill([1, 0]);
+    g.villages.length = 0;
+    g.villages.push({ cell: 3 * cols + 9, value: 3 }, { cell: 3 * cols + 13, value: 1 });
+    g.balloons = [ball(0, 3, 10), ball(0, 7, 2, 1), ball(2, 3, 9), ball(2, 0, 2, 1), ball(1, 7, 18), ball(1, 0, 18, 1), ball(3, 7, 21), ball(3, 0, 21, 1)];
+    const v = view(g, 'P0');
+    const team = decideHawa(v, 'P0', 'expert', () => 0);
+    // the partner holds the 3: the team bot heads for the free 1, never onto the partner's village
+    expect((team as { d: number[] }).d[0]).toBe(1);
+    // as a rival, the same balloon would go and jam it
+    const solo = decideHawa({ ...v, teams: null }, 'P0', 'expert', () => 0);
+    expect((solo as { d: number[] }).d[0]).toBe(-1);
+  });
+
+  it('four bots play a whole 2v2 game; the winning team wins together', () => {
+    const { g, tick } = make4(true, 3, ['P0', 'P1', 'P2', 'P3']);
+    for (let i = 0; i < 200 && !g.over; i++) {
+      const step = hawaModule.auto(g)!;
+      tick(step.delayMs);
+      step.run();
+    }
+    expect(g.over).toBe(true);
+    const [a, b] = view(g, 'P0').teamScores!;
+    const won = g.winners();
+    if (a === b) expect(won.sort()).toEqual(['P0', 'P1', 'P2', 'P3']);
+    else expect(won).toEqual(a > b ? ['P0', 'P2'] : ['P1', 'P3']);
   });
 });

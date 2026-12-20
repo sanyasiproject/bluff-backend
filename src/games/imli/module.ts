@@ -1,6 +1,7 @@
 import { GameError } from '../../errors.js';
 import type { GameEvent } from '../../tableTypes.js';
-import type { AnnounceKind } from '../../types.js';
+import { contestTeamTotals, type AnnounceKind } from '../../types.js';
+import { contestOver, names } from '../mindkit/contest.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { IMLI_DEAL_MS, ImliGame, type ImliTally } from './game.js';
@@ -21,6 +22,12 @@ function describe(g: ImliGame, e: GameEvent, n: (id: string | null) => string): 
     if (x.type === 'deal') return ['round', `Game ${x.game} of ${g.games}: ${n(x.firstId)} sows first 🫘`];
     if (x.type === 'gameEnd') {
       if (g.games === 1) return null;
+      if (g.teams) {
+        // 2v2: the teams' pooled banks this game
+        const [a, b] = contestTeamTotals(x.banks, g.teams);
+        if (a === b) return ['round', `Game ${x.game} done. Both teams banked ${seedsOf(a)}`];
+        return ['round', `Game ${x.game} done. ${names(g.teams[a > b ? 0 : 1].map(n))} banked the most: ${seedsOf(Math.max(a, b))}`];
+      }
       const best = Math.max(...Object.values(x.banks));
       const top = Object.keys(x.banks).filter((id) => x.banks[id] === best);
       return ['round', `Game ${x.game} done. ${top.map(n).join(' and ')} banked the most: ${seedsOf(best)}`];
@@ -34,6 +41,8 @@ function describe(g: ImliGame, e: GameEvent, n: (id: string | null) => string): 
     return ['play', `${who} sowed pit ${x.pit + 1}. The last seed strayed into the kitty`];
   }
   if (e.kind !== 'gameOver') return null;
+  // 2v2: both winners named, or both teams tie
+  if (g.teams) return contestOver(g, (id) => g.teamScoreOf(id), n, 'seed');
   if (g.aborted) return ['over', 'Game stopped, not enough players left. No coins moved'];
   if (g.closed) return ['over', 'Game over. Only bots are left playing'];
   const won = g.winners();
