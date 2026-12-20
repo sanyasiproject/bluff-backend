@@ -1,4 +1,4 @@
-import type { BotLevel, TapuMoveInput, TapuView } from '../../types.js';
+import { TAPU_MANY, type BotLevel, type TapuMoveInput, type TapuView } from '../../types.js';
 import { TapuCore } from './core.js';
 import type { TapuGame } from './game.js';
 
@@ -13,6 +13,9 @@ export const TAPU_BOT = {
 
 /** 3–4 players: Expert's paranoid search (me against everyone) is shallower */
 export const TAPU_PARANOID = { depth: 4, ms: 250 } as const;
+
+/** 6 or more seats: what each of my free neighbour tiles that a rival also touches costs */
+export const TAPU_CROWD = 1.5;
 
 /** one turn: the step and the tile sunk (-1: none left) */
 export type TapuCand = { to: number; sink: number; key: number };
@@ -37,6 +40,8 @@ export function evaluate(c: TapuCore, me: number): number {
   if (k === 0) return WIN;
   let score = my - (1.5 * opp) / k + 25 * outs;
   if (my === 0) score -= 40;
+  // 6 or more seats: stay out of crowds, where everyone sinks first
+  if (c.n >= TAPU_MANY) score -= TAPU_CROWD * crowd(c, me);
   let left = 0;
   for (let i = 0; i < c.tiles.length; i++) left += c.tiles[i];
   if (left <= c.tiles.length * 0.6) {
@@ -47,6 +52,23 @@ export function evaluate(c: TapuCore, me: number): number {
     score += r[me] - theirs / k;
   }
   return score;
+}
+
+/** my free neighbour tiles that another piece also touches: the tiles everyone sinks first */
+function crowd(c: TapuCore, me: number): number {
+  const at = c.pos[me];
+  if (at < 0) return 0;
+  let k = 0;
+  for (const x of c.nb[at]) {
+    if (!c.tiles[x] || c.occ[x]) continue;
+    for (const y of c.nb[x]) {
+      if (y !== at && c.occ[y]) {
+        k++;
+        break;
+      }
+    }
+  }
+  return k;
 }
 
 const cheb = (size: number, a: number, b: number) => Math.max(Math.abs(Math.floor(a / size) - Math.floor(b / size)), Math.abs((a % size) - (b % size)));

@@ -2,7 +2,7 @@
 import { GameError } from '../errors.js';
 import { secureRandom, type RandomInt } from '../rand.js';
 import type { GameEvent } from '../tableTypes.js';
-import { gameInfo, TURN_TIMER, type AnnounceKind, type BotLevel, type GameConfig, type PluggedMove, type PluggedView } from '../types.js';
+import { gameInfo, seatLimitOf, TURN_TIMER, type AnnounceKind, type BotLevel, type GameConfig, type PluggedMove, type PluggedView } from '../types.js';
 import type { ThinkJob } from '../games/chess/budget.js';
 import { CHESS_TIMING, type ChessTable } from '../games/chess/game.js';
 import { jobOf } from '../games/chess/rules.js';
@@ -132,7 +132,9 @@ export function localConfig(kind: LocalKind, opts: Record<string, string | numbe
 export function createLocalGame(kind: LocalKind, opts: Record<string, string | number | boolean>, seats: LocalSeat[], settings: LocalSettings = {}): LocalRunner {
   if (!isLocalKind(kind)) throw new GameError('This game is not available offline');
   const info = gameInfo(kind);
-  if (seats.length < info.minPlayers || seats.length > info.maxPlayers) throw new GameError(`${info.name} needs ${info.minPlayers} to ${info.maxPlayers} players`);
+  // one phone seats at most MAX_SEATS_STRICT (5), even for games online rooms play with 8
+  const most = seatLimitOf(kind, { offline: true });
+  if (seats.length < info.minPlayers || seats.length > most) throw new GameError(`${info.name} needs ${info.minPlayers} to ${most} players`);
   const ids = new Set(seats.map((s) => s.id));
   if (ids.size !== seats.length || seats.some((s) => !s.id)) throw new GameError('Every seat needs its own id');
   if (seats.every((s) => s.bot !== undefined)) throw new GameError('At least one person must play');

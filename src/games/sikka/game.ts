@@ -1,7 +1,7 @@
 import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, GameEvent, PlayerStats, SikkaEvent, TableGame } from '../../tableTypes.js';
-import { gameOpt, sikkaSizeOf, type Card, type GameConfig, type SikkaView } from '../../types.js';
+import { gameOpt, MAX_SEATS, sikkaSizeOf, type Card, type GameConfig, type SikkaView } from '../../types.js';
 import { dropRowOf, lengthAt, longestAt } from './core.js';
 
 /** Sikka Line's per-account counters (stats.perGame.sikka) */
@@ -56,7 +56,7 @@ export class SikkaGame implements TableGame<Card> {
     rand: RandomInt = secureRandom,
     botIds: string[] = [],
   ) {
-    if (order.length < 2 || order.length > 4) throw new GameError('Sikka Line needs 2 to 4 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Sikka Line needs 2 to ${MAX_SEATS} players`);
     this.line = Number(gameOpt<number>(config, 'line')) >= 5 ? 5 : 4;
     const jodi = !!config.teams && order.length === 4;
     this.teams = jodi ? [[order[0], order[2]], [order[1], order[3]]] : null;

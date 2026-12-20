@@ -7,6 +7,9 @@ export { ordinal } from './rand.js';
 
 export const secureRandom: RandomInt = (max) => randomInt(max);
 
+/** card tables of this many players or more play with two decks, so every hand and the draw pile have enough cards */
+export const TWO_DECKS_FROM = 6;
+
 const RANK_NAMES: Record<Rank, [string, string]> = {
   A: ['Ace', 'Aces'],
   '2': ['Two', 'Twos'],

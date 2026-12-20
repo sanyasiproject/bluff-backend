@@ -33,9 +33,9 @@ describe('dealing', () => {
     expect(new Set([...g.hands.values()].flat().map((c) => c.id)).size).toBe(104);
   });
 
-  it('needs 2 to 5 players', () => {
-    expect(() => new Game(['a'], parseConfig({ decks: 1, bluffRule: 'all' }))).toThrow('Need 2 to 5 players');
-    expect(() => new Game(['a', 'b', 'c', 'd', 'e', 'f'], parseConfig({ decks: 1, bluffRule: 'all' }))).toThrow('Need 2 to 5');
+  it('needs 2 to 8 players', () => {
+    expect(() => new Game(['a'], parseConfig({ decks: 1, bluffRule: 'all' }))).toThrow('Need 2 to 8 players');
+    expect(() => new Game(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'], parseConfig({ decks: 1, bluffRule: 'all' }))).toThrow('Need 2 to 8');
   });
 });
 

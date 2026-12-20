@@ -1,7 +1,7 @@
 import { secureRandom, type RandomInt } from '../../cards.js';
 import { GameError } from '../../game.js';
 import type { BetResult, GameEvent, PlayerStats, SeaEvent, TableGame } from '../../models.js';
-import { gameOpt, SEA_MAX_POWERS, SEA_PLACE_MS, SEA_POWERS, SEA_SIZE, SEA_TURN_MS, seaFleetError, seaRandomFleet, seaShipCells, type Card, type GameConfig, type SeaPower, type SeaShip, type SeaShotView, type SeaView } from '../../types.js';
+import { gameOpt, MAX_SEATS, SEA_MAX_POWERS, SEA_PLACE_MS, SEA_POWERS, SEA_SIZE, SEA_TURN_MS, seaFleetError, seaRandomFleet, seaShipCells, type Card, type GameConfig, type SeaPower, type SeaShip, type SeaShotView, type SeaView } from '../../types.js';
 import { seaViewOf } from './view.js';
 
 /** Sea Battle's per-account counters (stats.perGame.seabattle) */
@@ -9,6 +9,9 @@ export type SeaTally = { hits: number; sunk: number; shots: number };
 
 /** a bot's pause before each shot (ms: from, plus up to) */
 const BOT_PACE = [900, 800] as const;
+/** from this many players seven fleets would drag: quicker bot shots, and the bots get ready together */
+export const SEA_BIG_TABLE = 6;
+const BOT_PACE_BIG = [650, 500] as const;
 /** a bot is ready this long after the start (ms) */
 export const SEA_BOT_READY_MS = 1_500;
 
@@ -63,7 +66,7 @@ export class SeaGame implements TableGame<Card> {
     readonly jitter: () => number = Math.random,
     readonly now: () => number = Date.now,
   ) {
-    if (order.length < 2 || order.length > 4) throw new GameError('Sea Battle needs 2 to 4 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Sea Battle needs 2 to ${MAX_SEATS} players`);
     this.bots = new Set(botIds);
     this.powers = gameOpt<string>(config, 'powers') !== 'off';
     for (const id of order) {
@@ -297,7 +300,8 @@ export class SeaGame implements TableGame<Card> {
   }
 
   private paceBot(): void {
-    this.botPaceMs = BOT_PACE[0] + this.jitter() * BOT_PACE[1];
+    const pace = this.order.length >= SEA_BIG_TABLE ? BOT_PACE_BIG : BOT_PACE;
+    this.botPaceMs = pace[0] + this.jitter() * pace[1];
   }
 
   private end(): GameEvent[] {

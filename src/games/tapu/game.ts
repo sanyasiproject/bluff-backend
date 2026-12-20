@@ -1,7 +1,7 @@
 import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, GameEvent, PlayerStats, TableGame, TapuEvent } from '../../tableTypes.js';
-import { gameOpt, tapuMoves, tapuSinkable, tapuStarts, type Card, type GameConfig, type TapuView } from '../../types.js';
+import { gameOpt, MAX_SEATS, tapuMoves, tapuSinkable, tapuSizeOf, tapuStarts, type Card, type GameConfig, type TapuView } from '../../types.js';
 
 /** Tapu's per-account counters (stats.perGame.tapu) */
 export type TapuTally = { tiles: number; trapped: number };
@@ -57,8 +57,8 @@ export class TapuGame implements TableGame<Card> {
     rand: RandomInt = secureRandom,
     botIds: string[] = [],
   ) {
-    if (order.length < 2 || order.length > 4) throw new GameError('Tapu needs 2 to 4 players');
-    this.size = Number(gameOpt<number>(config, 'size')) === 8 ? 8 : 7;
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Tapu needs 2 to ${MAX_SEATS} players`);
+    this.size = tapuSizeOf(gameOpt<number>(config, 'size'), order.length);
     this.tiles = new Array<boolean>(this.size * this.size).fill(true);
     this.pieces = tapuStarts(this.size, order.length).slice(0, order.length);
     this.bots = new Set(botIds);

@@ -2,7 +2,7 @@ import { gauss, secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, DartsEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { standingsOf } from '../../standings.js';
-import { dartScore, DARTS_PER_TURN, gameOpt, PARTY_COLORS, type Card, type DartsBullOff, type DartThrow, type DartsView, type GameConfig } from '../../types.js';
+import { dartScore, DARTS_PER_TURN, gameOpt, PARTY_COLORS_8, type Card, type DartsBullOff, type DartThrow, type DartsView, type GameConfig } from '../../types.js';
 
 /** Darts' per-account counters (stats.perGame.darts) */
 export type DartsTally = { t180: number; bulls: number; checkouts: number };
@@ -13,6 +13,10 @@ export const DART_SHAKE = 0;
 export const DARTS_TURN_PAUSE_MS = 1_600;
 /** a bot's pause before each dart (ms: from, plus up to) */
 const BOT_PACE = [1_100, 700] as const;
+/** from this many players a round of turns would drag: a shorter pause between turns and quicker bots */
+export const DARTS_BIG_TABLE = 6;
+export const DARTS_BIG_PAUSE_MS = 1_100;
+const BOT_PACE_BIG = [800, 500] as const;
 
 const emptyStats = (): PlayerStats & { tallies: DartsTally } => ({
   bluffs: 0,
@@ -82,7 +86,7 @@ export class DartsGame implements TableGame<Card> {
     botIds: string[] = [],
     readonly jitter: () => number = Math.random,
   ) {
-    if (order.length < 2 || order.length > PARTY_COLORS.length) throw new GameError('Darts needs 2 to 4 players');
+    if (order.length < 2 || order.length > PARTY_COLORS_8.length) throw new GameError(`Darts needs 2 to ${PARTY_COLORS_8.length} players`);
     this.start = gameOpt<number>(config, 'start') === 501 ? 501 : 301;
     const darts = gameOpt<number>(config, 'darts');
     this.perTurn = darts === 2 || darts === 3 ? darts : 1;
@@ -327,7 +331,13 @@ export class DartsGame implements TableGame<Card> {
   }
 
   private paceBot(): void {
-    this.botPaceMs = BOT_PACE[0] + this.jitter() * BOT_PACE[1];
+    const pace = this.order.length >= DARTS_BIG_TABLE ? BOT_PACE_BIG : BOT_PACE;
+    this.botPaceMs = pace[0] + this.jitter() * pace[1];
+  }
+
+  /** how long a finished turn shows before the next player steps up (ms) */
+  turnPauseMs(): number {
+    return this.order.length >= DARTS_BIG_TABLE ? DARTS_BIG_PAUSE_MS : DARTS_TURN_PAUSE_MS;
   }
 
   private end(): GameEvent[] {

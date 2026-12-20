@@ -4,7 +4,7 @@ import type { GameEvent } from '../../tableTypes.js';
 import type { AnnounceKind, DartsMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
-import { DARTS_TURN_PAUSE_MS, DartsGame, type DartsTally } from './game.js';
+import { DartsGame, type DartsTally } from './game.js';
 
 /** a game:move payload's Darts part: { type: 'throw', x, y } in board units (scoring radius 1); a bull-off dart too */
 export function parseDartsMove(raw: unknown): DartsMoveInput {
@@ -69,7 +69,7 @@ export const dartsModule: GameModule<DartsGame> = {
   auto(g) {
     const id = g.turnId;
     if (g.over || !id) return null;
-    if (g.turnDone) return { delayMs: DARTS_TURN_PAUSE_MS, run: () => g.nextTurn() };
+    if (g.turnDone) return { delayMs: g.turnPauseMs(), run: () => g.nextTurn() };
     if (!g.bots.has(id)) return null;
     return {
       delayMs: g.botPaceMs,

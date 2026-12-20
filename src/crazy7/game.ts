@@ -1,8 +1,8 @@
-import { buildDeck, secureRandom, shuffle, type RandomInt } from '../cards.js';
+import { buildDeck, secureRandom, shuffle, TWO_DECKS_FROM, type RandomInt } from '../cards.js';
 import { lastPlaced, standingsOf } from '../standings.js';
 import { GameError } from '../game.js';
 import type { BetResult, GameEvent, PlayerStats, TableGame } from '../models.js';
-import { CRAZY7_MAX_PICKS, handValue, RANKS, SEVEN_PENALTY, TWO_PENALTY, type Card, type Crazy7Move, type GameConfig, type Suit } from '../types.js';
+import { CRAZY7_MAX_PICKS, handValue, MAX_SEATS, RANKS, SEVEN_PENALTY, TWO_PENALTY, type Card, type Crazy7Move, type GameConfig, type Suit } from '../types.js';
 
 /** everything needed to copy a game; bots simulate from copies */
 export interface Crazy7State {
@@ -107,14 +107,16 @@ export class Crazy7Game implements TableGame {
     /** live games stop after every automatic step, so the room can play them at a pace people can follow */
     readonly stepwise = false,
   ) {
-    if (order.length < 2 || order.length > 5) throw new GameError('Need 2 to 5 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Need 2 to ${MAX_SEATS} players`);
+    // 6 or more players: two decks, whatever the setting (the view and the bots read this config)
+    if (order.length >= TWO_DECKS_FROM && config.decks !== 2) this.config = { ...config, decks: 2 };
     for (const id of order) {
       this.hands.set(id, []);
       this.stats.set(id, emptyStats());
     }
     if (!deal) return;
     const size = config.handSize === 5 ? 5 : 7;
-    this.deck = shuffle(buildDeck(config.decks), rand);
+    this.deck = shuffle(buildDeck(this.config.decks), rand);
     for (let i = 0; i < size; i++) for (const id of order) this.hand(id).push(this.deck.pop()!);
     for (const id of order) bySuit(this.hand(id));
     // a 7 never starts the pile, so nobody is punished before anyone has played (nor a power card)

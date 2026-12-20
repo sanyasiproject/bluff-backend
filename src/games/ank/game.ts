@@ -2,7 +2,7 @@ import { GameError } from '../../errors.js';
 import { secureRandom, type RandomInt } from '../../rand.js';
 import type { AnkEvent, BetResult, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
-  ANK_COUNT, ANK_FIRST_BONUS, ANK_LARGE, ANK_ROUNDS, ANK_SMALL, ANK_TARGET_MAX, ANK_TARGET_MIN, ankPoints, ankRun, gameOpt,
+  ANK_COUNT, ANK_FIRST_BONUS, ANK_LARGE, ANK_ROUNDS, ANK_SMALL, ANK_TARGET_MAX, ANK_TARGET_MIN, ankPoints, ankRun, gameOpt, MAX_SEATS,
   type AnkAnswer, type AnkError, type AnkReveal, type AnkStep, type AnkView, type BotLevel, type Card, type GameConfig,
 } from '../../types.js';
 import { botAnswer } from './brain.js';
@@ -86,7 +86,7 @@ export class AnkGame implements TableGame<Card> {
     readonly jitter: () => number = Math.random,
     readonly now: () => number = Date.now,
   ) {
-    if (order.length < 2 || order.length > 5) throw new GameError('Ank Nishana needs 2 to 5 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Ank Nishana needs 2 to ${MAX_SEATS} players`);
     this.bots = new Set(botIds);
     const t = Number(gameOpt<number>(config, 'time'));
     this.roundMs = ((ANK_TIMES as readonly number[]).includes(t) ? t : 60) * 1000;

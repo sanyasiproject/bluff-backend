@@ -4019,7 +4019,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'rounds', label: 'Rounds', default: 8, choices: [{ value: 6, label: '6' }, { value: 8, label: '8' }, { value: 10, label: '10' }] },
       { id: 'mirrors', label: 'Mirrors', default: 'normal', choices: [{ value: 'few', label: 'Fewer', hint: 'Straighter beams' }, { value: 'normal', label: 'Normal' }, { value: 'many', label: 'More', hint: 'Wild bounces' }] },
     ] },
-  { kind: 'khazana', name: 'Khazana Khoj', emoji: '💰', tagline: 'Everyone holds one secret tip. Read theirs, dig first', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#e65100', '#2e7d32'],
+  { kind: 'khazana', name: 'Khazana Khoj', emoji: '💰', tagline: 'Everyone holds one secret tip. Read theirs, dig first', category: 'mind', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#e65100', '#2e7d32'],
     options: [
       { id: 'helper', label: 'Helper', default: true, choices: [{ value: true, label: 'On', hint: 'Shows the cells still possible for you' }, { value: false, label: 'Off', hint: 'Work it all out yourself' }] },
       { id: 'tips', label: 'Tips', default: 'normal', choices: [{ value: 'normal', label: 'Normal' }, { value: 'hard', label: 'Hard', hint: 'Tips can also say where it is not' }] },
@@ -4082,7 +4082,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'time', label: 'Time', default: 5, when: { id: 'mode', value: 'timed' }, choices: [{ value: 5, label: '5 min' }, { value: 10, label: '10 min' }] },
       { id: 'joda', label: 'Joda', default: false, choices: [{ value: false, label: 'Off', hint: 'Two gotis on one square can still be cut' }, { value: true, label: 'On', hint: "Two of one colour on a square can't be cut" }] },
     ] },
-  { kind: 'sikka', name: 'Sikka Line', emoji: '🪙', tagline: 'Drop coins, line them up before anyone else', category: 'board', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#ffb300', '#1565c0'],
+  { kind: 'sikka', name: 'Sikka Line', emoji: '🪙', tagline: 'Drop coins, line them up before anyone else', category: 'board', minPlayers: 2, maxPlayers: 8, teams: true, bots: true, isNew: true, colors: ['#ffb300', '#1565c0'],
     options: [
       { id: 'line', label: 'Line', default: 4, choices: [{ value: 4, label: '4 in a row' }, { value: 5, label: '5 in a row', hint: 'Bigger board, longer game' }] },
       { id: 'board', label: 'Board', default: 'auto', choices: [{ value: 'auto', label: 'Auto', hint: 'Sized for the players and the line' }, { value: 'big', label: 'Bigger', hint: 'One size up' }] },
@@ -4107,7 +4107,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'preview', label: 'Tilt preview', default: true, choices: [{ value: true, label: 'On', hint: 'Ghost marbles and gift warning' }, { value: false, label: 'Off', hint: 'See the roll in your head' }] },
       { id: 'glow', label: 'Khatra glow', default: true, choices: [{ value: true, label: 'On', hint: 'Marbles one tilt from locking glow' }, { value: false, label: 'Off' }] },
     ] },
-  { kind: 'bingo', name: 'Bingo', emoji: '🔢', tagline: 'Fill your grid, call numbers, light up B-I-N-G-O', category: 'board', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, isNew: true, colors: ['#ec407a', '#5e35b1'],
+  { kind: 'bingo', name: 'Bingo', emoji: '🔢', tagline: 'Fill your grid, call numbers, light up B-I-N-G-O', category: 'board', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#ec407a', '#5e35b1'],
     options: [
       { id: 'setup', label: 'Setup time', default: 60, choices: [{ value: 30, label: '30 s' }, { value: 60, label: '60 s' }, { value: 90, label: '90 s' }] },
     ] },
@@ -4117,16 +4117,16 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       { id: 'doubleMill', label: 'Two lines at once', default: 1, choices: [{ value: 1, label: 'Take 1' }, { value: 2, label: 'Take 2', hint: 'Two lines in one move take two gotis' }] },
     ] },
   { kind: 'rasta', name: 'Rasta Rok', emoji: '🧱', tagline: 'Race to the far side, slow rivals with walls', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#8d6e63', '#26a69a'], options: [] },
-  { kind: 'ank', name: 'Ank Nishana', emoji: '🧮', tagline: 'Same six numbers for all. Hit the target', category: 'party', minPlayers: 2, maxPlayers: 5, teams: false, realtime: true, bots: true, isNew: true, colors: ['#00897b', '#f9a825'],
+  { kind: 'ank', name: 'Ank Nishana', emoji: '🧮', tagline: 'Same six numbers for all. Hit the target', category: 'party', minPlayers: 2, maxPlayers: 8, teams: false, realtime: true, bots: true, isNew: true, colors: ['#00897b', '#f9a825'],
     options: [
       { id: 'time', label: 'Round', default: 60, choices: [{ value: 45, label: '45 s' }, { value: 60, label: '60 s' }, { value: 90, label: '90 s' }] },
       { id: 'large', label: 'Big numbers', default: 'mix', choices: [{ value: 'mix', label: 'Mix', hint: '1 or 2 big numbers each round' }, { value: 1, label: '1 big' }, { value: 2, label: '2 big' }] },
     ] },
-  { kind: 'tapu', name: 'Tapu', emoji: '🏝️', tagline: 'Step, sink a tile, be the last one who can move', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#29b6f6', '#2e7d32'],
+  { kind: 'tapu', name: 'Tapu', emoji: '🏝️', tagline: 'Step, sink a tile, be the last one who can move', category: 'board', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#29b6f6', '#2e7d32'],
     options: [
       { id: 'size', label: 'Island', default: 7, choices: [{ value: 7, label: '7 × 7' }, { value: 8, label: '8 × 8', hint: 'More tiles, longer game' }] },
     ] },
-  { kind: 'snakes', name: 'Saanp Seedhi', emoji: '🐍', tagline: 'Climb the ladders, dodge the snakes', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#43a047', '#f9a825'],
+  { kind: 'snakes', name: 'Saanp Seedhi', emoji: '🐍', tagline: 'Climb the ladders, dodge the snakes', category: 'board', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#43a047', '#f9a825'],
     options: [
       { id: 'exact', label: 'Finish', default: true, choices: [{ value: true, label: 'Exact roll', hint: 'Land on 100 exactly or bounce back' }, { value: false, label: 'Any roll', hint: 'Reach 100 or more' }] },
       { id: 'six', label: 'Start', default: true, choices: [{ value: true, label: 'Need a 6', hint: 'Roll a 6 to step onto the board' }, { value: false, label: 'Go straight', hint: 'Start moving from the first roll' }] },
@@ -4148,7 +4148,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
     ] },
   { kind: 'fruit', name: 'Fruit Slice Duel', emoji: '🍉', tagline: 'Fastest sword takes the fruit. Never cut the magnet!', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ff5252', '#00c853'],
     options: [{ id: 'rounds', label: 'Rounds', default: 15, choices: [{ value: 15, label: '15 items' }, { value: 25, label: '25 items' }] }] },
-  { kind: 'darts', name: 'Darts', emoji: '🎯', tagline: 'Count down from 301, land exactly on zero', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#263238', '#d32f2f'],
+  { kind: 'darts', name: 'Darts', emoji: '🎯', tagline: 'Count down from 301, land exactly on zero', category: 'arcade', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#263238', '#d32f2f'],
     options: [
       { id: 'start', label: 'Start at', default: 301, choices: [{ value: 301, label: '301' }, { value: 501, label: '501' }] },
       { id: 'darts', label: 'Darts a turn', default: 1, choices: [
@@ -4157,10 +4157,10 @@ export const GAME_CATALOG: readonly GameInfo[] = [
         { value: 3, label: '3', hint: 'Classic: three darts a turn' },
       ] },
     ] },
-  { kind: 'colorwar', name: 'Colour Wars', emoji: '🎨', tagline: 'Grow dots, burst and take over the board', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#00b0ff', '#ff4081'],
+  { kind: 'colorwar', name: 'Colour Wars', emoji: '🎨', tagline: 'Grow dots, burst and take over the board', category: 'board', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#00b0ff', '#ff4081'],
     options: [{ id: 'size', label: 'Board', default: 8, choices: [{ value: 5, label: '5 × 5' }, { value: 7, label: '7 × 7' }, { value: 8, label: '8 × 8' }, { value: 10, label: '10 × 10' }] }] },
-  { kind: 'dots', name: 'Dots and Boxes', emoji: '⬛', tagline: 'Draw lines, close boxes, steal the board', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#3949ab', '#26c6da'],
-    options: [{ id: 'size', label: 'Board', default: 8, choices: [{ value: 4, label: '4 × 4' }, { value: 5, label: '5 × 5' }, { value: 6, label: '6 × 6' }, { value: 8, label: '8 × 8' }, { value: 10, label: '10 × 10' }] }] },
+  { kind: 'dots', name: 'Dots and Boxes', emoji: '⬛', tagline: 'Draw lines, close boxes, steal the board', category: 'board', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#3949ab', '#26c6da'],
+    options: [{ id: 'size', label: 'Board', default: 8, choices: [{ value: 4, label: '4 × 4', hint: '6 × 6 with 6 or more players' }, { value: 5, label: '5 × 5', hint: '6 × 6 with 6 or more players' }, { value: 6, label: '6 × 6' }, { value: 8, label: '8 × 8' }, { value: 10, label: '10 × 10' }] }] },
   { kind: 'carrom', name: 'Carrom', emoji: '⚪', tagline: 'Flick the striker, pocket your coins, cover the queen', category: 'board', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#d7b27a', '#7b2d1a'],
     options: [
       { id: 'mode', label: 'Mode', default: 'classic', choices: [
@@ -4172,30 +4172,83 @@ export const GAME_CATALOG: readonly GameInfo[] = [
         { value: 'full', label: 'Full', hint: 'Classic: first to 25. Points: 3 boards' },
       ] },
     ] },
-  { kind: 'seabattle', name: 'Sea Battle', emoji: '🚢', tagline: 'Hide your fleet, hunt everyone else’s', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#0277bd', '#1a237e'],
+  { kind: 'seabattle', name: 'Sea Battle', emoji: '🚢', tagline: 'Hide your fleet, hunt everyone else’s', category: 'board', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#0277bd', '#1a237e'],
     options: [{ id: 'powers', label: 'Powers', default: 'on', choices: [
       { value: 'on', label: 'On', hint: 'Sink a ship to earn Radar, Salvo or Torpedo' },
       { value: 'off', label: 'Off', hint: 'Plain shots only' },
     ] }] },
-  { kind: 'bomb', name: 'Bomb Pass', emoji: '💣', tagline: 'Solve it fast, pass the bomb before it blows', category: 'arcade', minPlayers: 2, maxPlayers: 4, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ff6d00', '#3e2723'],
+  { kind: 'bomb', name: 'Bomb Pass', emoji: '💣', tagline: 'Solve it fast, pass the bomb before it blows', category: 'arcade', minPlayers: 2, maxPlayers: 8, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ff6d00', '#3e2723'],
     options: [
       { id: 'hearts', label: 'Hearts', default: 3, choices: [{ value: 2, label: '2 hearts' }, { value: 3, label: '3 hearts' }] },
       { id: 'speed', label: 'Fuse', default: 'normal', choices: [{ value: 'normal', label: 'Normal', hint: '12 to 30 seconds' }, { value: 'fast', label: 'Fast', hint: '8 to 20 seconds' }] },
     ] },
-  { kind: 'gomoku', name: 'Five in a Row', emoji: '⚫', tagline: 'Line up five stones before anyone else', category: 'board', minPlayers: 2, maxPlayers: 4, teams: false, bots: true, isNew: true, colors: ['#c58b4a', '#3e2723'], options: [] },
+  { kind: 'gomoku', name: 'Five in a Row', emoji: '⚫', tagline: 'Line up five stones before anyone else', category: 'board', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, isNew: true, colors: ['#c58b4a', '#3e2723'], options: [] },
   { kind: 'uttt', name: 'Ultimate Tic-Tac-Toe', emoji: '❌', tagline: 'Nine boards in one. Every move sends your rival', category: 'board', minPlayers: 2, maxPlayers: 2, teams: false, bots: true, isNew: true, colors: ['#26a69a', '#283593'], options: [] },
-  { kind: 'wordhunt', name: 'Word Grid Hunt', emoji: '🔤', tagline: 'Trace words in the letter grid, all at once', category: 'party', minPlayers: 2, maxPlayers: 4, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ffb300', '#6d4c41'],
+  { kind: 'wordhunt', name: 'Word Grid Hunt', emoji: '🔤', tagline: 'Trace words in the letter grid, all at once', category: 'party', minPlayers: 2, maxPlayers: 8, teams: false, realtime: true, bots: true, isNew: true, colors: ['#ffb300', '#6d4c41'],
     options: [
       { id: 'grid', label: 'Grid', default: 4, choices: [{ value: 4, label: '4 × 4', hint: 'Words of 3+ letters' }, { value: 5, label: '5 × 5', hint: 'Words of 4+ letters' }] },
       { id: 'time', label: 'Round', default: 120, choices: [{ value: 90, label: '1.5 min' }, { value: 120, label: '2 min' }, { value: 180, label: '3 min' }] },
     ] },
   CHESS_CATALOG,
-  { kind: 'bluff', name: 'Bluff', emoji: '🃏', tagline: 'Lie with a straight face, catch the liars', category: 'cards', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, colors: ['#2e7d32', '#004d40'], options: [] },
-  { kind: 'crazy7', name: 'Crazy 7', emoji: '7️⃣', tagline: 'Match suit or number, 7s make them pick', category: 'cards', minPlayers: 2, maxPlayers: 5, teams: false, bots: true, colors: ['#6a1b9a', '#283593'], options: [] },
-  { kind: 'rang', name: 'Rang', emoji: '🌈', tagline: 'Colour cards, wilds and +4s', category: 'cards', minPlayers: 2, maxPlayers: 5, teams: true, bots: true, colors: ['#e53935', '#1e88e5'], options: [] },
+  { kind: 'bluff', name: 'Bluff', emoji: '🃏', tagline: 'Lie with a straight face, catch the liars', category: 'cards', minPlayers: 2, maxPlayers: 8, teams: true, bots: true, colors: ['#2e7d32', '#004d40'], options: [] },
+  { kind: 'crazy7', name: 'Crazy 7', emoji: '7️⃣', tagline: 'Match suit or number, 7s make them pick', category: 'cards', minPlayers: 2, maxPlayers: 8, teams: false, bots: true, colors: ['#6a1b9a', '#283593'], options: [] },
+  { kind: 'rang', name: 'Rang', emoji: '🌈', tagline: 'Colour cards, wilds and +4s', category: 'cards', minPlayers: 2, maxPlayers: 8, teams: true, bots: true, colors: ['#e53935', '#1e88e5'], options: [] },
 ];
 
 export const gameInfo = (k: GameKind | undefined | null): GameInfo => GAME_CATALOG.find((g) => g.kind === (k ?? 'bluff')) ?? GAME_CATALOG.find((g) => g.kind === 'bluff')!;
+
+// ─── Seats at a table: casual rooms up to 8, strict tables up to 5 ──────────────────────
+
+/** most game seats at a casual online table (a game whose catalog allows that many) */
+export const MAX_SEATS = 8;
+/** most game seats at a ranked table, a cup match, a Pair up table (sides) and one-phone play */
+export const MAX_SEATS_STRICT = 5;
+
+/** what can lower a table's seats below the game's own maxPlayers; ranked and teams are the raw config switches */
+export interface SeatRules {
+  /** Ranked on (counts for Bluff only) */
+  ranked?: boolean;
+  /** 2v2 on (counts for games with teams) */
+  teams?: boolean;
+  /** Pair up on (counts for turn-based games, not with 2v2 or ranked) */
+  pairs?: boolean;
+  /** a cup match room */
+  cup?: boolean;
+  /** one-phone play (offline) */
+  offline?: boolean;
+}
+
+/** the switches a room's config sets; cup: the room is a cup match */
+export const seatRulesOf = (config: Pick<GameConfig, 'ranked' | 'teams' | 'pairs'>, cup = false): SeatRules => ({ ranked: !!config.ranked, teams: !!config.teams, pairs: !!config.pairs, cup });
+
+/** whether Pair up really shares seats under these rules (turn-based games, not with 2v2 or ranked) */
+export function seatPairsOn(game: GameKind | undefined | null, rules: SeatRules = {}): boolean {
+  const info = gameInfo(game);
+  const teams = !!rules.teams && info.teams;
+  const ranked = !!rules.ranked && (game ?? 'bluff') === 'bluff';
+  return !!rules.pairs && !rules.offline && pairsAllowed(info) && !teams && !ranked;
+}
+
+/** whether the table is strict about seats: ranked Bluff, a cup match, Pair up or one-phone play seat at most MAX_SEATS_STRICT */
+export function seatStrict(game: GameKind | undefined | null, rules: SeatRules = {}): boolean {
+  return (!!rules.ranked && (game ?? 'bluff') === 'bluff') || !!rules.cup || !!rules.offline || seatPairsOn(game, rules);
+}
+
+/** game seats at a table: 2v2 exactly 4; else the game's maxPlayers, at most MAX_SEATS_STRICT on strict tables and MAX_SEATS otherwise. With Pair up these are sides */
+export function seatLimitOf(game: GameKind | undefined | null, rules: SeatRules = {}): number {
+  const info = gameInfo(game);
+  if (rules.teams && info.teams) return 4;
+  return Math.min(info.maxPlayers, seatStrict(game, rules) ? MAX_SEATS_STRICT : MAX_SEATS);
+}
+
+/** people who can sit at a table: its game seats, two to a seat with Pair up */
+export function seatCapOf(game: GameKind | undefined | null, rules: SeatRules = {}): number {
+  const seats = seatLimitOf(game, rules);
+  return seatPairsOn(game, rules) ? seats * 2 : seats;
+}
+
+/** "2–8 players" / "4 players" for a range of seats */
+export const playersRangeText = (min: number, max: number): string => (min === max ? `${max} players` : `${min}–${max} players`);
 
 /** a registry game's option, or its default when unset or not one of its choices */
 export function gameOpt<T extends string | number | boolean>(config: Pick<GameConfig, 'game' | 'opts'>, id: string): T {
@@ -4616,8 +4669,8 @@ export const SNAKES: Readonly<Record<number, number>> = { 17: 7, 54: 34, 62: 19,
 export const LADDERS: Readonly<Record<number, number>> = { 2: 38, 4: 14, 9: 31, 21: 42, 28: 84, 51: 67, 72: 91, 80: 99 };
 /** squares a bitten player falls back (bite rule) */
 export const SNAKES_BITE_BACK = 5;
-/** player colours in seat order */
-export const SNAKES_COLORS = ['red', 'blue', 'green', 'yellow'] as const;
+/** player colours in seat order (the last 4 for tables of more than 4) */
+export const SNAKES_COLORS = ['red', 'blue', 'green', 'yellow', 'purple', 'orange', 'pink', 'white'] as const;
 export type SnakesColor = (typeof SNAKES_COLORS)[number];
 
 /** [col, row] of a square on the 10×10 board, row 0 at the top (0 = off the board: null) */
@@ -4731,6 +4784,9 @@ export type RmcsMoveInput = { type: 'open' } | { type: 'guess'; target: string }
 /** player colours in seat order (Dots and Boxes, Colour Wars, Fruit, Spikes, Darts) */
 export const PARTY_COLORS = ['#ff5252', '#40c4ff', '#69f0ae', '#ffd740'] as const;
 
+/** seat colours for tables of up to MAX_SEATS: PARTY_COLORS, then purple (the 5-seat games' 5th), orange, pink and white */
+export const PARTY_COLORS_8 = [...PARTY_COLORS, '#c58cff', '#ffab40', '#ff80ab', '#e0e0e0'] as const;
+
 // ─── Darts (301 / 501 countdown) ──────────────────────────────────────────────────────────
 
 /** numbers round the board, clockwise from the top */
@@ -4815,6 +4871,16 @@ export interface DartsView {
 export type DartsMoveInput = { type: 'throw'; x: number; y: number };
 
 // ─── Dots and Boxes ───────────────────────────────────────────────────────────────────────
+
+/** with this many players or more the board is at least DOTS_MANY_SIZE boxes a side */
+export const DOTS_MANY = 6;
+export const DOTS_MANY_SIZE = 6;
+
+/** the board for opts.size (4, 5, 6, 8 or 10; else 5) and the players: 6 or more get at least 6 × 6 */
+export function dotsSizeOf(size: unknown, players: number): number {
+  const picked = [4, 5, 6, 8, 10].includes(Number(size)) ? Number(size) : 5;
+  return players >= DOTS_MANY ? Math.max(DOTS_MANY_SIZE, picked) : picked;
+}
 
 /**
  * a board of size×size boxes has (size+1)×(size+1) dots. Lines are numbered: first the horizontal ones,
@@ -5707,18 +5773,24 @@ export type SeaMoveInput =
 
 // ─── Five in a Row ────────────────────────────────────────────────────────────────────────
 
-/** board size by players: 15 × 15 for 2, 19 × 19 for 3 or 4 */
+/** board size by players: 15 × 15 for 2, 19 × 19 for 3 or more */
 export const gomokuSizeOf = (players: number): number => (players <= 2 ? 15 : 19);
 /** stones in a line that win (more also wins) */
 export const GOMOKU_WIN = 5;
+/** with this many players or more, four in a row wins (seven rivals crowd the board and stop almost every five) */
+export const GOMOKU_MANY = 6;
+/** stones in a line that win for this many players: five, or four from GOMOKU_MANY players */
+export const gomokuWinOf = (players: number): number => (players >= GOMOKU_MANY ? 4 : GOMOKU_WIN);
 /** the centre point, where the first stone must go */
 export const gomokuCentre = (size: number): number => Math.floor(size / 2) * size + Math.floor(size / 2);
 
 export interface GomokuView {
   size: number;
+  /** stones in a line that win: 5, or 4 at a table of GOMOKU_MANY or more (missing: 5) */
+  win?: number;
   /** size × size points, index y * size + x: -1 empty, else the seat (index into seats) whose stone it is */
   cells: number[];
-  /** players in seat order; a seat's stone colour is PARTY_COLORS[seat] */
+  /** players in seat order; a seat's stone colour is PARTY_COLORS_8[seat] */
   seats: string[];
   turnId: string | null;
   /** stones on the board */
@@ -6264,11 +6336,14 @@ export interface CoinAlertsReport {
 // ─── Sikka Line ───────────────────────────────────────────────────────────────────────────
 
 /** board sizes, smallest first: [cols, rows] */
-export const SIKKA_SIZES: readonly (readonly [number, number])[] = [[7, 6], [9, 7], [10, 8], [11, 9], [12, 10]];
+export const SIKKA_SIZES: readonly (readonly [number, number])[] = [[7, 6], [9, 7], [10, 8], [11, 9], [12, 10], [13, 11], [14, 12]];
+
+/** size steps by players: 2–4 one each, 5 one more, 6 to 8 share the next (more rivals block more, so a full board ranks them) */
+const sikkaPlayerStep = (players: number): number => (players <= 4 ? Math.max(0, players - 2) : players === 5 ? 3 : 4);
 
 /** the board for the players, the line (opts.line), Jodi (2v2: the 2-player size) and Bigger (opts.board 'big': one size up) */
 export function sikkaSizeOf(players: number, line: number, jodi: boolean, big: boolean): { cols: number; rows: number } {
-  const step = (line >= 5 ? 1 : 0) + (jodi ? 0 : Math.max(0, Math.min(4, players) - 2)) + (big ? 1 : 0);
+  const step = (line >= 5 ? 1 : 0) + (jodi ? 0 : sikkaPlayerStep(players)) + (big ? 1 : 0);
   const [cols, rows] = SIKKA_SIZES[Math.min(SIKKA_SIZES.length - 1, step)];
   return { cols, rows };
 }
@@ -6284,7 +6359,7 @@ export interface SikkaView {
   rows: number;
   /** coins in a row that win (opts.line), lines longer than that win too */
   line: number;
-  /** rows × cols, index row * cols + col (row 0 at the top): -1 empty, else the colour (index into PARTY_COLORS) */
+  /** rows × cols, index row * cols + col (row 0 at the top): -1 empty, else the colour (index into PARTY_COLORS_8) */
   cells: number[];
   /** players in seat order (Jodi: slot order A1, B1, A2, B2) */
   seats: string[];
@@ -7012,13 +7087,27 @@ export type AnkMoveInput = { type: 'submit'; round: number; steps: AnkStep[]; an
 
 // ─── Tapu (last island) ───────────────────────────────────────────────────────────────────
 
+/** with this many players or more the island grows by TAPU_MANY_GROW tiles a side */
+export const TAPU_MANY = 6;
+export const TAPU_MANY_GROW = 2;
+
+/** the island for opts.size (7 or 8) and the players: 6 or more get a bigger one */
+export function tapuSizeOf(size: unknown, players: number): number {
+  const picked = Number(size) === 8 ? 8 : 7;
+  return players >= TAPU_MANY ? picked + TAPU_MANY_GROW : picked;
+}
+
 /** start cells by board size and players (index row * size + col): 2 the middles of the top and bottom rows, 3 two top corners and the bottom middle, 4 the corners clockwise from the top-left */
 export function tapuStarts(size: number, players: number): number[] {
   const e = size - 1;
   const at = (r: number, c: number) => r * size + c;
   if (players <= 2) return [at(0, Math.floor(e / 2)), at(e, Math.ceil(e / 2))];
   if (players === 3) return [at(0, 0), at(0, e), at(e, Math.floor(size / 2))];
-  return [at(0, 0), at(0, e), at(e, e), at(e, 0)];
+  if (players <= 4) return [at(0, 0), at(0, e), at(e, e), at(e, 0)];
+  // 5 to 8: spread round a ring one tile in from the edge (its corners and middles clockwise from the top-left, a quarter turn apart)
+  const m = Math.floor(e / 2);
+  const ring = [at(1, 1), at(1, m), at(1, e - 1), at(m, e - 1), at(e - 1, e - 1), at(e - 1, e - m), at(e - 1, 1), at(e - m, 1)];
+  return Array.from({ length: players }, (_, k) => ring[Math.floor((k * ring.length) / players)]);
 }
 
 /** where a piece at `at` may step: any of the 8 cells around it that still has a tile and no piece; pieces -1 are off the board */
@@ -7046,7 +7135,7 @@ export interface TapuView {
   size: number;
   /** size × size, index row * size + col: true while the tile is there */
   tiles: boolean[];
-  /** players in seat order; seat i plays PARTY_COLORS[i] */
+  /** players in seat order; seat i plays PARTY_COLORS_8[i] */
   seats: string[];
   /** each seat's piece cell; -1 once out (its tile stays) */
   pieces: number[];

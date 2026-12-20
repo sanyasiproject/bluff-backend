@@ -1,6 +1,8 @@
 import { SEA_SIZE, type BotLevel, type SeaMoveInput, type SeaView } from '../../types.js';
 
 const N = SEA_SIZE;
+/** from this many fleets the bots spread their fire (the game's SEA_BIG_TABLE) */
+const SEA_BIG_FLEETS = 6;
 
 /** what a bot knows of one sea: 0 unknown, 1 water (missed, or known empty), 2 hit on a ship still afloat, 3 sunk */
 function knowledge(v: SeaView, target: string, level: BotLevel): number[] {
@@ -99,11 +101,17 @@ export function decide(v: SeaView, me: string, level: BotLevel, rand: () => numb
   const foes = Object.keys(v.seas).filter((id) => id !== me && v.seas[id].afloat.length > 0 && !(id in v.places));
   const left = (id: string) => v.seas[id].afloat.reduce((s, l) => s + l, 0) - v.seas[id].shots.filter((s) => s === 2).length;
   const hunting = foes.filter((id) => v.seas[id].shots.some((s) => s === 2));
+  // 6 to 8 fleets: Hard and Expert spread their fire, so six or seven bots never all pile onto the first seat with a hit
+  const big = Object.keys(v.seas).length >= SEA_BIG_FLEETS;
   let target: string;
-  if (level !== 'normal' && hunting.length > 0) target = hunting[0];
+  if (level !== 'normal' && hunting.length > 0) target = big ? hunting[Math.floor(rand() * hunting.length)] : hunting[0];
   else if (level === 'normal' && hunting.length > 0 && rand() < 0.6) target = hunting[Math.floor(rand() * hunting.length)];
   else if (level === 'normal') target = foes[Math.floor(rand() * foes.length)];
-  else target = foes.reduce((a, b) => (left(b) < left(a) ? b : a));
+  else if (big) {
+    // one of the three weakest fleets
+    const weak = [...foes].sort((a, b) => left(a) - left(b)).slice(0, 3);
+    target = weak[Math.floor(rand() * weak.length)];
+  } else target = foes.reduce((a, b) => (left(b) < left(a) ? b : a));
   const k = knowledge(v, target, level);
   const afloat = v.seas[target].afloat;
   const held = v.held[me] ?? [];

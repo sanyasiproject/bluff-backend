@@ -5,6 +5,7 @@ import {
   gameOpt,
   KHAZANA_DRIVE,
   KHAZANA_REACH,
+  MAX_SEATS,
   type Card,
   type GameConfig,
   type KhazanaMark,
@@ -87,7 +88,7 @@ export class KhazanaGame implements TableGame<Card> {
     rand: RandomInt = secureRandom,
     botIds: string[] = [],
   ) {
-    if (order.length < 2 || order.length > 4) throw new GameError('Khazana Khoj needs 2 to 4 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Khazana Khoj needs 2 to ${MAX_SEATS} players`);
     this.helper = gameOpt<boolean>(config, 'helper') !== false;
     this.hard = gameOpt<string>(config, 'tips') === 'hard';
     this.bots = new Set(botIds);

@@ -94,10 +94,11 @@ Everything else has a built-in default: database `bluff`; collections `users`, `
 
 ## Crazy 7 (second game)
 
-The host picks the game in the lobby (`config.game`: `bluff`, the default, or `crazy7`). Rooms, seats (2–5), watchers, bots, stakes,
+The host picks the game in the lobby (`config.game`: `bluff`, the default, or `crazy7`). Rooms, seats (2–8 in casual rooms, ranked Bluff 2–5), watchers, bots, stakes,
 XP, the daily ladder, kicks, leaving and Stop game work the same for both.
 
 - 5 or 7 cards each (`handSize`), 1 or 2 decks; the rest is the face-down deck and its top card starts the pile (never a 7).
+- 6 to 8 players always play with 2 decks (`TWO_DECKS_FROM` in `src/cards.ts`): the game's own `config.decks` says 2, which the view, bots and saved game read; the room's setting stays. Bluff does the same.
 - On your turn play ONE card of the top card's suit or number. With no matching card the server picks one for you; after that you
   may pick more, up to `maxPicks` (1–7) in the turn. Pass only stops picking early: it needs at least one pick and more picks still
   allowed, so a 1-pick room has no Pass, and at the limit a card that fits must be played. Reaching the limit with nothing to play
@@ -116,7 +117,7 @@ XP, the daily ladder, kicks, leaving and Stop game work the same for both.
 
 ### Rang (third game, `config.game: 'rang'`, `src/rang/`)
 
-Our own colour-card game: 108 cards (`RangCard`: 4 colours × 0, two each of 1–9, Skip, Reverse, +2; 4 Wild, 4 Wild +4), 7 each, a number card starts the pile. Same rooms, seats, bots, coins, turn timer and tools as Crazy 7; the room holds `room.rang` (`RangGame`, stepwise like Crazy 7 with `RangAuto` for automatic steps) and the view `RoomView.rang` (`RangView`, my hand in `rang.hand`; `RoomView.hand` stays empty).
+Our own colour-card game: 108 cards (`RangCard`: 4 colours × 0, two each of 1–9, Skip, Reverse, +2; 4 Wild, 4 Wild +4), 7 each, a number card starts the pile. 6 to 8 players get a second deck (`rangDecksFor`, `buildRangDeck(2)`: 216 cards, its copies numbered on); the game's `config.decks` says the decks dealt (1 up to 5 players). Same rooms, seats, bots, coins, turn timer and tools as Crazy 7; the room holds `room.rang` (`RangGame`, stepwise like Crazy 7 with `RangAuto` for automatic steps) and the view `RoomView.rang` (`RangView`, my hand in `rang.hand`; `RoomView.hand` stays empty).
 - Match the colour in play (`RangGame.color`, set by a wild) or the value. Skip, Reverse (`dir`; a skip with 2 players), +2 and +4 as usual; a penalty means pick and lose the turn.
 - `rangPicks` (1–`RANG_MAX_PICKS`, default 1): keep picking until a card fits, up to the limit; Pass after a pick, like Crazy 7.
 - `rangStack` (default on): +2 answers +2, +4 answers either; the total grows. `rangChallenge` (default on): the player hit by a single +4 may challenge (`rang:challenge`): if its player held the colour in play they pick 4 and the challenger plays on, else the challenger picks 6. `rangSwap` (default off): a 7 swaps hands with a chosen player (`targetId`), a 0 passes every hand on; not on a last card.

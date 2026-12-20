@@ -67,7 +67,7 @@ export class SnakesGame implements TableGame<Card> {
     botIds: string[] = [],
     private readonly jitter: () => number = Math.random,
   ) {
-    if (order.length < 2 || order.length > SNAKES_COLORS.length) throw new GameError('Saanp Seedhi needs 2 to 4 players');
+    if (order.length < 2 || order.length > SNAKES_COLORS.length) throw new GameError(`Saanp Seedhi needs 2 to ${SNAKES_COLORS.length} players`);
     this.rules = {
       exact: gameOpt<boolean>(config, 'exact'),
       six: gameOpt<boolean>(config, 'six'),

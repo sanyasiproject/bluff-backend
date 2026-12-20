@@ -21,7 +21,8 @@ describe.each([
     expect(isPlugged(kind)).toBe(true);
     const info = gameInfo(kind);
     expect(info.name).toBe(title);
-    expect([info.minPlayers, info.maxPlayers]).toEqual([2, 4]);
+    // Bomb Pass and Sea Battle seat up to 8 in casual rooms
+    expect([info.minPlayers, info.maxPlayers]).toEqual([2, kind === 'carrom' ? 4 : 8]);
     expect(info.category).toBe(kind === 'bomb' ? 'arcade' : 'board');
     expect(speaksQuickChat(kind)).toBe(true);
     expect(chatSetOf(kind).voice).toHaveLength(chatSetOf(kind).messages.length);

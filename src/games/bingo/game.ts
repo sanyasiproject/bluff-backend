@@ -2,7 +2,7 @@ import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, BingoEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import {
-  BINGO_CALL_SEC, BINGO_GOAL, BINGO_MAX, bingoDoneLines, bingoFill, bingoFull, bingoPartialOk, gameOpt,
+  BINGO_CALL_SEC, BINGO_GOAL, BINGO_MAX, bingoDoneLines, bingoFill, bingoFull, bingoPartialOk, gameOpt, MAX_SEATS,
   type BingoView, type Card, type GameConfig,
 } from '../../types.js';
 
@@ -64,7 +64,7 @@ export class BingoGame implements TableGame<Card> {
     botIds: string[] = [],
     readonly now: () => number = Date.now,
   ) {
-    if (order.length < 2 || order.length > 5) throw new GameError('Bingo needs 2 to 5 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Bingo needs 2 to ${MAX_SEATS} players`);
     const setup = Number(gameOpt<number>(config, 'setup'));
     this.setupSec = setup === 30 || setup === 90 ? setup : 60;
     this.callSec = config.turnTimer && Number(config.turnSec) > 0 ? Number(config.turnSec) : BINGO_CALL_SEC;

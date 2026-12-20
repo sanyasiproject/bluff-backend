@@ -125,4 +125,14 @@ describe('Khazana Khoj over sockets', () => {
     expect(Object.keys(v.tips ?? {})).toHaveLength(4);
     expect(me.notes.some((n) => n.kind === 'over')).toBe(true);
   }, 120_000);
+
+  it('a casual table of 8: a person and 7 bots', async () => {
+    const { me, first, v } = await playGame(7, { opts: { helper: true } });
+    expect(Object.keys(first.jeeps)).toHaveLength(8);
+    expect(first.seats).toHaveLength(8);
+    expect(v.over).toBe(true);
+    expect(Object.keys(v.tips ?? {})).toHaveLength(8);
+    if (v.winner) expect(Object.values(v.places).filter((p) => p === 1)).toHaveLength(1);
+    expect(me.notes.some((n) => n.kind === 'over')).toBe(true);
+  }, 120_000);
 });

@@ -35,7 +35,11 @@ import {
   rangHandPoints,
   gameInfo,
   isPlugged,
+  MAX_SEATS_STRICT,
   pairsAllowed,
+  seatCapOf,
+  seatLimitOf,
+  seatRulesOf,
   type GameConfig,
   type Phase,
   type PlayerPlays,
@@ -67,7 +71,8 @@ export function botStakeText(config: GameConfig): string {
   return cap > 0 ? `With ${level} bots the stake can be up to ${cap.toLocaleString('en-IN')}` : `${level} bots play only free games`;
 }
 
-export const MAX_PLAYERS = 5;
+/** seats at a strict table (ranked, cup, Pair up sides); casual rooms follow seatLimitOf in types.ts, up to MAX_SEATS */
+export const MAX_PLAYERS = MAX_SEATS_STRICT;
 /** seated players plus watchers */
 export const MAX_MEMBERS = 12;
 const MAX_ROOMS = 200;
@@ -206,7 +211,7 @@ export class Room {
 
   /** seats in this room's game: the room's limit, or fewer for a game made for fewer players */
   get seatLimit(): number {
-    return Math.min(MAX_PLAYERS, gameInfo(this.config.game).maxPlayers);
+    return seatLimitOf(this.config.game, seatRulesOf(this.config, !!this.cupMatch));
   }
 
   /** still playing the running game: holding cards, or (registry games) still racing */
@@ -249,8 +254,8 @@ export class Room {
 
   /** people who can sit at once: the game's seats, two to a seat with shared seats */
   private seatCapFor(config: GameConfig): number {
-    const seats = Math.min(MAX_PLAYERS, gameInfo(config.game).maxPlayers);
-    return this.pairsOnFor(config) ? seats * 2 : seats;
+    // casual rooms up to 8 seats; ranked, cup and Pair up tables up to 5; 2v2 exactly 4 (seatLimitOf in types.ts)
+    return seatCapOf(config.game, seatRulesOf(config, !!this.cupMatch));
   }
 
   get seatCap(): number {
@@ -666,7 +671,9 @@ export class Room {
     const info = gameInfo(config.game);
     const cap = this.seatCapFor(config);
     if (this.players().length > cap) {
-      throw new GameError(`${info.name} is for ${info.minPlayers} to ${info.maxPlayers} players. Move ${this.players().length - cap} to watching first`);
+      const limit = seatLimitOf(config.game, seatRulesOf(config));
+      const why = config.teams && info.teams ? 'Teams need exactly 4 players' : config.ranked && (config.game ?? 'bluff') === 'bluff' ? `Ranked tables are for ${info.minPlayers} to ${limit} players` : `${info.name} is for ${info.minPlayers} to ${limit} players`;
+      throw new GameError(`${why}. Move ${this.players().length - cap} to watching first`);
     }
     const before = this.config;
     this.config = config;
@@ -911,7 +918,8 @@ export class Room {
       throw new GameError(info.minPlayers === info.maxPlayers ? `${info.name} needs exactly ${info.minPlayers} players${info.bots ? '. Add bots to fill the table' : ''}` : `${info.name} needs at least ${info.minPlayers} players`);
     }
     if (seats < 2) throw new GameError('Need at least 2 players');
-    if (seats > info.maxPlayers) throw new GameError(`${info.name} is for ${info.minPlayers} to ${info.maxPlayers} players`);
+    // 2v2 says so below; ranked tables seat at most 5 (seatLimitOf)
+    if (!this.teamGame && seats > this.seatLimit) throw new GameError(this.rankedTable ? `Ranked tables are for ${info.minPlayers} to ${this.seatLimit} players` : `${info.name} is for ${info.minPlayers} to ${this.seatLimit} players`);
     if (!this.players().some((m) => !m.bot)) throw new GameError('Someone has to play with the bots');
     if (this.teamGame && this.players().length !== 4) throw new GameError('Teams need exactly 4 players');
     if (this.rankedTable) {

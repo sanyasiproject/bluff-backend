@@ -244,7 +244,7 @@ export function sample(v: RangSeatView, mem: RangMemory, useReads: boolean, rand
     }
   }
   const pool = shuffled(
-    buildRangDeck().filter((c) => !seen.has(c.id)),
+    buildRangDeck(v.config.decks).filter((c) => !seen.has(c.id)),
     rand,
   );
   const used = new Array<boolean>(pool.length).fill(false);
@@ -330,7 +330,7 @@ export function guiltChance(v: RangSeatView, mem: RangMemory): number {
   const known = knownOf(mem, by, seen, cardCount);
   if (known.some((c) => c.color === color)) return 1;
   known.forEach((c) => seen.add(c.id));
-  const unknown = buildRangDeck().filter((c) => !seen.has(c.id));
+  const unknown = buildRangDeck(v.config.decks).filter((c) => !seen.has(c.id));
   const f = unknown.length > 0 ? count(unknown, (c) => c.color === color) / unknown.length : 0;
   const read = mem.reads.get(by);
   const free = Math.max(0, cardCount - known.length);
@@ -494,7 +494,7 @@ export function priors(v: RangSeatView, mem: RangMemory, options: RangAction[]):
   const r = v.rang;
   const hand = r.hand;
   const seen = seenIds(v, mem);
-  const unknown = buildRangDeck().filter((c) => !seen.has(c.id));
+  const unknown = buildRangDeck(v.config.decks).filter((c) => !seen.has(c.id));
   const next = seatAt(v, 1);
   const prev = seatAt(v, -1);
   const k = next?.cardCount ?? 7;

@@ -2,7 +2,7 @@ import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, DotsEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { standingsOf } from '../../standings.js';
-import { dotsBoxesOf, dotsBoxLines, dotsLineCount, gameOpt, PARTY_COLORS, type Card, type DotsView, type GameConfig } from '../../types.js';
+import { dotsBoxesOf, dotsBoxLines, dotsLineCount, dotsSizeOf, gameOpt, PARTY_COLORS_8, type Card, type DotsView, type GameConfig } from '../../types.js';
 
 /** Dots and Boxes' per-account counters (stats.perGame.dots) */
 export type DotsTally = { boxes: number };
@@ -54,9 +54,8 @@ export class DotsGame implements TableGame<Card> {
     rand: RandomInt = secureRandom,
     botIds: string[] = [],
   ) {
-    if (order.length < 2 || order.length > PARTY_COLORS.length) throw new GameError('Dots and Boxes needs 2 to 4 players');
-    const size = gameOpt<number>(config, 'size');
-    this.size = [4, 5, 6, 8, 10].includes(size) ? size : 5;
+    if (order.length < 2 || order.length > PARTY_COLORS_8.length) throw new GameError(`Dots and Boxes needs 2 to ${PARTY_COLORS_8.length} players`);
+    this.size = dotsSizeOf(gameOpt<number>(config, 'size'), order.length);
     this.bots = new Set(botIds);
     for (const id of order) {
       this.scores.set(id, 0);

@@ -56,7 +56,7 @@ describe('Saanp Seedhi rules', () => {
     expect(g.seats.map((s) => s.color)).toEqual(['red', 'blue', 'green']);
     const plain = new SnakesGame(['A', 'B'], parseConfig({ decks: 1, bluffRule: 'one', game: 'snakes' }), () => 0);
     expect(plain.rules).toEqual({ exact: true, six: true, bonus: true, bite: true });
-    expect(() => new SnakesGame(['A'], plain.config)).toThrow('Saanp Seedhi needs 2 to 4 players');
+    expect(() => new SnakesGame(['A'], plain.config)).toThrow('Saanp Seedhi needs 2 to 8 players');
   });
 
   it('needs a 6 to step onto square 1; a roll with no move bumps rollSeq but not last', () => {

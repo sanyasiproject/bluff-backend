@@ -117,17 +117,17 @@ describe('socket server', () => {
     expect(a2.state!.hostId).toBe(a2.state!.meId);
   });
 
-  it('seats five players, lets the next people watch, and caps the room at 12', async () => {
+  it('seats eight players (Bluff, casual), lets the next people watch, and caps the room at 12', async () => {
     const host = await client();
     const { code } = await send(host, 'room:create', { name: 'P1' });
-    for (const name of ['P2', 'P3', 'P4', 'P5']) {
+    for (const name of ['P2', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8']) {
       expect(await send(await client(), 'room:join', { code, name })).toMatchObject({ ok: true });
     }
-    const sixth = await client();
-    expect(await send(sixth, 'room:join', { code, name: 'P6' })).toMatchObject({ ok: true });
-    await until(() => sixth.state?.watchers.some((w) => w.name === 'P6') === true);
-    expect(sixth.state!.players).toHaveLength(5);
-    for (const name of ['W2', 'W3', 'W4', 'W5', 'W6', 'W7']) {
+    const ninth = await client();
+    expect(await send(ninth, 'room:join', { code, name: 'P9' })).toMatchObject({ ok: true });
+    await until(() => ninth.state?.watchers.some((w) => w.name === 'P9') === true);
+    expect(ninth.state!.players).toHaveLength(8);
+    for (const name of ['W2', 'W3', 'W4']) {
       expect(await send(await client(), 'room:join', { code, name })).toMatchObject({ ok: true });
     }
     const extra = await client();
@@ -348,26 +348,27 @@ describe('socket server', () => {
 
   it('lets anyone switch between playing and watching in the lobby', async () => {
     const people: Client[] = [];
-    for (let i = 0; i < 6; i++) people.push(await client());
-    const [host, p2, , , , p6] = people;
+    for (let i = 0; i < 9; i++) people.push(await client());
+    const [host, p2] = people;
+    const p9 = people[8];
     const { code } = await send(host, 'room:create', { name: 'P1' });
-    for (let i = 1; i < 6; i++) await send(people[i], 'room:join', { code, name: `P${i + 1}` });
-    await until(() => host.state?.players.length === 5 && host.state.watchers.length === 1);
+    for (let i = 1; i < 9; i++) await send(people[i], 'room:join', { code, name: `P${i + 1}` });
+    await until(() => host.state?.players.length === 8 && host.state.watchers.length === 1);
     const names = (list: { name: string }[]) => list.map((p) => p.name);
 
-    // P6 waits for a seat; P2 chooses to watch, so P6 gets that seat
+    // P9 waits for a seat; P2 chooses to watch, so P9 gets that seat
     expect(await send(p2, 'room:watch', { watching: true })).toEqual({ ok: true });
     await until(() => names(host.state!.watchers).join() === 'P2');
-    expect(names(host.state!.players)).toEqual(['P1', 'P3', 'P4', 'P5', 'P6']);
+    expect(names(host.state!.players)).toEqual(['P1', 'P3', 'P4', 'P5', 'P6', 'P7', 'P8', 'P9']);
     expect(host.state!.watchers[0].byChoice).toBe(true);
-    expect(await send(p2, 'room:watch', { watching: false })).toEqual({ ok: false, error: 'All 5 seats are taken' });
+    expect(await send(p2, 'room:watch', { watching: false })).toEqual({ ok: false, error: 'All 8 seats are taken' });
 
     // a seat frees up, but someone who chose to watch isn't seated until they switch back
-    await send(p6, 'room:leave');
-    await until(() => host.state!.players.length === 4);
+    await send(p9, 'room:leave');
+    await until(() => host.state!.players.length === 7);
     expect(names(host.state!.watchers)).toEqual(['P2']);
     expect(await send(p2, 'room:watch', { watching: false })).toEqual({ ok: true });
-    await until(() => host.state!.players.length === 5 && host.state!.watchers.length === 0);
+    await until(() => host.state!.players.length === 8 && host.state!.watchers.length === 0);
     await until(() => host.notes.at(-1)?.text === 'P2 is playing');
 
     // the host can move anyone; nobody else can
@@ -380,7 +381,9 @@ describe('socket server', () => {
     expect(await send(host, 'room:watch', { watching: false, memberId: p3Id })).toEqual({ ok: true });
     await until(() => host.state!.watchers.length === 0);
 
-    // the host can watch and still start the game; switching waits for the lobby
+    // three leave, so 4 play; the host can watch and still start the game; switching waits for the lobby
+    for (const p of people.slice(5, 8)) await send(p, 'room:leave');
+    await until(() => host.state!.players.length === 5);
     expect(await send(host, 'room:watch', { watching: true })).toEqual({ ok: true });
     expect(await send(host, 'room:start')).toEqual({ ok: true });
     await until(() => host.state?.phase === 'playing');

@@ -152,6 +152,8 @@ const CASES: { kind: LocalKind; opts: Opts; seats: LocalSeat[]; teams?: boolean 
   { kind: 'ludo', opts: { mode: 'quick' }, seats: seatsOf(2, 2), teams: true },
   { kind: 'snakes', opts: {}, seats: seatsOf(2, 1) },
   { kind: 'snakes', opts: { exact: false, six: false, bonus: false, bite: false }, seats: seatsOf(1, 3, 'expert') },
+  // one phone seats 5: the purple 5th seat
+  { kind: 'snakes', opts: {}, seats: seatsOf(2, 3, 'hard') },
   ...(['standard', 'chess960', 'crazyhouse', 'kingOfTheHill', 'threeCheck', 'antichess', 'atomic', 'horde', 'racingKings'] as const).map((variant) => ({
     kind: 'chess' as const,
     opts: { variant, time: 'none' },
@@ -162,18 +164,26 @@ const CASES: { kind: LocalKind; opts: Opts; seats: LocalSeat[]; teams?: boolean 
   { kind: 'gomoku', opts: {}, seats: seatsOf(1, 1) },
   { kind: 'gomoku', opts: {}, seats: seatsOf(2, 1, 'hard') },
   { kind: 'gomoku', opts: {}, seats: seatsOf(1, 3, 'expert') },
+  // one phone seats 5 (five still wins: four is for 6 or more)
+  { kind: 'gomoku', opts: {}, seats: seatsOf(2, 3, 'hard') },
   { kind: 'uttt', opts: {}, seats: seatsOf(1, 1, 'expert') },
   { kind: 'uttt', opts: {}, seats: seatsOf(2, 0) },
   { kind: 'dots', opts: { size: 4 }, seats: seatsOf(1, 1) },
   { kind: 'dots', opts: { size: 6 }, seats: seatsOf(2, 2, 'expert') },
+  // one phone seats 5 (the board as picked: the 6 × 6 floor is for 6 or more)
+  { kind: 'dots', opts: { size: 4 }, seats: seatsOf(2, 3, 'normal') },
   { kind: 'colorwar', opts: { size: 5 }, seats: seatsOf(1, 1) },
   { kind: 'colorwar', opts: { size: 8 }, seats: seatsOf(2, 2, 'hard') },
+  // one phone seats 5
+  { kind: 'colorwar', opts: { size: 7 }, seats: seatsOf(2, 3, 'hard') },
   { kind: 'carrom', opts: { mode: 'classic', length: 'quick' }, seats: seatsOf(1, 1) },
   { kind: 'carrom', opts: { mode: 'classic', length: 'quick' }, seats: seatsOf(2, 2, 'hard'), teams: true },
   { kind: 'carrom', opts: { mode: 'freestyle' }, seats: seatsOf(1, 2, 'expert') },
   { kind: 'darts', opts: { start: 301 }, seats: seatsOf(1, 1) },
   { kind: 'darts', opts: { start: 501 }, seats: seatsOf(2, 2, 'expert') },
   { kind: 'darts', opts: { start: 301, darts: 3 }, seats: seatsOf(1, 2, 'hard') },
+  // one phone seats 5
+  { kind: 'darts', opts: { start: 301, darts: 3 }, seats: seatsOf(2, 3, 'normal') },
 ];
 
 describe('local runner: full games', () => {

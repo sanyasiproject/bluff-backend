@@ -1,7 +1,7 @@
 import { secureRandom, type RandomInt } from '../../cards.js';
 import { GameError } from '../../game.js';
 import type { BetResult, BombEvent, GameEvent, PlayerStats, TableGame } from '../../models.js';
-import { BOMB_BREAK_MS, BOMB_FAST_MS, BOMB_SHAKE_MS, gameOpt, type BombView, type BotLevel, type Card, type GameConfig } from '../../types.js';
+import { BOMB_BREAK_MS, BOMB_FAST_MS, BOMB_SHAKE_MS, gameOpt, MAX_SEATS, type BombView, type BotLevel, type Card, type GameConfig } from '../../types.js';
 import { makeTask, nextKind, seeded, type BombTaskFull } from './tasks.js';
 
 /** Bomb Pass's per-account counters (stats.perGame.bomb) */
@@ -80,7 +80,7 @@ export class BombGame implements TableGame<Card> {
     readonly jitter: () => number = Math.random,
     readonly now: () => number = Date.now,
   ) {
-    if (order.length < 2 || order.length > 4) throw new GameError('Bomb Pass needs 2 to 4 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Bomb Pass needs 2 to ${MAX_SEATS} players`);
     this.bots = new Set(botIds);
     this.speed = gameOpt<string>(config, 'speed') === 'fast' ? 'fast' : 'normal';
     this.maxHearts = gameOpt<number>(config, 'hearts') === 2 ? 2 : 3;

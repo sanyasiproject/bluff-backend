@@ -44,12 +44,12 @@ export function longestAt(cells: ArrayLike<number>, size: number, at: number, se
   return best;
 }
 
-// the line of 9 points centred on at: 1 seat (at itself too), 0 empty, 2 blocked (other stone or off the board)
-function windowOf(cells: ArrayLike<number>, size: number, at: number, seat: number, dx: number, dy: number): number[] {
+// the line of 2 × win - 1 points (9 for five) centred on at: 1 seat (at itself too), 0 empty, 2 blocked (other stone or off the board)
+function windowOf(cells: ArrayLike<number>, size: number, at: number, seat: number, dx: number, dy: number, win: number): number[] {
   const x0 = at % size;
   const y0 = Math.floor(at / size);
   const out: number[] = [];
-  for (let k = -4; k <= 4; k++) {
+  for (let k = 1 - win; k <= win - 1; k++) {
     const x = x0 + dx * k;
     const y = y0 + dy * k;
     if (k === 0) out.push(1);
@@ -62,36 +62,36 @@ function windowOf(cells: ArrayLike<number>, size: number, at: number, seat: numb
   return out;
 }
 
-/** the shapes a stone of seat at the empty point at would make */
-export function threatAt(cells: ArrayLike<number>, size: number, at: number, seat: number): Threat {
+/** the shapes a stone of seat at the empty point at would make; win: stones in a line that win (shapes are named for five, one short is a "four") */
+export function threatAt(cells: ArrayLike<number>, size: number, at: number, seat: number, win: number = GOMOKU_WIN): Threat {
   const t: Threat = { five: 0, openFour: 0, four: 0, openThree: 0, three: 0, two: 0 };
   for (const [dx, dy] of DIRS) {
-    const w = windowOf(cells, size, at, seat, dx, dy);
-    if (runThrough(cells, size, at, seat, dx, dy).length >= GOMOKU_WIN) {
+    const w = windowOf(cells, size, at, seat, dx, dy, win);
+    if (runThrough(cells, size, at, seat, dx, dy).length >= win) {
       t.five++;
       continue;
     }
-    // six-point windows holding the centre (index 4): _XXXX_ is an open four, _ with 3 of 4 and _ an open three
+    // six-point windows (win + 1) holding the centre (index win - 1): _XXXX_ is an open four, _ with 3 of 4 and _ an open three
     let openFour = false;
     let openThree = false;
-    for (let s = 0; s <= 3; s++) {
-      const six = w.slice(s, s + 6);
-      if (six[0] !== 0 || six[5] !== 0 || six.includes(2)) continue;
-      const mid = six.slice(1, 5).filter((v) => v === 1).length;
-      if (mid === 4) openFour = true;
-      else if (mid === 3) openThree = true;
+    for (let s = 0; s <= win - 2; s++) {
+      const six = w.slice(s, s + win + 1);
+      if (six[0] !== 0 || six[win] !== 0 || six.includes(2)) continue;
+      const mid = six.slice(1, win).filter((v) => v === 1).length;
+      if (mid === win - 1) openFour = true;
+      else if (mid === win - 2) openThree = true;
     }
-    // five-point windows holding the centre: 4 stones and a gap is a four, 3 a three, 2 a two
+    // five-point windows (win) holding the centre: 4 stones and a gap is a four, 3 a three, 2 a two
     const gaps = new Set<number>();
     let threes = 0;
     let twos = 0;
-    for (let s = 0; s <= 4; s++) {
-      const five = w.slice(s, s + 5);
+    for (let s = 0; s <= win - 1; s++) {
+      const five = w.slice(s, s + win);
       if (five.includes(2)) continue;
       const n = five.filter((v) => v === 1).length;
-      if (n === 4) gaps.add(s + five.indexOf(0));
-      else if (n === 3) threes++;
-      else if (n === 2) twos++;
+      if (n === win - 1) gaps.add(s + five.indexOf(0));
+      else if (n === win - 2) threes++;
+      else if (n === win - 3) twos++;
     }
     if (openFour || gaps.size >= 2) t.openFour++;
     else if (gaps.size === 1) t.four++;

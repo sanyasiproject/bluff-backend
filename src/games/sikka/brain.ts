@@ -171,7 +171,8 @@ class Timeout extends Error {}
 
 /** paranoid alpha-beta: the bot's colour maximises, every rival minimises; seq[t] moves */
 function search(b: SikkaBoard, s: Seen, order: number[], depth: number, alpha: number, beta: number, t: number, ply: number, deadline: number, nodes: { n: number }): number {
-  if ((++nodes.n & 255) === 0 && Date.now() > deadline) throw new Timeout();
+  // the clock every 16 nodes: each node can evaluate a whole row of leaves, slow on the big 8-player boards
+  if ((++nodes.n & 15) === 0 && Date.now() > deadline) throw new Timeout();
   if (b.full) return 0;
   const mover = s.seq[t % s.seq.length];
   const max = mover === s.me;

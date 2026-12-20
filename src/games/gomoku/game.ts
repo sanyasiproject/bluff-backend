@@ -1,7 +1,7 @@
 import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, GameEvent, GomokuEvent, PlayerStats, TableGame } from '../../tableTypes.js';
-import { GOMOKU_WIN, gomokuCentre, gomokuSizeOf, type Card, type GameConfig, type GomokuView } from '../../types.js';
+import { GOMOKU_WIN, gomokuCentre, gomokuSizeOf, gomokuWinOf, MAX_SEATS, type Card, type GameConfig, type GomokuView } from '../../types.js';
 import { DIRS, longestAt, runThrough, threatAt } from './shape.js';
 
 /** Five in a Row's per-account counters (stats.perGame.gomoku) */
@@ -14,7 +14,7 @@ const emptyStats = (): PlayerStats & { tallies: GomokuTally } => ({
 
 const ev = (e: GomokuEvent): GameEvent => ({ kind: 'gomoku', ev: e });
 
-/** Five in a Row: take turns placing stones; the first line of five or more wins; a full board is a draw */
+/** Five in a Row: take turns placing stones; the first line of five (four at a big table) or more wins; a full board is a draw */
 export class GomokuGame implements TableGame<Card> {
   readonly hands = new Map<string, Card[]>();
   readonly stats = new Map<string, PlayerStats>();
@@ -48,7 +48,7 @@ export class GomokuGame implements TableGame<Card> {
     rand: RandomInt = secureRandom,
     botIds: string[] = [],
   ) {
-    if (order.length < 2 || order.length > 4) throw new GameError('Five in a Row needs 2 to 4 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Five in a Row needs 2 to ${MAX_SEATS} players`);
     this.size = gomokuSizeOf(order.length);
     this.cells = new Int8Array(this.size * this.size).fill(-1);
     this.bots = new Set(botIds);
@@ -57,6 +57,11 @@ export class GomokuGame implements TableGame<Card> {
       this.best.set(id, 0);
     }
     this.turnId = order[rand(order.length)];
+  }
+
+  /** stones in a line that win: five, or four at a big table (a getter, so games saved before it still revive) */
+  get win(): number {
+    return gomokuWinOf(this.order.length);
   }
 
   hand(_id: string): Card[] {
@@ -102,7 +107,7 @@ export class GomokuGame implements TableGame<Card> {
     const seat = this.seatOf(id);
     // a block: this point would have given someone else five or an open four
     const blocked = this.othersAfter(id).some((o) => {
-      const t = threatAt(this.cells, this.size, at, this.seatOf(o));
+      const t = threatAt(this.cells, this.size, at, this.seatOf(o), this.win);
       return t.five > 0 || t.openFour > 0;
     });
     const tally = this.stats.get(id)!.tallies as GomokuTally;
@@ -114,8 +119,9 @@ export class GomokuGame implements TableGame<Card> {
     const run = longestAt(this.cells, this.size, at, seat);
     if (run.length > (this.best.get(id) ?? 0)) this.best.set(id, run.length);
     const events: GameEvent[] = [ev({ type: 'stone', playerId: id, at, blocked })];
-    if (run.length >= GOMOKU_WIN) {
-      tally.fives++;
+    if (run.length >= this.win) {
+      // the tally counts real fives (a big table wins with four)
+      if (run.length >= GOMOKU_WIN) tally.fives++;
       this.winner = id;
       this.line = run;
       return [...events, ...this.end()];
@@ -207,6 +213,7 @@ export class GomokuGame implements TableGame<Card> {
     }
     return {
       size: this.size,
+      win: this.win,
       cells: Array.from(this.cells),
       seats: [...this.order],
       turnId: this.over ? null : this.turnId,

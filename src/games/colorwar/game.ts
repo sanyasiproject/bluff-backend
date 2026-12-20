@@ -1,7 +1,7 @@
 import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, ColorWarEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
-import { gameOpt, PARTY_COLORS, type Card, type ColorWarCell, type ColorWarView, type GameConfig } from '../../types.js';
+import { gameOpt, PARTY_COLORS_8, type Card, type ColorWarCell, type ColorWarView, type GameConfig } from '../../types.js';
 import { applyTap } from './board.js';
 
 /** Colour Wars' per-account counters (stats.perGame.colorwar) */
@@ -63,7 +63,7 @@ export class ColorWarGame implements TableGame<Card> {
     botIds: string[] = [],
     readonly jitter: () => number = Math.random,
   ) {
-    if (order.length < 2 || order.length > PARTY_COLORS.length) throw new GameError('Colour Wars needs 2 to 4 players');
+    if (order.length < 2 || order.length > PARTY_COLORS_8.length) throw new GameError(`Colour Wars needs 2 to ${PARTY_COLORS_8.length} players`);
     const size = gameOpt<number>(config, 'size');
     this.size = [5, 7, 8, 10].includes(size) ? size : 5;
     this.bots = new Set(botIds);

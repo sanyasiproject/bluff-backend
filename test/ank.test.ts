@@ -119,10 +119,11 @@ describe('Ank Nishana solver', () => {
 });
 
 describe('Ank Nishana rounds and numbers', () => {
-  it('needs 2 to 5 players and reads its options', () => {
-    expect(() => setUp(['A'])).toThrow('Ank Nishana needs 2 to 5 players');
-    expect(() => setUp(Array.from({ length: 6 }, (_, i) => `P${i}`))).toThrow('Ank Nishana needs 2 to 5 players');
+  it('needs 2 to 8 players and reads its options', () => {
+    expect(() => setUp(['A'])).toThrow('Ank Nishana needs 2 to 8 players');
+    expect(() => setUp(Array.from({ length: 9 }, (_, i) => `P${i}`))).toThrow('Ank Nishana needs 2 to 8 players');
     expect(setUp(Array.from({ length: 5 }, (_, i) => `P${i}`)).g.order).toHaveLength(5);
+    expect(setUp(Array.from({ length: 8 }, (_, i) => `P${i}`)).g.order).toHaveLength(8);
     const d = setUp().g;
     expect([d.roundMs, d.large]).toEqual([60_000, 'mix']);
     const o = setUp(['A', 'B'], [], { time: 45, large: 2 }).g;

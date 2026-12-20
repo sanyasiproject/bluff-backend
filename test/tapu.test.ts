@@ -37,7 +37,7 @@ describe('Tapu setup', () => {
     expect(fresh(['A', 'B', 'C']).view().pieces).toEqual([0, 6, 45]);
     expect(fresh(['A', 'B', 'C', 'D']).view().pieces).toEqual([0, 6, 48, 42]);
     expect(fresh(['A', 'B', 'C', 'D']).view().pieces).toEqual(tapuStarts(7, 4));
-    expect(() => fresh(['A'])).toThrow('Tapu needs 2 to 4 players');
+    expect(() => fresh(['A'])).toThrow('Tapu needs 2 to 8 players');
   });
 
   it('a random seat starts; Play again: the worst last place starts (ties: the earliest seat)', () => {

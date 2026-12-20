@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { GameError } from './errors.js';
-import { buildDeck, secureRandom, shuffle, sortHand, type RandomInt } from './cards.js';
+import { buildDeck, secureRandom, shuffle, sortHand, TWO_DECKS_FROM, type RandomInt } from './cards.js';
 import { lastPlaced, standingsOf } from './standings.js';
 import { emptyHabits, noteBotCall, noteBotPlay, notePass, notePlay } from './habits.js';
 import type { BetResult, GameEvent, Habits, LoggedPlay, PlayerStats, PlayRecord } from './models.js';
-import { backsClaim, claimsAllowed, handValue, MAX_BLUFF_CALLS_IN_A_ROW, RANKS, SHIELD_MAX_CARDS, type Card, type GameConfig, type LieRecap, type PlayerPlays, type Rank, type RevealView } from './types.js';
+import { backsClaim, claimsAllowed, handValue, MAX_BLUFF_CALLS_IN_A_ROW, MAX_SEATS, RANKS, SHIELD_MAX_CARDS, type Card, type GameConfig, type LieRecap, type PlayerPlays, type Rank, type RevealView } from './types.js';
 
 /** how many uncaught lies the game-over reveal lists */
 const LIE_RECAP_MAX = 6;
@@ -68,14 +68,16 @@ export class Game {
     bots: Iterable<string> = [],
   ) {
     this.bots = new Set(bots);
-    if (order.length < 2 || order.length > 5) throw new GameError('Need 2 to 5 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Need 2 to ${MAX_SEATS} players`);
     if (config.teams && order.length !== 4) throw new GameError('Teams need exactly 4 players');
+    // 6 or more players: two decks, whatever the setting (the view and the bots read this config)
+    if (order.length >= TWO_DECKS_FROM && config.decks !== 2) this.config = { ...config, decks: 2 };
     this.teams = config.teams ? [[order[0], order[2]], [order[1], order[3]]] : null;
     for (const id of order) {
       this.hands.set(id, []);
       this.stats.set(id, { bluffs: 0, caught: 0, goodCalls: 0, wrongCalls: 0, pickedUp: 0, plays: 0, chances: 0, habits: emptyHabits() });
     }
-    shuffle(buildDeck(config.decks), rand).forEach((card, i) => this.hand(order[i % order.length]).push(card));
+    shuffle(buildDeck(this.config.decks), rand).forEach((card, i) => this.hand(order[i % order.length]).push(card));
     for (const id of order) sortHand(this.hand(id));
     this.turnId = order[rand(order.length)];
     // drawn after everything else, so games without the twist deal exactly as before

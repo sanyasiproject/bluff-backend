@@ -119,8 +119,14 @@ export interface Deal {
   score: number;
 }
 
-/** one tip per player, all true at the treasure, meeting only there, none of them spare; the broadest such deal found, or null */
+/** up to this many players every tip is needed; 7 or 8 tips that are all needed almost never meet at one cell */
+export const ALL_NEEDED_UPTO = 6;
+/** tips that must be needed at bigger tables (the rest are still true at the treasure) */
+export const TIPS_NEEDED_BIG = 5;
+
+/** one tip per player, all true at the treasure, meeting only there, none of them spare (7 or 8 players: at least TIPS_NEEDED_BIG needed); the broadest such deal found, or null */
 export function dealTips(map: KhazanaMap, pool: string[], players: number, rand: RandomInt): Deal | null {
+  const strict = players <= ALL_NEEDED_UPTO;
   const masks = pool.map((id) => tipMask(map, id));
   const sizes = masks.map(countMask);
   const cells = shuffle(Array.from({ length: CELLS }, (_, c) => c), rand);
@@ -138,13 +144,16 @@ export function dealTips(map: KhazanaMap, pool: string[], players: number, rand:
     // every tip is needed: without any one of them more than one cell fits
     const needed = (): boolean =>
       chosen.every((_, j) => countMask(chosen.filter((__, k) => k !== j).reduce<Mask>((m, i) => andMask(m, masks[i]), FULL)) >= 2);
+    // bigger tables: how many tips are needed
+    const neededCount = (): number =>
+      chosen.filter((_, j) => countMask(chosen.filter((__, k) => k !== j).reduce<Mask>((m, i) => andMask(m, masks[i]), FULL)) >= 2).length;
     const search = (from: number, acc: Mask): boolean => {
-      if (chosen.length === players) return countMask(acc) === 1 && needed();
+      if (chosen.length === players) return countMask(acc) === 1 && (strict ? needed() : neededCount() >= TIPS_NEEDED_BIG);
       for (let i = from; i < opts.length && budget > 0; i++) {
         budget--;
         const next = andMask(acc, masks[opts[i]]);
         // down to the one cell with tips still to deal: the rest would be spare
-        if (countMask(next) === 1 && chosen.length + 1 < players) continue;
+        if (strict && countMask(next) === 1 && chosen.length + 1 < players) continue;
         chosen.push(opts[i]);
         if (search(i + 1, next)) return true;
         chosen.pop();

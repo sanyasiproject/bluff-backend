@@ -1,8 +1,9 @@
-import { secureRandom, shuffle, type RandomInt } from '../cards.js';
+import { secureRandom, shuffle, TWO_DECKS_FROM, type RandomInt } from '../cards.js';
 import { lastPlaced, standingsOf } from '../standings.js';
 import { GameError } from '../game.js';
 import type { BetResult, GameEvent, PlayerStats, TableGame } from '../models.js';
 import {
+  MAX_SEATS,
   RANG_COLORS,
   RANG_HAND_SIZE,
   RANG_HAND_SIZES,
@@ -46,16 +47,21 @@ const NUMBERS: RangValue[] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const COPIED: RangValue[] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'skip', 'reverse', 'draw2'];
 const VALUE_WORD: Partial<Record<RangValue, string>> = { skip: 'Skip', reverse: 'Reverse', draw2: '+2', wild: 'Wild', wild4: '+4' };
 
-/** one deck of 108: per colour one 0 and two each of 1–9, skip, reverse, draw2; 4 wild and 4 wild4 */
-export function buildRangDeck(): RangCard[] {
+/** one deck of 108: per colour one 0 and two each of 1–9, skip, reverse, draw2; 4 wild and 4 wild4 (a second deck numbers its copies on) */
+export function buildRangDeck(decks: number = 1): RangCard[] {
   const cards: RangCard[] = [];
-  for (const color of RANG_COLORS) {
-    cards.push({ id: `rg-${color}-0-1`, color, value: '0' });
-    for (const value of COPIED) for (let d = 1; d <= 2; d++) cards.push({ id: `rg-${color}-${value}-${d}`, color, value });
+  for (let k = 0; k < decks; k++) {
+    for (const color of RANG_COLORS) {
+      cards.push({ id: `rg-${color}-0-${k + 1}`, color, value: '0' });
+      for (const value of COPIED) for (let d = 1; d <= 2; d++) cards.push({ id: `rg-${color}-${value}-${2 * k + d}`, color, value });
+    }
+    for (const value of ['wild', 'wild4'] as const) for (let d = 1; d <= 4; d++) cards.push({ id: `rg-w-${value}-${4 * k + d}`, color: null, value });
   }
-  for (const value of ['wild', 'wild4'] as const) for (let d = 1; d <= 4; d++) cards.push({ id: `rg-w-${value}-${d}`, color: null, value });
   return cards;
 }
+
+/** Rang's decks in play: a second deck from 6 players on (config.decks is otherwise Bluff's and Crazy 7's setting) */
+export const rangDecksFor = (players: number): 1 | 2 => (players >= TWO_DECKS_FROM ? 2 : 1);
 
 export const isWild = (c: RangCard): boolean => c.value === 'wild' || c.value === 'wild4';
 
@@ -146,14 +152,17 @@ export class RangGame implements TableGame<RangCard> {
     /** live games stop after every automatic step, so the room can play them at a pace people can follow */
     readonly stepwise = false,
   ) {
-    if (order.length < 2 || order.length > 5) throw new GameError('Need 2 to 5 players');
+    if (order.length < 2 || order.length > MAX_SEATS) throw new GameError(`Need 2 to ${MAX_SEATS} players`);
     this.teams = config.teams && order.length === 4 ? [[order[0], order[2]], [order[1], order[3]]] : null;
     for (const id of order) {
       this.hands.set(id, []);
       this.stats.set(id, emptyStats());
     }
     if (!deal) return;
-    this.deck = shuffle(buildRangDeck(), rand);
+    // the config says the decks really dealt (the view and the bots read it); copies keep their state's
+    const decks = rangDecksFor(order.length);
+    if (config.decks !== decks) this.config = { ...config, decks };
+    this.deck = shuffle(buildRangDeck(decks), rand);
     for (let i = 0; i < this.handSize(); i++) for (const id of order) this.hand(id).push(this.deck.pop()!);
     for (const id of order) byColor(this.hand(id));
     // only a number card starts the pile; the rest go back into the deck

@@ -1,4 +1,4 @@
-import { gomokuCentre, type BotLevel, type GomokuMoveInput } from '../../types.js';
+import { GOMOKU_WIN, gomokuCentre, type BotLevel, type GomokuMoveInput } from '../../types.js';
 import type { GomokuGame } from './game.js';
 import { DIRS, defenseScore, threatAt, threatScore } from './shape.js';
 
@@ -44,26 +44,26 @@ interface Scored {
 }
 
 // how urgent stopping a seat at a point is
-function urgency(cells: ArrayLike<number>, size: number, at: number, seat: number): number {
-  const t = threatAt(cells, size, at, seat);
+function urgency(cells: ArrayLike<number>, size: number, at: number, seat: number, win: number): number {
+  const t = threatAt(cells, size, at, seat, win);
   if (t.five) return 3;
   if (t.openFour || t.four >= 2) return 2;
   return t.openThree > 0 ? 1 : 0;
 }
 
-/** every candidate scored for `seat`: own attack plus the threats it stops (nearest opponents weigh most) */
-function scoreAll(cells: ArrayLike<number>, size: number, seat: number, opponents: number[], defend = 0.9): Scored[] {
+/** every candidate scored for `seat`: own attack plus the threats it stops (nearest opponents weigh most); win: the line that wins */
+function scoreAll(cells: ArrayLike<number>, size: number, seat: number, opponents: number[], defend: number, win: number): Scored[] {
   return candidates(cells, size).map((at) => {
-    const mine = threatAt(cells, size, at, seat);
+    const mine = threatAt(cells, size, at, seat, win);
     let block = 0;
     let stop = 0;
     let stopNext = 0;
     const fiveFor: number[] = [];
     opponents.forEach((o, k) => {
-      const t = threatAt(cells, size, at, o);
+      const t = threatAt(cells, size, at, o, win);
       // with 3–4 players an open four can still be stopped by the others, so only fives are worth stopping (forced())
       block = Math.max(block, defenseScore(t) * (opponents.length > 1 ? 0.05 : 1));
-      const u = urgency(cells, size, at, o);
+      const u = urgency(cells, size, at, o, win);
       stop = Math.max(stop, u);
       if (k === 0) stopNext = u;
       if (u === 3) fiveFor.push(k);
@@ -89,6 +89,49 @@ function forced(list: Scored[], sloppy: boolean, many: boolean, rand: () => numb
   for (const s of list) for (const k of s.fiveFor) fives.set(k, (fives.get(k) ?? 0) + 1);
   const must = (s: Scored) => s.fiveFor.some((k) => !many || ((fives.get(k) ?? 0) > k && !(sloppy && k > 0 && rand() < 0.5)));
   return best(list.filter(must)) ?? best(list.filter((s) => s.attack >= 100_000)) ?? (sloppy || many ? null : best(list.filter((s) => s.stop === 2)));
+}
+
+/** rivals' winning points in turn order (me last, with none): the first who still has one at their turn, or -1; everyone else stops the nearest rival after them */
+export function firstWinner(sets: Set<number>[]): number {
+  const left = sets.map((s) => new Set(s));
+  for (let t = 0; t < left.length; t++) {
+    if (left[t].size > 0) return t;
+    for (let d = 1; d < left.length; d++) {
+      const j = (t + d) % left.length;
+      if (left[j].size === 0) continue;
+      // the stop that takes the most rivals' points at once
+      let pick = -1;
+      let most = 0;
+      for (const p of left[j]) {
+        const hits = left.filter((s) => s.has(p)).length;
+        if (hits > most) [pick, most] = [p, hits];
+      }
+      for (const s of left) s.delete(pick);
+      break;
+    }
+  }
+  return -1;
+}
+
+/**
+ * a big table (four wins), Hard and Expert: win now, else the stop after which no rival lines up before my next turn
+ * (played out with firstWinner), else stop the nearest rival; null when the others stop everything anyway, then an open four
+ */
+function forcedBig(list: Scored[], rivals: number): Scored | null {
+  const best = (xs: Scored[]) => xs.sort((a, b) => b.score - a.score)[0] ?? null;
+  const win = list.find((s) => s.win);
+  if (win) return win;
+  const sets = Array.from({ length: rivals + 1 }, (_, k) => new Set(k < rivals ? list.filter((s) => s.fiveFor.includes(k)).map((s) => s.at) : []));
+  const after = (at: number) => firstWinner(sets.map((x) => new Set([...x].filter((p) => p !== at))));
+  if (firstWinner(sets) >= 0) {
+    const stops = list.filter((s) => s.fiveFor.length > 0);
+    const safe = stops.filter((s) => after(s.at) < 0);
+    if (safe.length > 0) return best(safe);
+    // nobody can stop it for sure: stop the nearest rival
+    const near = Math.min(...stops.map((s) => Math.min(...s.fiveFor)));
+    return best(stops.filter((s) => s.fiveFor.includes(near)));
+  }
+  return best(list.filter((s) => s.attack >= 100_000));
 }
 
 // empty points on seat's lines through p where seat would make five
@@ -134,9 +177,10 @@ export function vcf(cells: Int8Array, size: number, me: number, foe: number, dep
 export function decide(g: GomokuGame, botId: string, level: BotLevel, rand: () => number): GomokuMoveInput {
   const seat = g.seatOf(botId);
   const opponents = g.othersAfter(botId).map((o) => g.seatOf(o));
-  const list = scoreAll(g.cells, g.size, seat, opponents, opponents.length > 1 ? 0.6 : 0.9);
+  const list = scoreAll(g.cells, g.size, seat, opponents, opponents.length > 1 ? 0.6 : 0.9, g.win);
   if (list.length === 1) return { type: 'place', at: list[0].at };
-  const must = forced(list, level === 'normal' && rand() < 0.15, opponents.length > 1, rand);
+  const big = g.win < GOMOKU_WIN && level !== 'normal';
+  const must = big ? forcedBig(list, opponents.length) : forced(list, level === 'normal' && rand() < 0.15, opponents.length > 1, rand);
   if (must) return { type: 'place', at: must.at };
   const noise = level === 'normal' ? 0.35 : level === 'hard' ? 0.08 : 0;
   const ranked = list.map((s) => ({ ...s, v: s.score * (1 + noise * (rand() * 2 - 1)) })).sort((a, b) => b.v - a.v);

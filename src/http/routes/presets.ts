@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
 import type { Router } from 'express';
 import type { Store } from '../../services/store.js';
-import { GAME_CATALOG, PRESET_NAME_MAX, type GameKind, type PresetsResponse, type RoomPreset } from '../../types.js';
+import { GAME_CATALOG, PRESET_NAME_MAX, seatLimitOf, seatRulesOf, type GameConfig, type GameKind, type PresetsResponse, type RoomPreset } from '../../types.js';
 import { asPayload, parseConfig } from '../../validate.js';
 import { ApiError } from '../errors.js';
 import { ah, currentUser } from '../middleware.js';
@@ -14,10 +14,11 @@ function parsePresetName(value: unknown): string {
   return name;
 }
 
-/** bots seated with the preset: none for games without bots, never every seat */
-function parsePresetBots(value: unknown, game: GameKind): number {
+/** bots seated with the preset: none for games without bots, never every seat (the table's seats: up to 8 casual, 5 ranked or Pair up) */
+function parsePresetBots(value: unknown, config: GameConfig): number {
+  const game = config.game;
   const info = GAME_CATALOG.find((g) => g.kind === game);
-  const max = info?.bots ? info.maxPlayers - 1 : game === 'bluff' || game === 'crazy7' || game === 'rang' ? 4 : 0;
+  const max = info?.bots ? seatLimitOf(game, seatRulesOf(config)) - 1 : game === 'bluff' || game === 'crazy7' || game === 'rang' ? 4 : 0;
   if (value === undefined) return 0;
   if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > max) throw new ApiError(400, `Bots must be 0 to ${max}`);
   return value as number;
@@ -43,7 +44,7 @@ export function addPresetRoutes(r: Router, store: Store): void {
       const p = asPayload(req.body);
       const name = parsePresetName(p.name);
       const config = parseConfig(asPayload(p.config));
-      const bots = parsePresetBots(p.bots, config.game);
+      const bots = parsePresetBots(p.bots, config);
       const me = currentUser(res)._id;
       const preset: RoomPreset = await store.presets.save(me, { name, config, bots });
       const body: PresetsResponse & { preset: RoomPreset } = { preset, presets: await store.presets.list(me, config.game) };

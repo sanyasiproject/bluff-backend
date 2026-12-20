@@ -81,9 +81,9 @@ describe('Khazana map', () => {
     }
   });
 
-  it('2 to 4 players', () => {
-    expect(() => fresh(['A'])).toThrow('Khazana Khoj needs 2 to 4 players');
-    expect(() => fresh(['A', 'B', 'C', 'D', 'E'])).toThrow('Khazana Khoj needs 2 to 4 players');
+  it('2 to 8 players', () => {
+    expect(() => fresh(['A'])).toThrow('Khazana Khoj needs 2 to 8 players');
+    expect(() => fresh(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'])).toThrow('Khazana Khoj needs 2 to 8 players');
   });
 });
 

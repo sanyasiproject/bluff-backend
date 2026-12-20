@@ -38,7 +38,7 @@ import {
   CUPS,
   type CupSettings,
 } from './types.js';
-import { DM_MAX_LENGTH, GAME_LOOKS, type GameLookChoice, type GameLooks } from './types.js';
+import { DM_MAX_LENGTH, GAME_LOOKS, MAX_SEATS_STRICT, type GameLookChoice, type GameLooks } from './types.js';
 
 export type Payload = Record<string, unknown>;
 
@@ -210,9 +210,9 @@ export function parseSlot(value: unknown): number {
   return value as number;
 }
 
-/** shared seats: a side's index in the lobby (0 to MAX_PLAYERS - 1) */
+/** shared seats: a side's index in the lobby (0 to MAX_SEATS_STRICT - 1: Pair up stays at 5 sides on every table) */
 export function parseSide(value: unknown): number {
-  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > 4) throw new GameError('Invalid side');
+  if (!Number.isInteger(value) || (value as number) < 0 || (value as number) >= MAX_SEATS_STRICT) throw new GameError('Invalid side');
   return value as number;
 }
 
@@ -244,7 +244,8 @@ export function parseSuit(value: unknown): Suit | undefined {
 
 /** a Rang card id: rg-<colour or w>-<value>-<copy>, e.g. rg-red-7-2, rg-w-wild4-1 */
 export function parseRangCardId(value: unknown): string {
-  if (typeof value !== 'string' || !/^rg-(?:red|blue|green|yellow|w)-(?:[0-9]|skip|reverse|draw2|wild|wild4)-[1-4]$/.test(value)) throw new GameError('Invalid card');
+  // copies run to 8: a second deck (6 or more players) numbers its wilds 5 to 8
+  if (typeof value !== 'string' || !/^rg-(?:red|blue|green|yellow|w)-(?:[0-9]|skip|reverse|draw2|wild|wild4)-[1-8]$/.test(value)) throw new GameError('Invalid card');
   return value;
 }
 

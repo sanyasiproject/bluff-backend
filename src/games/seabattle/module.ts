@@ -4,7 +4,7 @@ import type { GameEvent } from '../../models.js';
 import type { AnnounceKind, SeaMoveInput, SeaShip } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
-import { SEA_BOT_READY_MS, SeaGame, type SeaTally } from './game.js';
+import { SEA_BIG_TABLE, SEA_BOT_READY_MS, SeaGame, type SeaTally } from './game.js';
 
 const isInt = (v: unknown): v is number => Number.isInteger(v);
 const isId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length < 100;
@@ -79,7 +79,10 @@ export const seabattleModule: GameModule<SeaGame> = {
   auto(g) {
     if (g.over) return null;
     if (g.phase === 'place') {
-      const bot = g.order.find((id) => g.bots.has(id) && g.alive(id) && !g.ready.has(id));
+      const bots = g.order.filter((id) => g.bots.has(id) && g.alive(id) && !g.ready.has(id));
+      // a big table's bots all get ready at once (one after another would add seconds each)
+      if (bots.length > 0 && g.order.length >= SEA_BIG_TABLE) return { delayMs: SEA_BOT_READY_MS, run: () => bots.flatMap((id) => (g.phase === 'place' ? g.markReady(id) : [])) };
+      const bot = bots[0];
       if (bot) return { delayMs: SEA_BOT_READY_MS, run: () => g.markReady(bot) };
       return { delayMs: Math.max(0, g.placeEndsAt - g.now()), run: () => g.startBattle() };
     }
