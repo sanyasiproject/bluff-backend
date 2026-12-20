@@ -101,7 +101,7 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     app.use('/api/players', playerRoutes(store, opts.presence, social));
     app.use('/api/push', pushRoutes(store, social));
     app.use('/api/chess', chessRoutes(store));
-    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut, opts.adminLive, opts.onSwitchesChanged ?? (() => {}), { notify: opts.notifyFriends ?? (() => {}), onDmCleared: opts.onDmCleared ?? (() => {}) }, opts.onLookChanged ?? (() => {})));
+    app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut, opts.adminLive, opts.onSwitchesChanged ?? (() => {}), { notify: opts.notifyFriends ?? (() => {}), onDmCleared: opts.onDmCleared ?? (() => {}) }, opts.onLookChanged ?? (() => {}), (id) => opts.presence.isOnline(id)));
     app.use('/api/admin/rooms', adminRoomRoutes(store, opts.adminRooms ?? (() => null)));
   } else {
     app.use('/api', (_req, _res, next) => next(new ApiError(503, 'Accounts are not set up on this server')));

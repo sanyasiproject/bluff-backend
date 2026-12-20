@@ -9,7 +9,7 @@ import { parseGiftRequest } from '../../services/gifts.js';
 import type { SettingsChange } from '../../services/settings.js';
 import type { UserChanges } from '../../services/users.js';
 import { parseSettingsPatch } from '../../switches.js';
-import { ANALYTICS_DAYS, BLOCKED_NAME_WARNING, DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, GAME_PAGE_SIZE, type AdminResetCodeResponse, type AdminUserChangeResponse, type AdminSettingsResponse, type AdminStats, type AdminUserDetail, type AnalyticsDays, type AppSettings, type AdminFriendsResponse, type GamePage } from '../../types.js';
+import { ANALYTICS_DAYS, BLOCKED_NAME_WARNING, DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, GAME_PAGE_SIZE, type AdminResetCodeResponse, type AdminUser, type AdminUserChangeResponse, type AdminSettingsResponse, type AdminStats, type AdminUserDetail, type AnalyticsDays, type AppSettings, type AdminFriendsResponse, type GamePage } from '../../types.js';
 import {
   asPayload,
   parseCoinAmount,
@@ -54,8 +54,15 @@ export function adminRoutes(
   friendHooks: FriendHooks = { notify: () => {}, onDmCleared: () => {} },
   /** a renamed player's seat in a live room shows the new name at once */
   onLookChanged: (userId: string, look: PlayerLook) => void = () => {},
+  /** whether an account has the app open right now (live presence) */
+  isOnline: (userId: string) => boolean = () => false,
 ): Router {
   const r = Router();
+  /** an admin user with the live parts: online now, and no last-seen time while online */
+  const live = (u: AdminUser): AdminUser => {
+    const online = isOnline(u.id);
+    return { ...u, online, lastSeen: online ? null : (u.lastSeen ?? null) };
+  };
   const admin = requireAdmin(store);
 
   r.get(
@@ -187,7 +194,8 @@ export function adminRoutes(
     ...admin,
     ah(async (req, res) => {
       const limit = parseQueryInt(req.query.limit, 50, 100) || 50;
-      res.json(await store.users.list({ search: parseSearch(req.query.search), limit, skip: parseQueryInt(req.query.skip, 0, 1_000_000) }));
+      const page = await store.users.list({ search: parseSearch(req.query.search), limit, skip: parseQueryInt(req.query.skip, 0, 1_000_000) });
+      res.json({ ...page, users: page.users.map(live) });
     }),
   );
 
@@ -198,7 +206,7 @@ export function adminRoutes(
       const { user, history, historyTotal, activeSessions } = await store.users.adminView(String(req.params.id));
       const id = new ObjectId(user.id);
       const [gamePage, friends] = await Promise.all([store.games.pageFor(id, 1, GAME_PAGE_SIZE, null), store.friends.countFor(id)]);
-      const detail: AdminUserDetail = { user, games: gamePage.games, gamePage, history, historyTotal, friends, activeSessions };
+      const detail: AdminUserDetail = { user: live(user), games: gamePage.games, gamePage, history, historyTotal, friends, activeSessions };
       res.json(detail);
     }),
   );
@@ -316,7 +324,7 @@ export function adminRoutes(
         onLookChanged(user.id, { avatar: user.avatar, back: user.cardBack ?? DEFAULT_CARD_BACK, table: user.tableTheme ?? DEFAULT_TABLE_THEME, name: user.displayName });
       }
       // admins may use any name; they're only told when it has a blocked word
-      const body: AdminUserChangeResponse = { user };
+      const body: AdminUserChangeResponse = { user: live(user) };
       if (changes.displayName !== undefined && store.settings.switches.words.hasBlocked(changes.displayName)) body.warning = BLOCKED_NAME_WARNING;
       res.json(body);
     }),
@@ -381,7 +389,7 @@ export function adminRoutes(
       // every open app of theirs is cut off, and a seat they still hold shows the deleted name
       signOut(user.id);
       onLookChanged(user.id, { avatar: null, back: DEFAULT_CARD_BACK, table: DEFAULT_TABLE_THEME, name: user.displayName });
-      res.json({ user });
+      res.json({ user: live(user) });
     }),
   );
 

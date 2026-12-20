@@ -2827,7 +2827,12 @@ export interface ProfileOverview {
 
 /** what an admin sees about an account */
 export interface AdminUser extends PublicUser {
+  /** the last password sign-in (a phone stays signed in for weeks, so this can be old while they play daily) */
   lastLoginAt: string | null;
+  /** the app is open on some device right now (missing from older servers) */
+  online?: boolean;
+  /** when the app was last open (ISO), else the last sign-in; null while online or if never seen (missing from older servers) */
+  lastSeen?: string | null;
   blocked: boolean;
   /** a forgot-password reset code is on until then (ISO); null or missing: off */
   resetCodeUntil?: string | null;

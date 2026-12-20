@@ -125,6 +125,9 @@ export function toAdminUser(u: WithId<UserDoc>, now = Date.now()): AdminUser {
   return {
     ...toPublicUser(u),
     lastLoginAt: u.lastLoginAt?.toISOString() ?? null,
+    // online is filled in by the admin routes from live presence
+    online: false,
+    lastSeen: lastSeenOf(u),
     blocked: u.blocked ?? false,
     resetCodeUntil: until && until.getTime() > now ? until.toISOString() : null,
     deleted: !!u.deletedAt,

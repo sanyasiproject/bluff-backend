@@ -283,6 +283,37 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     expect((await api().get(`/api/admin/users/${meenaId}/history`).set(bearer(meena.body.token))).status).toBe(401);
   });
 
+  it('shows admins whether a player is online now and when they were last seen', async () => {
+    const boss = await register('boss_seen');
+    const kiran = await register('kiran_seen', 'secret-pass-1', 'Kiran');
+    await api().post('/api/admin/make-admin').set('X-Admin-Key', ADMIN_KEY).send({ username: 'boss_seen' });
+    const bossAuth = bearer(boss.body.token);
+    const kiranId = kiran.body.user.id as string;
+    const userOf = async () => (await api().get(`/api/admin/users/${kiranId}`).set(bossAuth)).body.user;
+    const rowOf = async () => (await api().get('/api/admin/users?search=kiran_seen').set(bossAuth)).body.users.find((u: { id: string }) => u.id === kiranId);
+    // app closed: not online, last seen falls back to the sign-in
+    expect(await userOf()).toMatchObject({ online: false, lastSeen: expect.any(String) });
+    // app open: online now, no last-seen time, in the list and on the page
+    const phone = await socketClient(kiran.body.token);
+    let now = await userOf();
+    for (let i = 0; i < 50 && !now.online; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      now = await userOf();
+    }
+    expect(now).toMatchObject({ online: true, lastSeen: null });
+    expect(await rowOf()).toMatchObject({ online: true, lastSeen: null });
+    // app closed again: offline, and last seen is the moment it closed
+    const before = Date.now() - 2000;
+    phone.socket.disconnect();
+    let after = await userOf();
+    for (let i = 0; i < 50 && after.online; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      after = await userOf();
+    }
+    expect(after.online).toBe(false);
+    expect(Date.parse(after.lastSeen)).toBeGreaterThan(before);
+  });
+
   it('shows coin rank, friends and today\'s rewards on the profile', async () => {
     const raja = await register('rank_raja');
     const auth = bearer(raja.body.token);
