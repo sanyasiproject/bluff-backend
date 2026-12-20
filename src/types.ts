@@ -3223,6 +3223,8 @@ export interface FriendView {
   inRoom: 'here' | 'other' | null;
   /** their room's stage when it's another room: lobby or over (join or watch), playing (ask the host to watch) */
   roomPhase: Phase | null;
+  /** I starred this friend: favourites come first in my list (only my own star; missing from older servers) */
+  favourite?: boolean;
 }
 
 /** a player found by name in the Friends search */
@@ -3268,6 +3270,7 @@ export interface PublicProfile {
 }
 
 export interface FriendsResponse {
+  /** my favourites first, then online friends, then by name */
   friends: FriendView[];
   /** requests waiting for me to accept */
   incoming: FriendView[];

@@ -3,7 +3,7 @@ import { ObjectId } from 'mongodb';
 import type { Presence } from '../../presence.js';
 import type { Store } from '../../services/store.js';
 import type { FriendsResponse, FriendView, Phase } from '../../types.js';
-import { asPayload, parseSearch, parseUserId, parseUsername } from '../../validate.js';
+import { asPayload, parseFlag, parseSearch, parseUserId, parseUsername } from '../../validate.js';
 import { ah, currentUser, requireUser } from '../middleware.js';
 import type { DmCleared } from './messages.js';
 
@@ -44,8 +44,8 @@ export function friendRoutes(store: Store, presence: Presence, notify: NotifyFri
       const lists = await store.friends.list(me);
       const myRoom = roomOf(me.toHexString())?.code ?? null;
       const body: FriendsResponse = {
-        // online friends first, then by name
-        friends: live(lists.friends, myRoom).sort((a, b) => Number(b.online) - Number(a.online)),
+        // my favourites first, then online friends, then by name (the list comes sorted by favourite and name)
+        friends: live(lists.friends, myRoom).sort((a, b) => Number(!!b.favourite) - Number(!!a.favourite) || Number(b.online) - Number(a.online)),
         incoming: live(lists.incoming, myRoom),
         outgoing: live(lists.outgoing, myRoom),
       };
@@ -85,6 +85,19 @@ export function friendRoutes(store: Store, presence: Presence, notify: NotifyFri
       const otherId = parseUserId(req.params.id);
       await store.friends.accept(currentUser(res)._id, new ObjectId(otherId));
       notifyBoth(res, otherId);
+      res.status(204).end();
+    }),
+  );
+
+  // star or unstar a friend; only my own apps hear about it (the friend never sees it)
+  r.post(
+    '/:id/favourite',
+    limited,
+    ah(async (req, res) => {
+      const me = currentUser(res)._id;
+      const otherId = parseUserId(req.params.id);
+      await store.friends.setFavourite(me, new ObjectId(otherId), parseFlag(asPayload(req.body).on, 'Favourite'));
+      notify(me.toHexString());
       res.status(204).end();
     }),
   );

@@ -37,13 +37,16 @@ export class FriendService {
               level: levelOf(statsOf(u)),
               inRoom: null,
               roomPhase: null,
+              ...(f.status === 'accepted' ? { favourite: !!f.favBy?.some((id) => id.equals(me)) } : {}),
             },
           ]
         : [];
     };
     const byName = (a: FriendView, b: FriendView) => a.displayName.localeCompare(b.displayName);
+    // my favourites first, each part by name
+    const favFirst = (a: FriendView, b: FriendView) => Number(!!b.favourite) - Number(!!a.favourite) || byName(a, b);
     return {
-      friends: links.filter((f) => f.status === 'accepted').flatMap(view).sort(byName),
+      friends: links.filter((f) => f.status === 'accepted').flatMap(view).sort(favFirst),
       incoming: links.filter((f) => f.status === 'pending' && f.recipient.equals(me)).flatMap(view).sort(byName),
       outgoing: links.filter((f) => f.status === 'pending' && f.requester.equals(me)).flatMap(view).sort(byName),
     };
@@ -87,6 +90,15 @@ export class FriendService {
       { $set: { status: 'accepted', acceptedAt: new Date() } },
     );
     if (res.matchedCount === 0) throw new ApiError(404, 'No friend request from that player');
+  }
+
+  /** stars or unstars a friend for me alone; any number of friends can be favourites */
+  async setFavourite(me: ObjectId, otherId: ObjectId, on: boolean): Promise<void> {
+    const res = await this.cols.friends.updateOne(
+      { pair: pairOf(me, otherId), status: 'accepted' },
+      on ? { $addToSet: { favBy: me } } : { $pull: { favBy: me } },
+    );
+    if (res.matchedCount === 0) throw new ApiError(404, 'That player is not your friend');
   }
 
   /** declines, cancels or unfriends, whichever applies */

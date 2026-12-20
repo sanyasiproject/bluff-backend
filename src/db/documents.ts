@@ -282,6 +282,8 @@ export interface FriendDoc {
   status: 'pending' | 'accepted';
   createdAt: Date;
   acceptedAt?: Date;
+  /** which of the two starred the other as a favourite (each sees only their own star); goes with the friendship */
+  favBy?: ObjectId[];
 }
 
 /** one phone (browser) that gets friend-invite notifications for an account */
