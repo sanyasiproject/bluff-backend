@@ -3151,6 +3151,21 @@ export interface AdminRoomRow {
   startedAt: string | null;
   watchers: number;
   seats: AdminRoomSeat[];
+  /** who is watching, in the order they came (missing from older servers: the count only) */
+  watcherList?: AdminRoomWatcher[];
+}
+
+/** admin Rooms: one person watching an open room (removed with POST /api/admin/rooms/:code/remove, like a seat) */
+export interface AdminRoomWatcher {
+  /** member id, for POST /api/admin/rooms/:code/remove */
+  id: string;
+  name: string;
+  /** null for guests */
+  accountId: string | null;
+  /** the app is connected now */
+  connected: boolean;
+  /** chose to watch; false: waiting for a free seat */
+  byChoice: boolean;
 }
 
 /** GET /api/admin/rooms: playing first, then the rest, newest first */
@@ -6116,6 +6131,33 @@ export interface EconomyReport {
   /** balances across all accounts, read at heldAt (cached 10 minutes) */
   held: { accounts: number; total: number; median: number; top1Min: number; top1Total: number; top1Share: number; heldAt: string };
   warnings: EconomyWarning[];
+  /** coins by game, from saved games (accounts only: guests and bots left out), most coins into accounts first (missing from older servers) */
+  byGame?: EconomyGameRow[];
+  /** the first IST day byGame covers: saved games are kept GAME_HISTORY_DAYS, so a longer window starts later (missing from older servers) */
+  byGameFrom?: string;
+}
+
+/** one game's coins over the economy window (EconomyReport.byGame) */
+export interface EconomyGameRow {
+  kind: GameKind;
+  /** saved games that ended in the window */
+  games: number;
+  /** of those, games played for a stake */
+  staked: number;
+  /** stakes accounts won */
+  won: number;
+  /** stakes accounts paid and lost */
+  lost: number;
+  /** net coins from call bets (Bluff) */
+  bets: number;
+  /** daily games rewards these games reached */
+  rewards: number;
+  /** won - lost + bets + rewards: coins this game put into accounts (negative: took out). Stakes won from bots are new coins */
+  net: number;
+  /** the account that gained the most from this game in the window (null when nobody gained) */
+  top: { userId: string; name: string; net: number; games: number } | null;
+  /** the biggest single stake win (null when nobody won a stake) */
+  biggest: { userId: string; name: string; coins: number; at: string } | null;
 }
 
 // ---------- admin gifts and coin alerts ----------

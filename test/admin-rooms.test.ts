@@ -136,7 +136,7 @@ describe.skipIf(!MONGO)('admin live rooms', () => {
     expect(phases).toEqual([...phases].sort());
 
     const playing = body.rooms.find((r) => r.code === code)!;
-    expect(Object.keys(playing).sort()).toEqual(['code', 'game', 'locked', 'openedAt', 'phase', 'ranked', 'seats', 'stake', 'startedAt', 'watchers']);
+    expect(Object.keys(playing).sort()).toEqual(['code', 'game', 'locked', 'openedAt', 'phase', 'ranked', 'seats', 'stake', 'startedAt', 'watcherList', 'watchers']);
     expect(playing).toMatchObject({ game: 'bluff', phase: 'playing', stake: 100, ranked: false, locked: false, watchers: 0 });
     expect(Date.parse(playing.startedAt!)).toBeGreaterThanOrEqual(Date.parse(playing.openedAt!));
     expect(playing.seats.map((s) => [s.name, s.bot, s.host, s.connected, s.away])).toEqual([
@@ -150,6 +150,7 @@ describe.skipIf(!MONGO)('admin live rooms', () => {
     expect(locked).toMatchObject({ game: 'bluff', phase: 'lobby', stake: 0, locked: true, startedAt: null, watchers: 0 });
     expect(locked.seats).toEqual([expect.objectContaining({ name: 'Gita', accountId: null, bot: false, host: true, connected: true })]);
     for (const r of body.rooms) for (const s of r.seats) expect(Object.keys(s).sort()).toEqual(['accountId', 'away', 'bot', 'connected', 'host', 'id', 'name']);
+    for (const r of body.rooms) for (const w of r.watcherList ?? []) expect(Object.keys(w).sort()).toEqual(['accountId', 'byChoice', 'connected', 'id', 'name']);
 
     const text = JSON.stringify(body);
     expect(text).not.toContain('4321');
@@ -267,6 +268,26 @@ describe.skipIf(!MONGO)('admin live rooms', () => {
     await until(() => host.kicked.length === 1);
     expect(host.kicked[0]).toEqual({ code, admin: 'removed' });
     expect((await list()).rooms.map((r) => r.code)).not.toContain(code);
+  });
+
+  it('lists who is watching and removes a watcher like a seat, audited as a watcher', async () => {
+    const a = await socketClient();
+    const b = await socketClient();
+    const { code } = await send(a, 'room:create', { name: 'Uma' });
+    expect((await send(b, 'room:join', { code, name: 'Wali', watch: true })).ok).toBe(true);
+    await until(() => a.state?.watchers.length === 1);
+    const row = (await list()).rooms.find((r) => r.code === code)!;
+    expect(row.watchers).toBe(1);
+    expect(row.seats.map((s) => s.name)).toEqual(['Uma']);
+    expect(row.watcherList).toEqual([{ id: b.state!.meId, name: 'Wali', accountId: null, connected: true, byChoice: true }]);
+    await api().post(`/api/admin/rooms/${code}/remove`).set(bearer(adminToken)).send({ playerId: b.state!.meId }).expect(200);
+    await until(() => b.kicked.length === 1 && a.state?.watchers.length === 0);
+    expect(b.kicked[0]).toEqual({ code, admin: 'removed' });
+    expect(a.kicked).toEqual([]);
+    const after = (await list()).rooms.find((r) => r.code === code)!;
+    expect(after).toMatchObject({ watchers: 0, watcherList: [] });
+    expect(after.seats.map((s) => s.name)).toEqual(['Uma']);
+    expect((await auditLines()).at(-1)!.changes).toEqual([`Removed watcher Wali (guest) from room ${code}`]);
   });
 
   it('removes a guest from a lobby and hands the host role on', async () => {

@@ -56,6 +56,8 @@ export function adminRoutes(
   onLookChanged: (userId: string, look: PlayerLook) => void = () => {},
   /** whether an account has the app open right now (live presence) */
   isOnline: (userId: string) => boolean = () => false,
+  /** the accounts online now, so the users list can put them first */
+  onlineIds: () => string[] = () => [],
 ): Router {
   const r = Router();
   /** an admin user with the live parts: online now, and no last-seen time while online */
@@ -194,7 +196,7 @@ export function adminRoutes(
     ...admin,
     ah(async (req, res) => {
       const limit = parseQueryInt(req.query.limit, 50, 100) || 50;
-      const page = await store.users.list({ search: parseSearch(req.query.search), limit, skip: parseQueryInt(req.query.skip, 0, 1_000_000) });
+      const page = await store.users.list({ search: parseSearch(req.query.search), limit, skip: parseQueryInt(req.query.skip, 0, 1_000_000), online: onlineIds() });
       res.json({ ...page, users: page.users.map(live) });
     }),
   );

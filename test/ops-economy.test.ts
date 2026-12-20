@@ -175,6 +175,39 @@ describe.skipIf(!MONGO)('coin ledger: every source and sink', () => {
     expect(r.totals).toEqual({ in: { spin: 150, login: 200 }, out: { shop: 40, stake: 100 }, net: 210 });
   });
 
+  it('coins by game: stakes won and lost, bets and rewards per game, accounts only, most coins in first', async () => {
+    const cols = store.users['cols'];
+    // games that end tomorrow, so other tests' games stay out of this window
+    const from = new Date(Date.now() + 86_400_000);
+    const at = (h: number) => new Date(from.getTime() + h * 3_600_000);
+    const [u1, u2, u3] = [new ObjectId(), new ObjectId(), new ObjectId()];
+    const seat = (userId: ObjectId | null, name: string, coinChange: number, bonus = 0, betChange = 0) => ({ userId, name, guest: false, bot: !userId, place: null, won: coinChange > 0, loser: false, kicked: false, coinChange, bonus, betChange, stats: zero });
+    const game = (kind: string | null, stake: number, endedAt: Date, players: unknown[], status = 'finished') => ({
+      _id: new ObjectId(), roomCode: 'ABCD', config: kind ? { game: kind } : {}, status, startedAt: endedAt, endedAt, durationSec: 60, stake, pot: 0, players, winnerName: null, loserName: null, awards: [],
+    });
+    await cols.games.insertMany([
+      // Hadd against bots: Asha wins 300, Bina pays 100, the bot's loss is nobody's
+      game('hadd', 100, at(1), [seat(u1, 'Asha', 300, 50), seat(u2, 'Bina', -100), seat(null, 'Bot', -100)]),
+      game('hadd', 0, at(2), [seat(u1, 'Asha', 0, 20)]),
+      // an old Bluff game saved without a kind, with call bets
+      game(null, 100, at(3), [seat(u2, 'Bina', 100, 0, 40), seat(u1, 'Asha', -100, 0, -40)]),
+      game('mela', 50, at(4), [seat(u3, 'Chetan', -50)], 'ended_early'),
+      // before the window
+      game('mela', 500, new Date(from.getTime() - 3_600_000), [seat(u3, 'Chetan', 900)]),
+    ] as never);
+    const rows = await store.economy.byGame(from);
+    expect(rows.map((r) => r.kind)).toEqual(['hadd', 'bluff', 'mela']);
+    expect(rows[0]).toMatchObject({ games: 2, staked: 1, won: 300, lost: 100, bets: 0, rewards: 70, net: 270, top: { userId: String(u1), name: 'Asha', net: 370, games: 2 }, biggest: { userId: String(u1), coins: 300 } });
+    expect(rows[1]).toMatchObject({ games: 1, staked: 1, won: 100, lost: 100, bets: 0, rewards: 0, net: 0, top: { name: 'Bina', net: 140 }, biggest: { name: 'Bina', coins: 100 } });
+    expect(rows[2]).toMatchObject({ games: 1, staked: 1, won: 0, lost: 50, net: -50, top: null, biggest: null });
+    // the report carries it; a window longer than saved games starts at the oldest kept day
+    const week = await store.economy.report(7);
+    expect(week.byGameFrom).toBe(week.from);
+    expect(Array.isArray(week.byGame)).toBe(true);
+    const long = await store.economy.report(90);
+    expect(long.byGameFrom).toBe(istDay(new Date(Date.now() - 29 * 86_400_000)));
+  });
+
   it('balances held: total, median and the top 1%, cached for 10 minutes', async () => {
     const cols = store.users['cols'];
     const all = await cols.users.find({}, { projection: { coins: 1 } }).toArray();

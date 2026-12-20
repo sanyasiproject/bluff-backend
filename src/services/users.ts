@@ -291,11 +291,25 @@ export class UserService {
     return session ? this.cols.users.findOne({ _id: session.userId, blocked: { $ne: true } }) : null;
   }
 
-  async list(q: { search: string; limit: number; skip: number }): Promise<{ users: AdminUser[]; total: number }> {
+  /** admins' list: accounts online now first, then the most recently seen (or signed in), then the newest */
+  async list(q: { search: string; limit: number; skip: number; online?: string[] }): Promise<{ users: AdminUser[]; total: number }> {
     const re = { $regex: escapeRegex(q.search), $options: 'i' };
     const filter: Filter<UserDoc> = q.search ? { $or: [{ username: re }, { displayName: re }] } : {};
+    const online = (q.online ?? []).filter((id) => ObjectId.isValid(id)).map((id) => new ObjectId(id));
     const [users, total] = await Promise.all([
-      this.cols.users.find(filter).sort({ createdAt: -1 }).skip(q.skip).limit(q.limit).toArray(),
+      this.cols.users
+        .aggregate<WithId<UserDoc>>(
+          [
+            { $match: filter },
+            { $addFields: { _online: { $in: ['$_id', online] }, _seen: { $ifNull: ['$lastSeenAt', '$lastLoginAt'] } } },
+            { $sort: { _online: -1, _seen: -1, createdAt: -1, _id: -1 } },
+            { $skip: q.skip },
+            { $limit: q.limit },
+            { $project: { _online: 0, _seen: 0 } },
+          ],
+          { allowDiskUse: true },
+        )
+        .toArray(),
       this.cols.users.countDocuments(filter),
     ]);
     return { users: users.map(toAdminUser), total };

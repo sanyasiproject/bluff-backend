@@ -1,6 +1,6 @@
 import { istDay } from '../days.js';
 import type { Collections } from '../db/documents.js';
-import type { CoinDay, CoinReason, EconomyReport, EconomyWarning } from '../types.js';
+import { GAME_HISTORY_DAYS, type CoinDay, type CoinReason, type EconomyGameRow, type EconomyReport, type EconomyWarning, type GameKind } from '../types.js';
 import { coinLedger } from './coinLedger.js';
 
 /** balances are read again after this long */
@@ -36,7 +36,10 @@ export class EconomyService {
       for (const [r, n] of Object.entries(out) as [CoinReason, number][]) totOut[r] = (totOut[r] ?? 0) + n;
       return { day, in: inn, out, net: sum(inn) - sum(out) };
     });
-    const held = await this.heldNow(now);
+    // saved games are kept GAME_HISTORY_DAYS, so the per-game part may start later than the window
+    const kept = istDay(new Date(now.getTime() - (GAME_HISTORY_DAYS - 1) * DAY_MS));
+    const byGameFrom = window[0] > kept ? window[0] : kept;
+    const [held, byGame] = await Promise.all([this.heldNow(now), this.byGame(new Date(`${byGameFrom}T00:00:00+05:30`))]);
     const totals = { in: totIn, out: totOut, net: sum(totIn) - sum(totOut) };
     return {
       at: now.toISOString(),
@@ -47,7 +50,83 @@ export class EconomyService {
       totals,
       held,
       warnings: warningsOf(totals, held),
+      byGame,
+      byGameFrom,
     };
+  }
+
+  /** coins won, lost, bet and rewarded per game in saved games that ended since `from` (accounts only), most coins into accounts first */
+  async byGame(from: Date): Promise<EconomyGameRow[]> {
+    const games = this.cols.games;
+    const match = { $match: { status: { $in: ['finished', 'ended_early'] }, endedAt: { $gte: from } } };
+    // older Bluff games were saved without a game kind
+    const kind = { $ifNull: ['$config.game', 'bluff'] };
+    const accounts = [match, { $unwind: '$players' }, { $match: { 'players.userId': { $ne: null } } }];
+    type Count = { _id: GameKind; games: number; staked: number };
+    type Money = { _id: GameKind; won: number; lost: number; bets: number; rewards: number; top: { userId: unknown; name: string; net: number; games: number } };
+    type Big = { _id: GameKind; userId: unknown; name: string; coins: number; at: Date };
+    const [counts, money, big] = await Promise.all([
+      games.aggregate<Count>([match, { $group: { _id: kind, games: { $sum: 1 }, staked: { $sum: { $cond: [{ $gt: ['$stake', 0] }, 1, 0] } } } }]).toArray(),
+      games
+        .aggregate<Money>([
+          ...accounts,
+          {
+            $group: {
+              _id: { kind, user: '$players.userId' },
+              name: { $last: '$players.name' },
+              games: { $sum: 1 },
+              won: { $sum: { $max: ['$players.coinChange', 0] } },
+              lost: { $sum: { $max: [{ $multiply: ['$players.coinChange', -1] }, 0] } },
+              bets: { $sum: { $ifNull: ['$players.betChange', 0] } },
+              rewards: { $sum: { $ifNull: ['$players.bonus', 0] } },
+            },
+          },
+          { $addFields: { net: { $add: [{ $subtract: ['$won', '$lost'] }, '$bets', '$rewards'] } } },
+          { $sort: { net: -1 } },
+          {
+            $group: {
+              _id: '$_id.kind',
+              won: { $sum: '$won' },
+              lost: { $sum: '$lost' },
+              bets: { $sum: '$bets' },
+              rewards: { $sum: '$rewards' },
+              top: { $first: { userId: '$_id.user', name: '$name', net: '$net', games: '$games' } },
+            },
+          },
+        ])
+        .toArray(),
+      games
+        .aggregate<Big>([
+          ...accounts,
+          { $match: { 'players.coinChange': { $gt: 0 } } },
+          { $sort: { 'players.coinChange': -1 } },
+          { $group: { _id: kind, userId: { $first: '$players.userId' }, name: { $first: '$players.name' }, coins: { $first: '$players.coinChange' }, at: { $first: '$endedAt' } } },
+        ])
+        .toArray(),
+    ]);
+    const moneyOf = new Map(money.map((m) => [m._id, m]));
+    const bigOf = new Map(big.map((b) => [b._id, b]));
+    const rows: EconomyGameRow[] = counts.map((c) => {
+      const m = moneyOf.get(c._id);
+      const b = bigOf.get(c._id);
+      const won = m?.won ?? 0;
+      const lost = m?.lost ?? 0;
+      const bets = m?.bets ?? 0;
+      const rewards = m?.rewards ?? 0;
+      return {
+        kind: c._id,
+        games: c.games,
+        staked: c.staked,
+        won,
+        lost,
+        bets,
+        rewards,
+        net: won - lost + bets + rewards,
+        top: m && m.top.net > 0 ? { userId: String(m.top.userId), name: m.top.name, net: m.top.net, games: m.top.games } : null,
+        biggest: b ? { userId: String(b.userId), name: b.name, coins: b.coins, at: b.at.toISOString() } : null,
+      };
+    });
+    return rows.sort((a, b) => b.net - a.net || b.won + b.lost - (a.won + a.lost) || b.games - a.games);
   }
 
   /** total, median and top-1% balances along the coins index; cached 10 minutes */

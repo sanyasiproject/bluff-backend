@@ -314,6 +314,35 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
     expect(Date.parse(after.lastSeen)).toBeGreaterThan(before);
   });
 
+  it('lists users for admins online first, then the most recently seen', async () => {
+    const boss = await register('boss_order');
+    await api().post('/api/admin/make-admin').set('X-Admin-Key', ADMIN_KEY).send({ username: 'boss_order' });
+    const bossAuth = bearer(boss.body.token);
+    await register('ord_aman');
+    await new Promise((r) => setTimeout(r, 15));
+    await register('ord_bela');
+    await new Promise((r) => setTimeout(r, 15));
+    const chandu = await register('ord_chandu');
+    const order = async () => (await api().get('/api/admin/users?search=ord_').set(bossAuth)).body.users.map((u: { username: string }) => u.username);
+    // nobody online: the latest sign-in first
+    expect(await order()).toEqual(['ord_chandu', 'ord_bela', 'ord_aman']);
+    // Aman signs in again: now the most recent
+    await new Promise((r) => setTimeout(r, 15));
+    expect((await api().post('/api/auth/login').send({ username: 'ord_aman', password: 'secret-pass-1' })).status).toBe(200);
+    expect(await order()).toEqual(['ord_aman', 'ord_chandu', 'ord_bela']);
+    // Bela opens the app: online players come first
+    const bela = await api().post('/api/auth/login').send({ username: 'ord_bela', password: 'secret-pass-1' });
+    const phone = await socketClient(bela.body.token);
+    let rows = await order();
+    for (let i = 0; i < 50 && rows[0] !== 'ord_bela'; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      rows = await order();
+    }
+    expect(rows).toEqual(['ord_bela', 'ord_aman', 'ord_chandu']);
+    phone.socket.disconnect();
+    expect(chandu.status).toBe(201);
+  });
+
   it('shows coin rank, friends and today\'s rewards on the profile', async () => {
     const raja = await register('rank_raja');
     const auth = bearer(raja.body.token);

@@ -50,7 +50,7 @@ export function adminRoomRoutes(store: Store, ops: () => AdminRoomOps | null): R
       const done = live().remove(code, parseMemberId(asPayload(req.body).playerId));
       if (!done) throw new ApiError(404, 'That player is not in the room any more');
       const who = done.bot ? `${done.name} (bot)` : done.accountId ? `${done.name} (account ${done.accountId})` : `${done.name} (guest)`;
-      await log(res, `Removed ${who} from room ${done.code}`);
+      await log(res, `Removed ${done.watcher ? 'watcher ' : ''}${who} from room ${done.code}`);
       res.json({ ok: true });
     }),
   );

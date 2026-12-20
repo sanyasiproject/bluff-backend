@@ -2,7 +2,7 @@ import type { Server } from 'socket.io';
 import type { GameEvent, GameRecord } from './models.js';
 import { roomChanged } from './persist/index.js';
 import type { Room, RoomManager } from './rooms.js';
-import { ADMIN_ROOM_TEXT, type AdminRoomRow, type AdminRoomSeat, type Announcement, type GameKind, type Phase, type RoomKickedEvent } from './types.js';
+import { ADMIN_ROOM_TEXT, type AdminRoomRow, type AdminRoomSeat, type AdminRoomWatcher, type Announcement, type GameKind, type Phase, type RoomKickedEvent } from './types.js';
 
 /** a room an admin closed, for the audit line */
 export interface AdminRoomClosed {
@@ -20,6 +20,8 @@ export interface AdminRoomRemoved {
   name: string;
   accountId: string | null;
   bot: boolean;
+  /** was watching, not seated */
+  watcher: boolean;
 }
 
 /** admin Rooms: what the routes ask of the live server */
@@ -56,6 +58,9 @@ export function adminRoomRowOf(room: Room): AdminRoomRow {
     connected: m.bot || !!m.socketId,
     away: room.isAway(m.id),
   }));
+  const watcherList: AdminRoomWatcher[] = room.members
+    .filter((m) => m.watching)
+    .map((m) => ({ id: m.id, name: m.name, accountId: m.userId, connected: !!m.socketId, byChoice: !!m.watchByChoice }));
   return {
     code: room.code,
     game: room.config.game ?? 'bluff',
@@ -65,8 +70,9 @@ export function adminRoomRowOf(room: Room): AdminRoomRow {
     locked: !!room.pin,
     openedAt: iso(room.openedAt),
     startedAt: room.startedAt ? room.startedAt.toISOString() : null,
-    watchers: room.members.filter((m) => m.watching).length,
+    watchers: watcherList.length,
     seats,
+    watcherList,
   };
 }
 
@@ -120,11 +126,13 @@ export function adminRoomOps(deps: AdminRoomDeps): AdminRoomOps {
     // the host's kick: mid-game their seat leaves the game and they pay nothing
     remove: (code, memberId) => {
       const room = openRoom(code);
-      if (!room || !room.members.some((m) => m.id === memberId)) return null;
+      const target = room?.members.find((m) => m.id === memberId);
+      if (!room || !target) return null;
+      const watcher = target.watching;
       const { kicked, events } = room.adminRemove(memberId);
       tell(kicked.socketId, code, 'removed');
       deps.afterExit(room, events, [room.note('room', `${kicked.name} was removed by an admin`)]);
-      return { code, name: kicked.name, accountId: kicked.userId, bot: kicked.bot };
+      return { code, name: kicked.name, accountId: kicked.userId, bot: kicked.bot, watcher };
     },
   };
 }
