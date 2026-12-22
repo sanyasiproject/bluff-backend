@@ -510,7 +510,7 @@ export class UserService {
     const erase = (username: string): UpdateFilter<UserDoc> => ({
       $set: { username, displayName: DELETED_NAME, nameWords: [], blocked: true, deletedAt: now },
       $unset: {
-        passwordHash: '', avatar: '', cardBack: '', tableTheme: '', habits: '', shop: '', giftsClaimed: '', resetCode: '',
+        passwordHash: '', avatar: '', cardBack: '', tableTheme: '', habits: '', shop: '', giftsClaimed: '', cupPrizes: '', resetCode: '',
         tutorials: '', favGames: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '', passwordRequestAt: '',
       },
     });

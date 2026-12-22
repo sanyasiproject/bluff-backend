@@ -1,7 +1,7 @@
 // What a cup looks like to apps: the full view (cup:update), its card in lists, and where an account stands in it.
 import type { CupDoc } from '../db/documents.js';
 import type { CupCard, CupCore, CupMatchView, CupTable, CupView } from '../types.js';
-import { accountSide, allTables, cupKindOf, nextMatchOf, resultText, sideName, sideStatus } from './engine/index.js';
+import { accountSide, allTables, cupKindOf, nextMatchOf, prizeSides, resultText, sideName, sideStatus } from './engine/index.js';
 
 /** a cup's moving parts for the engine */
 export const coreOf = (doc: CupDoc): CupCore => doc as unknown as CupCore;
@@ -31,7 +31,7 @@ export const activeEntrants = (doc: CupDoc) => doc.entrants.filter((e) => !e.lef
 
 /** the full view every follower gets; here: who is seated and connected at a table's room */
 export function viewOf(doc: CupDoc, online: (id: string) => boolean, here: (t: CupTable) => string[], now = Date.now()): CupView {
-  const { _id, rev: _rev, applied: _applied, updatedAt: _u, purgeAt: _p, entrantIds: _e, nextAt: _n, crowned: _c, lastGameAt: _l, voice: _v, ...rest } = doc;
+  const { _id, rev: _rev, applied: _applied, updatedAt: _u, purgeAt: _p, entrantIds: _e, nextAt: _n, crowned: _c, prizeDue: _d, lastGameAt: _l, voice: _v, ...rest } = doc;
   const matches = doc.matches.map((m) => ({ ...m, tables: m.tables.map((t) => ({ ...t, here: t.room && t.status !== 'done' ? here(t) : [] })) }));
   return {
     ...rest,
@@ -78,6 +78,15 @@ export function myCounts(doc: CupDoc, accountId: string): { ready: number; lobby
   return { ready, lobby: 0 };
 }
 
+/** a card's prize: the sides it counts, and what I won (cups that ended without one: neither) */
+function prizeOf(doc: CupDoc, accountId: string | null, sides: number): Pick<CupCard, 'prizeSides' | 'won'> {
+  if (doc.status === 'lobby') return { prizeSides: sides };
+  if (doc.status === 'running') return { prizeSides: prizeSides(coreOf(doc)) };
+  if (!doc.prizes) return {};
+  const won = doc.prizes.find((p) => p.id === accountId && p.state !== 'limit')?.coins;
+  return { prizeSides: prizeSides(coreOf(doc)), ...(won ? { won } : {}) };
+}
+
 /** the cup in a list: my place in it (accountId null: the public card) */
 export function cardOf(doc: CupDoc, accountId: string | null): CupCard {
   const active = activeEntrants(doc);
@@ -102,6 +111,7 @@ export function cardOf(doc: CupDoc, accountId: string | null): CupCard {
     championName: doc.championId ? nameOf(doc, doc.championId) : null,
     mine: accountId ? mineOf(doc, accountId) : null,
     next: shown ? { label: shown.label, deadline: shown.status === 'done' ? null : shown.deadline } : null,
+    ...prizeOf(doc, accountId, sides),
     updatedAt: doc.updatedAt.getTime(),
   };
 }

@@ -164,6 +164,11 @@ function podiumOf(cup: CupCore): string[][] {
   } else {
     // both semi-final losers share 3rd
     bronze = cup.matches.filter((m) => m.stage === fin.stage && m.round === fin.round - 1).flatMap((m) => loserOf(cup, m));
+    // straight from two groups to the final: the best of each group who didn't play it share it
+    if (!bronze.length && s.format === 'groups') {
+      const placed = out.flat();
+      bronze = cup.stages.filter((st) => st.kind === 'group').flatMap((st) => standings(cup, st.id).map((r) => r.side).filter((side) => !placed.includes(side) && !cup.gone.includes(side)).slice(0, 1));
+    }
   }
   if (bronze.length) out.push(bronze);
   return out;

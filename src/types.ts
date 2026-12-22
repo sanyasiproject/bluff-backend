@@ -2122,8 +2122,34 @@ export interface CupView extends CupCore {
   nextCode: string | null;
   /** why it ended before a champion ('host', 'idle', 'lobby') */
   endedWhy: string | null;
+  /** the coins this finished cup gave, by account (missing: still on, or a cup from before prizes) */
+  prizes?: CupPrize[];
   /** server time when this view was made, for countdowns */
   now: number;
+}
+
+/** due: on its way; paid: on the account; limit: over the day's CUP_PRIZE_DAILY, so not paid; gone: the account no longer exists */
+export type CupPrizeState = 'due' | 'paid' | 'limit' | 'gone';
+
+/** one person's prize from a finished cup */
+export interface CupPrize {
+  /** account id */
+  id: string;
+  /** 1 to 3 */
+  place: number;
+  coins: number;
+  state: CupPrizeState;
+}
+
+/** to every app of a winner once their prize is settled (cup:prize) */
+export interface CupPrizeEvent {
+  cupId: string;
+  code: string;
+  name: string;
+  place: number;
+  coins: number;
+  /** false: over the day's limit, nothing was paid */
+  paid: boolean;
 }
 
 /** a cup in a list (GET /api/me/cups) */
@@ -2146,6 +2172,10 @@ export interface CupCard {
   mine: 'ready' | 'playing' | 'waiting' | 'out' | 'champion' | 'lobby' | null;
   /** my next match: its label and join deadline (null: no limit); null when none */
   next?: { label: string; deadline: number | null } | null;
+  /** sides the prize counts right now (missing from older servers and cups without a prize) */
+  prizeSides?: number;
+  /** coins I won in it */
+  won?: number;
   updatedAt: number;
 }
 
@@ -2166,6 +2196,8 @@ export interface AdminCupsResponse {
 export interface MyCupsResponse {
   cups: CupCard[];
   trophies: CupTrophy[];
+  /** cup prizes paid to me today (IST), out of CUP_PRIZE_DAILY */
+  prizesToday?: number;
 }
 
 /** a cup won, kept on the account (newest first, at most CUPS.trophiesKeep) */
@@ -2271,6 +2303,13 @@ export const CUPS = {
   /** named cups a player can show on their profile */
   featuredMax: 3,
 } as const;
+
+/** cup prizes: 1st place's coins by people playing, from CUP_PRIZE_MIN up to CUPS.maxSolo; each step is bigger than the one before (2nd and 3rd: cupPrizes in the engine) */
+export const CUP_PRIZE_FIRST: readonly number[] = [17_000, 20_000, 24_000, 30_000, 39_000, 50_000, 63_000, 78_000, 95_000, 115_000, 140_000, 170_000, 205_000, 250_000];
+/** the fewest people who win a prize */
+export const CUP_PRIZE_MIN = 3;
+/** cup prizes one account can be paid in a day (IST), so cups can't be farmed */
+export const CUP_PRIZE_DAILY = 3;
 
 /** team names and colours in team cups, in order */
 export const CUP_TEAM_LOOKS: readonly { name: string; emoji: string; color: string }[] = [
@@ -6172,7 +6211,7 @@ export interface GameAnalytics {
 }
 
 /** why coins entered or left an account (coin_daily ledger) */
-export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift';
+export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift' | 'cup_prize';
 
 /** one IST day of the coin ledger */
 export interface CoinDay {

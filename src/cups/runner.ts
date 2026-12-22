@@ -16,6 +16,7 @@ import {
   type CupMatchLink,
   type CupMatchView,
   type CupMineEvent,
+  type CupPrizeEvent,
   type CupReadyEvent,
   type CupSettings,
   type CupTable,
@@ -31,8 +32,10 @@ import {
   cupKindOf,
   cupOver,
   cupPlayers,
+  cupPrizes,
   cupTier,
   cupSettingsProblems,
+  cupWinners,
   gameFits,
   giveWalkover,
   liveSides,
@@ -137,6 +140,8 @@ export class CupRunner {
   private readonly stopNotes = new Map<string, string>();
   /** rooms whose start was refused: the next try waits until then */
   private readonly noStartUntil = new Map<string, number>();
+  /** cups whose prizes are being paid right now */
+  private readonly paying = new Set<string>();
   private readonly nudgedAt = new Map<string, number>();
   private readonly invitedAt = new Map<string, number>();
   /** create, join and invite per account in the last minute */
@@ -822,6 +827,9 @@ export class CupRunner {
       return;
     }
     d.crowned = true;
+    d.prizes = cupWinners(coreOf(d), d.entrants.filter((e) => e.left).map((e) => e.id)).map((p) => ({ ...p, state: 'due' as const }));
+    d.prizeDue = d.prizes.length > 0;
+    if (d.prizeDue) tx.after.push(() => this.settlePrizes(d._id));
     this.feed(d, 'champion', CUP_FEED_TEXT.champion(nameOf(d, d.championId)));
     const champs = d.members[d.championId] ?? [d.championId];
     const players = activeEntrants(d).map((e) => e.id);
@@ -846,6 +854,38 @@ export class CupRunner {
       };
     };
     tx.after.push(() => void this.track(this.deps.store.crown(players, champs, trophy)).catch((err: Error) => console.error('[cups] could not give the trophy:', err.message)));
+  }
+
+  /** pays a finished cup's prizes in the background; what fails is tried again on the regular check */
+  private settlePrizes(id: string): void {
+    if (this.frozen || this.paying.has(id)) return;
+    this.paying.add(id);
+    void this.track(this.payPrizes(id))
+      .catch((err: Error) => console.error('[cups] could not pay the prizes:', err.message))
+      .finally(() => this.paying.delete(id));
+  }
+
+  private async payPrizes(id: string): Promise<void> {
+    const d = await this.load(id);
+    if (!d?.prizeDue || !d.prizes) return;
+    const at = new Date(d.endedAt ?? Date.now());
+    const states = new Map<string, 'paid' | 'limit' | 'gone'>();
+    for (const p of d.prizes) {
+      if (p.state !== 'due') continue;
+      const res = await this.deps.store.payPrize(p.id, id, p.coins, at);
+      states.set(p.id, res === 'already' ? 'paid' : res);
+      if (res !== 'paid' && res !== 'limit') continue;
+      const ev: CupPrizeEvent = { cupId: id, code: d.code, name: d.settings.name, place: p.place, coins: p.coins, paid: res === 'paid' };
+      const open = this.deps.presence.socketsOf(p.id);
+      for (const sid of open) this.deps.io.to(sid).emit('cup:prize', ev);
+      if (res !== 'paid' || open.length > 0 || !this.deps.pushOn()) continue;
+      const notice = { title: CUP_PUSH_TEXT.prizeTitle(p.coins), body: CUP_PUSH_TEXT.prizeBody(d.settings.name, p.place), url: `/?cup=${d.code}`, tag: `cup-prize-${id}` };
+      void this.track(this.deps.push(p.id, notice, 86_400)).catch((err: Error) => console.error('[cups] push:', err.message));
+    }
+    await this.mutate(id, (x) => {
+      x.prizes = x.prizes?.map((p) => ({ ...p, state: states.get(p.id) ?? p.state }));
+      x.prizeDue = false;
+    });
   }
 
   /** the cup ends before a champion (the host, a quiet cup, a lobby nobody started): its rooms close */
@@ -955,6 +995,8 @@ export class CupRunner {
       this.checkTimer = setInterval(() => void this.check().catch((err: Error) => console.error('[cups] check:', err)), this.times.checkMs);
       this.checkTimer.unref?.();
     }
+    // prizes a restart cut short
+    for (const d of await this.deps.store.prizeDue()) this.settlePrizes(d._id);
     const docs = await this.deps.store.unfinished();
     for (const d of docs) if (!this.doc(d._id)) this.keep(d);
     const soon = this.bootAt + this.times.liveGraceMs;
@@ -974,6 +1016,7 @@ export class CupRunner {
   /** live tables whose room is gone (or no longer playing) for liveGraceMs go back to waiting, or count the result left in the room; paused matches whose game is back */
   async check(now = Date.now()): Promise<void> {
     if (this.frozen) return;
+    for (const d of this.finished.values()) if (d.prizeDue) this.settlePrizes(d._id);
     for (const d of [...this.cups.values()]) {
       if (d.status !== 'running' || this.busy(d._id)) continue;
       for (const m of d.matches) {
@@ -1306,7 +1349,7 @@ export class CupRunner {
       return {};
     }
     const on = this.deps.pushOn();
-    const notice = { title: CUP_PUSH_TEXT.inviteTitle(user.displayName), body: CUP_PUSH_TEXT.inviteBody(d.settings.name), url: `/?cup=${d.code}`, tag: `cup-invite-${d._id}` };
+    const notice = { title: CUP_PUSH_TEXT.inviteTitle(user.displayName), body: CUP_PUSH_TEXT.inviteBody(d.settings.name, cupPrizes(d.settings.maxSides, d.settings.teams)[0] ?? 0), url: `/?cup=${d.code}`, tag: `cup-invite-${d._id}` };
     const sent = on ? await this.track(this.deps.push(friendId, notice, 3_600)) : 0;
     if (sent === 0) throw new GameError(on ? CUP_TEXT.friendOffline : CUP_TEXT.friendOfflineNoPush);
     this.invitedAt.set(pair, now);
@@ -1415,7 +1458,8 @@ export class CupRunner {
   async myCups(userId: string): Promise<MyCupsResponse> {
     const docs = await this.deps.store.mine(userId, new Date(Date.now() - MY_CUPS_DAYS * 86_400_000), MY_CUPS_MAX);
     const cups = docs.map((x) => cardOf(this.doc(x._id) ?? x, userId));
-    return { cups, trophies: await this.deps.store.trophiesOf(userId) };
+    const [trophies, prizesToday] = await Promise.all([this.deps.store.trophiesOf(userId), this.deps.store.prizesToday(userId)]);
+    return { cups, trophies, prizesToday };
   }
 
   /** GET /api/cups/:code: the cup's card (my place in it when logged in); null: no such cup */

@@ -1,8 +1,10 @@
 // Cups in MongoDB: one document per cup, every write guarded on its rev; trophies and cup counts on the accounts.
 import { randomInt } from 'node:crypto';
 import { MongoServerError, ObjectId, type AnyBulkWriteOperation } from 'mongodb';
+import { istDay } from '../days.js';
 import type { Collections, CupDoc, UserDoc } from '../db/documents.js';
-import { CUPS, type CupTrophy } from '../types.js';
+import { coinLedger } from '../services/coinLedger.js';
+import { CUP_PRIZE_DAILY, CUPS, type CupTrophy } from '../types.js';
 
 /** letters for cup codes (no I or O, like room codes) */
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -12,6 +14,9 @@ const CODE_TRIES = 12;
 export const CUP_APPLIED_KEEP = 200;
 /** a finished cup stays this long, then MongoDB deletes it */
 export const CUP_KEEP_MS = 60 * 86_400_000;
+
+/** cup prizes remembered per account (well over a day's limit, so a retry never pays twice) */
+export const CUP_PRIZES_KEEP = 50;
 
 export const newCupCode = (): string => Array.from({ length: CUPS.codeLength }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join('');
 
@@ -93,9 +98,41 @@ export class CupStore {
     if (ops.length > 0) await this.cols.users.bulkWrite(ops, { ordered: false });
   }
 
+  /** finished cups with prizes still to pay (a restart came in between) */
+  prizeDue(): Promise<CupDoc[]> {
+    return this.cols.cups.find({ status: 'done', prizeDue: true }).toArray();
+  }
+
+  /** pays one cup prize in one guarded write: once per cup, at most CUP_PRIZE_DAILY a day; already: paid by an earlier try */
+  async payPrize(userId: string, cup: string, coins: number, at: Date): Promise<'paid' | 'already' | 'limit' | 'gone'> {
+    if (!isAccount(userId)) return 'gone';
+    const _id = new ObjectId(userId);
+    const day = istDay(at);
+    const today = { $size: { $filter: { input: { $ifNull: ['$cupPrizes', []] }, cond: { $eq: ['$$this.day', day] } } } };
+    const res = await this.cols.users.updateOne(
+      { _id, deletedAt: { $exists: false }, 'cupPrizes.cup': { $ne: cup }, $expr: { $lt: [today, CUP_PRIZE_DAILY] } },
+      { $inc: { coins }, $push: { cupPrizes: { $each: [{ cup, day, coins }], $slice: -CUP_PRIZES_KEEP } } },
+    );
+    if (res.modifiedCount === 1) {
+      coinLedger.add('cup_prize', coins, at);
+      return 'paid';
+    }
+    const u = await this.cols.users.findOne({ _id }, { projection: { cupPrizes: 1, deletedAt: 1 } });
+    if (!u || u.deletedAt) return 'gone';
+    return u.cupPrizes?.some((p) => p.cup === cup) ? 'already' : 'limit';
+  }
+
   async trophiesOf(userId: string): Promise<CupTrophy[]> {
     if (!isAccount(userId)) return [];
     const u = await this.cols.users.findOne({ _id: new ObjectId(userId) }, { projection: { trophies: 1 } });
     return u?.trophies ?? [];
+  }
+
+  /** cup prizes paid to an account today (IST) */
+  async prizesToday(userId: string, now = new Date()): Promise<number> {
+    if (!isAccount(userId)) return 0;
+    const u = await this.cols.users.findOne({ _id: new ObjectId(userId) }, { projection: { cupPrizes: 1 } });
+    const day = istDay(now);
+    return u?.cupPrizes?.filter((p) => p.day === day).length ?? 0;
   }
 }

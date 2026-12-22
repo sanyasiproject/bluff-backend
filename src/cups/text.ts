@@ -93,6 +93,8 @@ export const CUP_FEED_TEXT = {
 export const CUP_PUSH_TEXT = {
   readyTitle: (label: string) => `🏆 Your ${label} is ready`,
   readyBody: (cup: string, wait: string | null) => (wait ? `${cup} · join within ${wait}` : `${cup} · tap to play`),
+  prizeTitle: (coins: number) => `🪙 You won ${coins.toLocaleString('en-IN')} coins!`,
+  prizeBody: (cup: string, place: number) => `${place === 1 ? '🥇 1st' : place === 2 ? '🥈 2nd' : '🥉 3rd'} in ${cup}`,
   inviteTitle: (from: string) => `${from} invited you to a cup`,
-  inviteBody: (cup: string) => `${cup} · tap to join`,
+  inviteBody: (cup: string, top: number) => `${cup} · free entry, win up to ${top.toLocaleString('en-IN')} coins`,
 } as const;

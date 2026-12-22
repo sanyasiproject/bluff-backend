@@ -107,6 +107,8 @@ export interface UserDoc {
   pass?: PassDoc;
   /** admin gifts paid to this account that are still running, at most GIFT_KEEP_CLAIMED (services/gifts.ts) */
   giftsClaimed?: ObjectId[];
+  /** cup prizes paid to this account, newest last, at most CUP_PRIZES_KEEP: each cup pays once, and `day` (IST) counts the daily limit (cups/store.ts) */
+  cupPrizes?: { cup: string; day: string; coins: number }[];
   /** a staked game's stake taken at its start, until the game settles or it's given back (services/escrow.ts) */
   held?: HeldStake;
   /** forgot-password code an admin turned on: only its hash, valid until `until`, wrong tries so far */
@@ -507,6 +509,8 @@ export interface CupDoc extends Omit<CupView, 'id' | 'now' | 'tables' | 'entrant
   nextAt: number | null;
   /** the champion's stats and trophies were written */
   crowned?: boolean;
+  /** some of `prizes` still have to be paid (tried again at boot and on the regular check) */
+  prizeDue?: boolean;
   /** when a game of this cup last finished (idle end) */
   lastGameAt?: number | null;
   /** cup voice: the host's switches (missing: watchers can talk, nobody muted) */

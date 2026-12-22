@@ -19,6 +19,7 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 | `gift` (in) | `UserService.giftCoins` | up to `DAILY_GIFT_LIMIT` (100) a day from a friend |
 | `admin` (in) | `UserService.adjustCoins` | any amount, audited |
 | `admin_gift` | `GiftService.claim` (on `GET /api/me`) | an admin's "Gift to everyone": 1–1,000,000 (`GIFT_MAX_COINS`) per account, once per gift, claimable 30 days; new money (counted as a free reward) |
+| `cup_prize` | `CupStore.payPrize` (when a cup finishes) | the top three of a cup: 1st 17,000 (3 people) to 250,000 (16 people), 50,000 at 8; 2nd half, 3rd a quarter (`CUP_PRIZE_FIRST`, `cupPrizes`); once per cup, at most 3 a day per account (`CUP_PRIZE_DAILY`); entry is free, so all of it is new money (counted as a free reward) |
 
 ## Sinks (coins out)
 
