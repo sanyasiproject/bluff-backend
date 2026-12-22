@@ -6236,7 +6236,7 @@ export interface EconomyGameRow {
 // ---------- admin gifts and coin alerts ----------
 
 /** most coins one admin gift gives each account */
-export const GIFT_MAX_COINS = 10_000;
+export const GIFT_MAX_COINS = 1_000_000;
 /** longest gift message, after trimming */
 export const GIFT_MESSAGE_MAX = 120;
 /** days an admin gift can be claimed after it is sent; then it has expired */
