@@ -11,42 +11,79 @@ const CONFUSABLE: Record<string, string> = {
 /** an admin word made of one repeated letter ("aa", "11") would match almost everything */
 export const BLOCKED_ONE_LETTER = 'A blocked word can’t be one letter repeated';
 
-/** normalized text, with where each character came from in the original (start and end, end not included) */
+/** normalized text: runs of one character are one, with where each run came from in the original (end not included) and how often it was typed */
 interface Mapped {
   text: string;
   from: number[];
+  /** end of the run's first unbroken stretch, and how many characters that is */
   to: number[];
+  count: number[];
+  /** the same with repeats spelled out on their own ("a.s.s") */
+  toAll: number[];
+  countAll: number[];
 }
+
+const fold = (ch: string) => LOOKALIKE[ch] ?? CONFUSABLE[ch] ?? ch;
+const kept = (ch: string | undefined) => ch !== undefined && [...ch.normalize('NFKC').toLowerCase()].some((c) => KEEP.test(fold(c)));
 
 /** NFKC (full-width and styled letters), lower case, look-alikes swapped, only letters and numbers, runs of one character made one; with the original spans */
 function normalizeMapped(input: string): Mapped {
+  const m: Mapped = { text: '', from: [], to: [], count: [], toAll: [], countAll: [] };
   const out: string[] = [];
-  const from: number[] = [];
-  const to: number[] = [];
+  const chars = [...input];
   let i = 0;
   // something was dropped since the last kept character
   let gap = false;
-  for (const ch of input) {
+  for (const [n, ch] of chars.entries()) {
     const start = i;
     i += ch.length;
     for (const low of ch.normalize('NFKC').toLowerCase()) {
-      const c = LOOKALIKE[low] ?? CONFUSABLE[low] ?? low;
+      const c = fold(low);
       if (!KEEP.test(c)) {
         gap = true;
         continue;
       }
+      const last = out.length - 1;
       // a repeat of the last kept character is one; right next to it, it stretches its span ("baaad", not "bad day")
-      if (out.length > 0 && out[out.length - 1] === c) {
-        if (!gap) to[to.length - 1] = i;
+      if (last >= 0 && out[last] === c) {
+        const alone = gap && !kept(chars[n - 1]) && !kept(chars[n + 1]);
+        if (!gap) {
+          m.to[last] = i;
+          m.count[last]++;
+        }
+        if (!gap || alone) {
+          m.toAll[last] = i;
+          m.countAll[last]++;
+        }
         continue;
       }
       gap = false;
       out.push(c);
-      from.push(start);
-      to.push(i);
+      m.from.push(start);
+      m.to.push(i);
+      m.toAll.push(i);
+      m.count.push(1);
+      m.countAll.push(1);
     }
   }
-  return { text: out.join(''), from, to };
+  m.text = out.join('');
+  return m;
+}
+
+/** a blocked word: its folded letters, and which of them it doubles ("ass" needs a double s, so "Asha" is fine) */
+interface BlockedWord {
+  text: string;
+  /** 1, or 2 for a letter typed twice or more */
+  need: number[];
+}
+
+/** every place the word starts in the text (indexes of its folded letters) */
+function findWord(m: Mapped, w: BlockedWord): number[] {
+  const hits: number[] = [];
+  for (let at = m.text.indexOf(w.text); at !== -1; at = m.text.indexOf(w.text, at + 1)) {
+    if (w.need.every((n, k) => m.countAll[at + k] >= n)) hits.push(at);
+  }
+  return hits;
 }
 
 /** the form blocked words are matched in: "B@d", "b.a.d" and "baaad" all become "bad" */
@@ -56,11 +93,18 @@ export function normalizeForBlock(text: string): string {
 
 /** the admin's blocked words, held in memory: names are checked, chat is masked */
 export class BlockedWords {
-  private words: string[] = [];
+  private words: BlockedWord[] = [];
 
   /** replaces the list (already cleaned by the settings patch) */
   set(list: readonly string[]): void {
-    this.words = [...new Set(list.map(normalizeForBlock).filter((w) => w.length > 0))];
+    const words = new Map<string, BlockedWord>();
+    for (const raw of list) {
+      const m = normalizeMapped(raw);
+      if (m.text.length === 0) continue;
+      const need = m.countAll.map((n) => Math.min(n, 2));
+      words.set(`${m.text}:${need.join('')}`, { text: m.text, need });
+    }
+    this.words = [...words.values()];
   }
 
   get size(): number {
@@ -70,8 +114,8 @@ export class BlockedWords {
   /** the text has a blocked word somewhere, however it was spaced or spelled */
   hasBlocked(text: string): boolean {
     if (this.words.length === 0) return false;
-    const norm = normalizeForBlock(text);
-    return this.words.some((w) => norm.includes(w));
+    const m = normalizeMapped(text);
+    return this.words.some((w) => findWord(m, w).length > 0);
   }
 
   /** each blocked word in the text, from its first to its last letter, shown as the mask; the rest stays as typed */
@@ -79,8 +123,15 @@ export class BlockedWords {
     if (this.words.length === 0) return text;
     const m = normalizeMapped(text);
     const spans: [number, number][] = [];
+    // where a match's last letter ends: past the spelled-out repeats only when the word needs them
+    const ends = new Map<number, number>();
     for (const w of this.words) {
-      for (let at = m.text.indexOf(w); at !== -1; at = m.text.indexOf(w, at + 1)) spans.push([at, at + w.length - 1]);
+      for (const at of findWord(m, w)) {
+        const last = at + w.need.length - 1;
+        spans.push([at, last]);
+        const end = m.count[last] >= w.need[w.need.length - 1] ? m.to[last] : m.toAll[last];
+        ends.set(last, Math.max(ends.get(last) ?? 0, end));
+      }
     }
     if (spans.length === 0) return text;
     spans.sort((a, b) => a[0] - b[0]);
@@ -95,7 +146,7 @@ export class BlockedWords {
     let pos = 0;
     for (const [a, b] of merged) {
       out += text.slice(pos, m.from[a]) + BLOCKED_MASK;
-      pos = m.to[b];
+      pos = ends.get(b)!;
     }
     return out + text.slice(pos);
   }

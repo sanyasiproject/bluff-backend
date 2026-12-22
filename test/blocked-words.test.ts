@@ -63,6 +63,21 @@ describe('blocked words: normalizing and masking', () => {
     expect(w.mask('tum गंदा ho')).toBe(`tum ${BLOCKED_MASK} ho`);
   });
 
+  it('a word with a double letter needs the double: "ass" never blocks Asha', () => {
+    const w = new BlockedWords();
+    w.set(['ass', 'gaali']);
+    for (const t of ['Asha', 'Ashok', 'Vikas', 'Jasmine', 'was sad', 'as soon as possible', 'has some', 'gali']) {
+      expect(w.hasBlocked(t), t).toBe(false);
+      expect(w.mask(t), t).toBe(t);
+    }
+    for (const t of ['ass', 'ASSS', 'a55', 'a$$', 'a.s.s', 'a s s', 'aa sss', 'gaaali']) expect(w.hasBlocked(t), t).toBe(true);
+    expect(w.mask('you a.s.s, ok')).toBe(`you ${BLOCKED_MASK}, ok`);
+    expect(w.mask('asss hole')).toBe(`${BLOCKED_MASK} hole`);
+    // both spellings can be on the list at once
+    w.set(['ass', 'as']);
+    expect(w.hasBlocked('Asha')).toBe(true);
+  });
+
   it('the settings patch cleans the list and refuses bad ones', () => {
     expect(parseSettingsPatch({ blockedWords: [' Bad ', 'bad', '', 'Gaali'] })).toEqual({ blockedWords: ['bad', 'gaali'] });
     expect(parseSettingsPatch({ blockedWords: [] })).toEqual({ blockedWords: [] });

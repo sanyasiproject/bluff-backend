@@ -3428,6 +3428,7 @@ export const VOTE_ERROR_TEXT = {
   hostTwo: 'The host can be voted out only when 3 or more people are playing',
   notWaiting: 'No vote is waiting for you',
   strictKick: "On staked and ranked tables the host can't remove a player mid-game",
+  lastCards: 'Their last cards are still in play. Call them or let them stand first',
 } as const;
 
 /** may I start a remove vote on targetId (the server checks again): I'm seated and not the host, the target is another person, none running; the host only with minPeople+ seated people */

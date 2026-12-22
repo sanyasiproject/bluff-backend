@@ -11,6 +11,8 @@ export interface LoggedPlay extends PlayReveal {
   open: boolean;
   /** hid at least one card that doesn't back up the claim (the Kismat card does) */
   lie: boolean;
+  /** had a Card Shield, so nobody could call it */
+  shielded: boolean;
 }
 
 // Server-only shapes, never sent to clients as-is

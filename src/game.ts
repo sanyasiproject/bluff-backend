@@ -340,7 +340,7 @@ export class Game {
   playLogOf(playerId: string): LoggedPlay[] {
     return this.playLog
       .filter((l) => l.playerId === playerId)
-      .map((l) => ({ rank: l.rank, cards: [...l.cards], called: l.called, caught: l.caught, open: !l.settled, lie: l.cards.some((c) => !this.backs(c, l.rank)) }));
+      .map((l) => ({ rank: l.rank, cards: [...l.cards], called: l.called, caught: l.caught, open: !l.settled, lie: l.cards.some((c) => !this.backs(c, l.rank)), shielded: l.shielded }));
   }
 
   /** who caught whom lying this game, for the saved game */

@@ -96,6 +96,16 @@ describe('secret cards: the deal', () => {
 });
 
 describe('secret cards: Bluff progress, from the player own game only', () => {
+  it('sneak2: a lie behind a Card Shield got past nobody', () => {
+    for (const shield of [true, false]) {
+      const [b1, a1] = [card('2'), card('9')];
+      const g = bluff({ b: [b1, card('3'), card('5')], a: [a1, card('J'), card('Q')] }, { ...BLUFF, shields: 2 });
+      g.play('b', ids(b1), 'K', shield);
+      g.pass('a');
+      expect(inBluff(g, 'b', 'sneak2')?.progress).toBe(shield ? 0 : 1);
+    }
+  });
+
   it('catch2: liars they caught, up to 2', () => {
     const [b1, b2, b3] = [card('2'), card('3'), card('4')];
     const [a1, a2] = [card('9'), card('10')];
@@ -210,7 +220,7 @@ describe('secret cards: Bluff plays that count', () => {
     const g = bluff({ a: [two, card('K')], b: [nine, card('J')] });
     g.play('a', ids(two), 'Q');
     // the last play can still be called, so it's open
-    expect(g.playLogOf('a')).toEqual([{ rank: 'Q', cards: [two], called: false, caught: false, open: true, lie: true }]);
+    expect(g.playLogOf('a')).toEqual([{ rank: 'Q', cards: [two], called: false, caught: false, open: true, lie: true, shielded: false }]);
     expect(g.playLogOf('b')).toEqual([]);
     // a copy: changing it changes nothing in the game
     g.playLogOf('a')[0].cards.push(nine);

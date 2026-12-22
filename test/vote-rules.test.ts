@@ -155,6 +155,58 @@ describe('vote rules (room)', () => {
     expect(casual.r.hostKick(casual.ms[0].id, casual.ms[1].id).kicked).toBe(casual.ms[1]);
   });
 
+  /** a staked or casual Bluff game where Asha plays her last card */
+  function lastCard(stake: number) {
+    const { r, ms } = room(['Host', 'Asha', 'Bina', 'Chetan']);
+    const [h, a, b, c] = ms;
+    r.setConfig(h.id, parseConfig({ decks: 1, bluffRule: 'one', stake }));
+    r.start(h.id);
+    const g = r.game!;
+    g.turnId = a.id;
+    g.hands.set(a.id, g.hand(a.id).slice(0, 1));
+    const last = g.hand(a.id)[0];
+    g.play(a.id, [last.id], last.rank);
+    expect(g.goingOut()).toBe(a.id);
+    return { r, g, h, a, b, c };
+  }
+
+  it('removing the player who already finished 1st: they keep the win, by the host or by a vote', () => {
+    for (const stake of [100, 0]) {
+      const { r, g, h, a, b, c } = lastCard(stake);
+      for (const p of [b, c, h]) g.pass(p.id);
+      expect(g.places).toEqual([a.id]);
+      if (stake > 0) expect(r.voteOut(a.id)).toMatchObject({ forfeit: false });
+      else r.hostKick(h.id, a.id);
+      expect(r.members).not.toContain(a);
+      expect(r.phase).toBe('playing');
+      r.removeMember(b.id);
+      r.removeMember(c.id);
+      expect(r.phase).toBe('over');
+      expect(r.snapshot('finished')!.players.find((p) => p.memberId === a.id)).toMatchObject({ won: true, kicked: false, place: 1 });
+    }
+  });
+
+  it('staked: no vote can take out someone whose last cards can still be called; casual: it is their forfeit', () => {
+    const { r, g, h, a, b, c } = lastCard(100);
+    expect(() => r.startVote(b.id, a.id, 0)).toThrow(VOTE_ERROR_TEXT.lastCards);
+    for (const p of [b, c, h]) g.pass(p.id);
+    r.startVote(b.id, a.id, 0);
+    expect(r.vote).not.toBeNull();
+
+    // already voting when the last card goes down: no yes counts, a no still does
+    const two = lastCard(0);
+    two.r.startVote(two.b.id, two.a.id, 0);
+    Object.assign(two.r.game!.config, { stake: 100 });
+    expect(two.r.strict).toBe(true);
+    expect(() => two.r.castVote(two.c.id, true)).toThrow(VOTE_ERROR_TEXT.lastCards);
+    two.r.castVote(two.c.id, false);
+    expect(two.r.settleVote(1)).toMatchObject({ outcome: 'failed' });
+
+    const casual = lastCard(0);
+    expect(casual.r.voteOut(casual.a.id)).toMatchObject({ forfeit: true });
+    expect(casual.g.forfeited.has(casual.a.id)).toBe(true);
+  });
+
   it('rated chess counts as locked: no kick of the opponent mid-game', () => {
     const { r, ms } = room(['Host', 'Asha']);
     const [h, a] = ms;

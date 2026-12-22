@@ -549,6 +549,8 @@ export class Room {
       this.departed.set(targetId, target);
       // a shared seat plays on with the rest; the removed person pays nothing and wins nothing
       if (this.playsOnWithout(targetId)) this.seatLeft.set(targetId, true);
+      // already finished: like leaving, they keep their place and what it wins
+      else if (this.phase === 'playing' && this.table.placeOf(seat) !== null) events = this.table.leave(seat);
       else if (this.phase === 'playing') events = this.table.removePlayer(seat);
     }
     this.members = this.members.filter((m) => m.id !== targetId);
@@ -1560,10 +1562,16 @@ export class Room {
     return { seated: this.members.filter((m) => this.seatedNow(m)), hostId: this.hostId };
   }
 
+  /** locked tables: nobody is voted out while their last cards can still be called, or a vote could void a win */
+  private assertLastCardsSettled(targetId: string): void {
+    if (this.fairLocked && this.game?.goingOut() === this.seatOf(targetId)) throw new GameError(VOTE_ERROR_TEXT.lastCards);
+  }
+
   /** a seated person (not the host) starts a vote to remove someone; their own yes counts */
   startVote(by: string, targetId: string, now = Date.now(), ms: number = REMOVE_VOTE.ms, approveMs: number = REMOVE_VOTE.approveMs): Member {
     this.assertNotCup();
     dropExpired(this.voteCooldown, now);
+    this.assertLastCardsSettled(targetId);
     const target = assertCanStartVote(this.members, this.voteSeats(), this.vote, this.voteCooldown, by, targetId, now);
     this.vote = { target: targetId, by, votes: new Map([[by, true]]), endsAt: now + ms, hostTarget: targetId === this.hostId, awaitingHost: false, approveMs };
     return target;
@@ -1579,6 +1587,7 @@ export class Room {
     if (!m.bot && !this.seatedNow(m)) throw new GameError(VOTE_ERROR_TEXT.watcherVote);
     if (by === this.hostId && !v.hostTarget) throw new GameError('The host decides once everyone has voted');
     if (m.bot || !m.socketId) throw new GameError("You can't vote");
+    if (yes) this.assertLastCardsSettled(v.target);
     v.votes.set(by, yes);
   }
 
@@ -1608,6 +1617,7 @@ export class Room {
     const v = this.vote;
     if (!v?.awaitingHost || v.target === by) throw new GameError(VOTE_ERROR_TEXT.notWaiting);
     const target = this.member(v.target);
+    if (yes) this.assertLastCardsSettled(v.target);
     this.vote = null;
     if (!yes) this.voteCooldown.set(v.target, now + REMOVE_VOTE.cooldownMs);
     return { outcome: yes ? 'passed' : 'declined', target, by: v.by };
@@ -1619,7 +1629,7 @@ export class Room {
     const seat = this.seatOf(targetId);
     const inGame = this.phase === 'playing' && !!this.table?.order.includes(seat);
     const kick = inGame && this.fairLocked;
-    const forfeit = inGame && !kick && this.inPlay(seat);
+    const forfeit = inGame && !kick && (this.inPlay(seat) || this.game?.goingOut() === seat);
     const events = kick ? this.adminRemove(targetId).events : this.removeMember(targetId);
     const newHost = this.hostId !== wasHost ? (this.members.find((m) => m.id === this.hostId) ?? null) : null;
     return { events, forfeit, newHost };

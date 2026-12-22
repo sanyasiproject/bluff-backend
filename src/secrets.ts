@@ -5,8 +5,8 @@ import { SECRET_MISSIONS, secretMissionOf, type GameKind, type SecretView } from
 /** the play hid at least one card that doesn't back up its claim */
 const hasFake = (p: LoggedPlay) => p.lie;
 
-/** a lie that got past everyone: it stood or survived a call, and can't be called any more */
-const gotAway = (p: LoggedPlay) => hasFake(p) && !p.caught && !p.open;
+/** a lie that got past everyone: it stood or survived a call, and can't be called any more; a shielded one got past nobody */
+const gotAway = (p: LoggedPlay) => hasFake(p) && !p.caught && !p.open && !p.shielded;
 
 /** what each secret mission card counts, from its holder's own stats and plays */
 const COUNTERS: Record<string, (s: PlayerStats, plays: readonly LoggedPlay[]) => number> = {

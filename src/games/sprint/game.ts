@@ -258,9 +258,9 @@ export class SprintGame implements TableGame<Card> {
     return this.drop(id, true);
   }
 
-  /** the host removed a player: no place, nothing won */
+  /** the host removed a player: no place, nothing won; a settled finish stands */
   removePlayer(id: string): GameEvent[] {
-    if (this.over || !this.order.includes(id) || this.kicked.has(id)) return [];
+    if (this.over || !this.order.includes(id) || this.kicked.has(id) || this.settled.has(id)) return [];
     if (!this.isOut(id)) this.stopCar(id);
     this.kicked.add(id);
     return this.drop(id, false);

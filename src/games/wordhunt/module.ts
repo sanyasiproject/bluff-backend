@@ -40,7 +40,8 @@ export const wordhuntModule: GameModule<WordHuntGame> = {
   // the countdown, bots' words, the round's end and the next round, on the server's clock
   auto(g) {
     const step = g.nextStep();
-    return step ? { delayMs: Math.max(0, step.at - g.now()), run: step.run, quiet: true } : null;
+    // the step after a reveal opens the next countdown: everyone needs that view
+    return step ? { delayMs: Math.max(0, step.at - g.now()), run: step.run, quiet: g.phase !== 'reveal' } : null;
   },
   clock: () => null,
   // nobody has a turn: bots find words through auto()
