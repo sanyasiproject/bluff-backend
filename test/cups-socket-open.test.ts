@@ -51,7 +51,7 @@ describe.skipIf(!MONGO)('open cups and start times', () => {
   };
   /** one whole game: both ask for it, the loser resigns after a real while */
   const beat = async (winner: Player, loser: Player, cup: CupView, ms = REAL_MS) => {
-    for (const p of [winner, loser]) expect((await want(p, cup)).error).toBeUndefined();
+    for (const p of [winner, loser]) expect((await want(p, cup)).cup?.id).toBe(cup.id);
     const m = await sit(winner, loser, cup);
     await wait(ms);
     expect((await send(loser, 'game:move', { kind: 'nava', move: { type: 'resign' } })).ok).toBe(true);

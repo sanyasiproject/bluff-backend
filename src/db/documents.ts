@@ -1,6 +1,6 @@
 import type { Collection, ObjectId } from 'mongodb';
 import type { Habits, PlayerStats } from '../models.js';
-import type { AppBanner, AppMaintenance, AuditAction, CoinReason, ForfeitReason, GameSwitch, ChessColor, ChessEndReason, ChessGamePlayer, ChessPerf, ChessRating, ChessSpeed, ChessVariant, CupEntrant, CupTrophy, CupView, GameConfig, GameKind, GameReplay, LeagueStats, LifetimeStats, Role, SeasonResult, ShopLookKind } from '../types.js';
+import type { AppBanner, AppMaintenance, AuditAction, CoinReason, ForfeitReason, GameSwitch, ChessColor, ChessEndReason, ChessGamePlayer, ChessPerf, ChessRating, ChessSpeed, ChessVariant, CupEntrant, CupEntryEvent, CupTrophy, CupView, GameConfig, GameKind, GameReplay, LeagueStats, LifetimeStats, Role, SeasonResult, ShopLookKind } from '../types.js';
 
 /** database and collection names, all overridable from env */
 export interface DbNames {
@@ -115,6 +115,10 @@ export interface UserDoc {
   friendSpin?: FriendSpinDoc;
   /** a staked game's stake taken at its start, until the game settles or it's given back (services/escrow.ts) */
   held?: HeldStake;
+  /** game prices paid for games that aren't saved yet (services/gameFees.ts): gone once the game is saved, given back if it never was. A list: someone can leave a running game and start another */
+  gameFees?: HeldStake[];
+  /** entries paid into cups that haven't settled yet (cups/store.ts): each goes once, back or into its cup's pot */
+  cupEntries?: { id: string; cup: string; coins: number; at: Date }[];
   /** forgot-password code an admin turned on: only its hash, valid until `until`, wrong tries so far */
   resetCode?: { hash: string; until: Date; tries: number };
   /** when the account last asked the admins for a password change (one ask every PASSWORD_REQUEST_EVERY_H hours) */
@@ -361,6 +365,8 @@ export interface SettingsDoc {
   chat?: Partial<import('../types.js').AppChat>;
   /** blocked words for names, room chat and DMs (src/blockedWords.ts); missing: none */
   blockedWords?: string[];
+  /** coin prices (src/switches.ts); missing (or a missing field): COIN_RULES */
+  coins?: Partial<import('../types.js').CoinRules>;
   updatedBy: ObjectId | null;
   updatedAt: Date;
 }
@@ -551,4 +557,16 @@ export interface CupDoc extends Omit<CupView, 'id' | 'now' | 'tables' | 'entrant
   removed?: string[];
   /** cup voice: the host's switches (missing: watchers can talk, nobody muted) */
   voice?: { watchTalk: boolean; muted: string[] };
+  /** entries held for this cup by account: the entry's id on the account (UserDoc.cupEntries) and its coins (missing: free entry) */
+  paid?: Record<string, { id: string; coins: number }>;
+  /** entries on their way out, tried again until each is done: coins to give for one (the whole entry back, a part of the pot, or 0) */
+  settle?: CupSettleDoc[];
+}
+
+/** one entry to settle: whose, its id on the account, what they get for it, and why it goes back (missing: it went into the pot) */
+export interface CupSettleDoc {
+  user: string;
+  entry: string;
+  coins: number;
+  back?: CupEntryEvent['why'];
 }

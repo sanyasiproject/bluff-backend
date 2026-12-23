@@ -2,6 +2,8 @@
 import { istClock } from '../days.js';
 import { CUPS } from '../types.js';
 
+const amount = (n: number): string => `${n.toLocaleString('en-IN')} coins`;
+
 /** refusals players see */
 export const CUP_TEXT = {
   noAccounts: 'Cups need accounts on this server',
@@ -57,6 +59,11 @@ export const CUP_TEXT = {
   haveGame: 'You already have a game in this cup',
   mostGames: `You've played ${CUPS.openMax} games here, the most one cup allows`,
   removed: 'The host took you out of this cup',
+  /** cups with an entry: more to pay than the app showed (older apps show nothing) */
+  entryShown: (entry: number) => `This cup costs ${amount(entry)} to join. Reload the app and join again`,
+  entryShort: (entry: number, have: number, host = false) => `You need ${amount(entry)} to ${host ? 'make this cup' : 'join'}. You have ${have.toLocaleString('en-IN')}`,
+  entryMax: (most: number) => `The entry can be up to ${amount(most)}`,
+  entryOff: 'Cups are free to join right now. Make the entry free',
 } as const;
 
 /** notes in a cup match room */
@@ -120,5 +127,7 @@ export const CUP_PUSH_TEXT = {
   callTitle: (name: string) => `🎮 ${name} wants a game`,
   callBody: (cup: string) => `${cup} · tap to play now`,
   inviteTitle: (from: string) => `${from} invited you to a cup`,
-  inviteBody: (cup: string, top: number) => `${cup} · free entry, win up to ${top.toLocaleString('en-IN')} coins`,
+  /** paid: their entry is still in, so coming back costs nothing */
+  inviteBody: (cup: string, top: number, entry = 0, paid = false) =>
+    paid ? `${cup} · Your entry is still in. Win up to ${amount(top)}` : entry > 0 ? `${cup} · Entry ${amount(entry)}. Win up to ${amount(top)}` : `${cup} · free entry, win up to ${amount(top)}`,
 } as const;

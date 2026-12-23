@@ -1494,6 +1494,12 @@ export interface GiftReceived {
   amount: number;
 }
 
+/** coins:back: a game's price came back to an account that isn't at its table any more (removed, or it ended in its first minute after they left) */
+export interface CoinsBackEvent {
+  game: GameKind;
+  coins: number;
+}
+
 /** table themes: the felt a player plays on, and the seat box everyone else sees around their name; some unlock with level */
 export const TABLE_THEMES = [
   { id: 'classic', name: 'Classic green', emoji: '🟢', level: 1 },
@@ -1783,6 +1789,10 @@ export interface CoinResult {
   passXp?: number;
   /** a new player's sure coins for joining with a friend's link, paid by their first real game (already in coins) */
   welcome?: { coins: number; from: string };
+  /** what this game cost me to play (its price, taken at the start; the stake is in change); missing: nothing, or it came back */
+  fee?: number;
+  /** the game ended in its first FEE_BACK_SEC seconds (or the server stopped it), so its price came back; missing: it didn't */
+  feeBack?: number;
 }
 
 export interface LastPlayView {
@@ -1821,6 +1831,8 @@ export interface RoomView {
   hostId: string;
   phase: Phase;
   config: GameConfig;
+  /** coins each player pays when a game starts in this room now, on top of any stake; missing: free (cup matches, older servers) */
+  fee?: number;
   players: PublicPlayer[];
   /** people in the room without a seat in the current game */
   watchers: WatcherView[];
@@ -1984,6 +1996,8 @@ export interface CupSettings {
   closeAt?: number | null;
   /** friends of the people in it see it on their Home and can join; missing: yes */
   findable?: boolean;
+  /** coins each player pays to come in, all of it for the winners on top of the prizes; 0 or missing: free entry. Set when the cup is made */
+  entry?: number;
 }
 
 export type CupStageKind = 'knockout' | 'league' | 'group' | 'playoff';
@@ -2123,6 +2137,8 @@ export interface CupEntrant {
   left: boolean;
   /** has the app open right now */
   online: boolean;
+  /** their entry is in the pot, so coming back costs nothing (missing: free entry, or it went back) */
+  paid?: boolean;
 }
 
 export interface CupTeamView {
@@ -2185,6 +2201,8 @@ export interface CupView extends CupCore {
   endedWhy: string | null;
   /** the coins this finished cup gave, by account (missing: still on, or a cup from before prizes) */
   prizes?: CupPrize[];
+  /** the entries paid in, all for the winners (missing: free entry, or they went back) */
+  pot?: number;
   /** a lobby with a start time: when it starts by itself; null: it waits for more players (or the host) */
   goAt?: number | null;
   /** open cups: who wants a game now and since when, longest first */
@@ -2204,8 +2222,11 @@ export interface CupPrize {
   id: string;
   /** 1 to 3; 0: the finish prize (CUP_FINISH_PRIZE) */
   place: number;
+  /** the prize itself; 0: only a part of the entries (a cup too small for prizes) */
   coins: number;
   state: CupPrizeState;
+  /** their part of the entries, on top of coins and outside the day's limit (missing: free entry) */
+  pot?: number;
 }
 
 /** to every app of a winner once their prize is settled (cup:prize) */
@@ -2216,8 +2237,19 @@ export interface CupPrizeEvent {
   /** 1 to 3; 0: the finish prize */
   place: number;
   coins: number;
-  /** false: over the day's limit, nothing was paid */
+  /** false: over the day's limit, so coins weren't paid */
   paid: boolean;
+  /** their part of the entries, always paid (missing: free entry) */
+  pot?: number;
+}
+
+/** an entry came back, to every open app of its account (cup:entry): they left before it started (unplayed: before a first game of an open cup), the host took them out, or the cup ended without a winner */
+export interface CupEntryEvent {
+  cupId: string;
+  code: string;
+  name: string;
+  coins: number;
+  why: 'left' | 'removed' | 'ended' | 'unplayed';
 }
 
 /** a cup in a list (GET /api/me/cups) */
@@ -2242,8 +2274,12 @@ export interface CupCard {
   next?: { label: string; deadline: number | null } | null;
   /** sides the prize counts right now (missing from older servers and cups without a prize) */
   prizeSides?: number;
-  /** coins I won in it */
+  /** coins I won in it (my part of the entries too) */
   won?: number;
+  /** coins to come in (missing: free entry) */
+  entry?: number;
+  /** the entries paid in so far (missing: free entry) */
+  pot?: number;
   /** when it starts by itself, or an open cup's meeting time (null or missing: none) */
   startAt?: number | null;
   /** open cups: when it closes */
@@ -2325,6 +2361,8 @@ export interface CupInviteEvent {
   name: string;
   fromId: string;
   fromName: string;
+  /** coins to come in (missing: free entry) */
+  entry?: number;
 }
 
 /** to every app of the people in a cup: it starts soon, or it's time to meet (cup:soon) */
@@ -2408,6 +2446,8 @@ export const CUPS = {
   /** open cups: minutes from now they must stay open at least, and hours at most */
   openShortest: 20,
   openLongest: 24,
+  /** the smallest entry a host can ask (the biggest: CoinPrices.cupEntryMax) */
+  entryMin: 10,
   /** a start time can be this many days ahead; everyone in the cup is reminded this many minutes before */
   startAheadDays: 7,
   remindMin: 15,
@@ -3114,6 +3154,8 @@ export interface AppSettings {
   chat: AppChat;
   /** blocked words for names, room chat and DMs (admin only, never in PublicSettings; missing: none) */
   blockedWords?: string[];
+  /** what games, messages and cup entries cost (missing from older servers) */
+  coins?: CoinRules;
   /** the admin who last changed it, and when; null if never changed */
   updatedBy: string | null;
   updatedAt: string | null;
@@ -6206,6 +6248,8 @@ export interface PublicSettings {
   season?: PublicSeason;
   /** games by how many were played by everyone in the last POPULAR_DAYS days, most first (games never played are left out); missing: catalog order */
   popular?: GameKind[];
+  /** what games, messages and cup entries cost now; missing (guest-only and older servers): everything is free */
+  coins?: CoinPrices;
   /** ISO; null when never changed */
   updatedAt: string | null;
 }
@@ -6222,6 +6266,88 @@ export function byPopularity<T extends { kind: GameKind }>(games: T[], popular: 
   };
   return games.map((g, i) => ({ g, i })).sort((a, b) => rank(a.g) - rank(b.g) || a.i - b.i).map((x) => x.g);
 }
+
+// ---- coin prices: games, messages and cup entries (the coins leave the account and go to nobody; only cup entries go to that cup's winners) ----
+
+/** the admin's coin prices (AppSettings.coins); missing parts are COIN_RULES' */
+export interface CoinRules {
+  /** every game is free for now; messages and cup entries keep their prices */
+  allFree: boolean;
+  /** coins each player pays for one game of the most played game */
+  top: number;
+  /** ... and of the least played game that still costs coins; the ones between fall step by step */
+  low: number;
+  /** how many of the games cost coins (percent, most played first); the rest are free */
+  share: number;
+  /** games with a price of their own (0: always free); the others follow how much they're played */
+  fixed: Partial<Record<GameKind, number>>;
+  /** an emoji: sent, dropped on the pile or thrown at someone */
+  emoji: number;
+  /** a ready line */
+  ready: number;
+  /** a line someone typed */
+  typed: number;
+  /** the most a cup's host can ask each player to pay in (0: every cup is free to enter) */
+  cupEntryMax: number;
+  /** guests play and chat for free; off: what costs coins needs a login */
+  guestsFree: boolean;
+}
+
+/** the prices until an admin changes them */
+export const COIN_RULES: CoinRules = { allFree: false, top: 500, low: 50, share: 50, fixed: {}, emoji: 10, ready: 20, typed: 50, cupEntryMax: 10_000, guestsFree: false };
+/** the most an admin can set: a game, a message, a cup's entry */
+export const COIN_RULES_MAX = { game: 100_000, message: 10_000, cupEntry: 1_000_000 } as const;
+/** a game stopped in its first seconds gives its price back */
+export const FEE_BACK_SEC = 60;
+
+/** what things cost now (PublicSettings.coins) */
+export interface CoinPrices {
+  /** coins each player pays when a game of this kind starts; games not in it are free */
+  games: Partial<Record<GameKind, number>>;
+  emoji: number;
+  ready: number;
+  typed: number;
+  cupEntryMax: number;
+  guestsFree: boolean;
+}
+
+/** each game's price: of the games switched on, the most played `share`% cost coins, `top` for the first down to `low` for the last (each step the same part less); the others, and games nobody played, are free */
+export function gamePrices(rules: CoinRules, popular: readonly GameKind[], on: (kind: GameKind) => boolean = () => true): Partial<Record<GameKind, number>> {
+  if (rules.allFree) return {};
+  const games = GAME_CATALOG.map((g) => g.kind).filter(on);
+  const ranked = popular.filter((k) => games.includes(k));
+  const paid = rules.top > 0 ? Math.min(Math.round((games.length * rules.share) / 100), ranked.length) : 0;
+  const low = Math.max(1, Math.min(rules.low, rules.top));
+  const out: Partial<Record<GameKind, number>> = {};
+  ranked.slice(0, paid).forEach((k, i) => {
+    // the ends exactly as set, the ones between in round tens
+    out[k] = i === 0 ? rules.top : i === paid - 1 ? low : Math.max(low, Math.round((rules.top * (low / rules.top) ** (i / (paid - 1))) / 10) * 10);
+  });
+  for (const [k, n] of Object.entries(rules.fixed) as [GameKind, number][]) {
+    if (n > 0) out[k] = n;
+    else delete out[k];
+  }
+  return out;
+}
+
+const coinsIn = (n: number) => n.toLocaleString('en-IN');
+/** what people read when something costs coins (room notes and refusals; the apps add the Hindi) */
+export const COIN_TEXT = {
+  /** Start with a price that went up since the host's app showed it */
+  priceUp: (game: string, fee: number) => `${game} now costs ${coinsIn(fee)} coins each. Tap again if that's fine`,
+  guests: (names: string, game: string) => `${names}: log in to play ${game}, it costs coins. Less played games are free for everyone`,
+  short: (names: string, game: string, fee: number, stake: number) => `Not enough coins for ${game} (${coinsIn(fee)} each${stake > 0 ? ` + ${coinsIn(stake)} stake` : ''}): ${names}`,
+  /** a note as the game starts */
+  paid: (fee: number) => `🪙 ${coinsIn(fee)} coins each for this game`,
+  /** the end of "Ravi stopped the game. …" in its first minute */
+  back: (fee: number) => `Everyone's ${coinsIn(fee)} coins for the game came back`,
+  /** coins:back, on their own phone */
+  yours: (game: string, coins: number) => `🪙 Your ${coinsIn(coins)} coins for ${game} came back`,
+  /** a note in a lobby when its game's price changes */
+  price: (game: string, fee: number) => (fee > 0 ? `🪙 ${game} now costs ${coinsIn(fee)} coins each` : `🪙 ${game} is free now`),
+  talk: (price: number) => `You need ${coinsIn(price)} coins to send this`,
+  talkGuest: (price: number) => `Log in to send this: it costs ${coinsIn(price)} coins`,
+} as const;
 
 /** the ranked season every app can see: the one on now and the next one once an admin booked it */
 export interface PublicSeason {
@@ -6248,6 +6374,8 @@ export interface SettingsPatch {
   chat?: Partial<AppChat>;
   /** replaces the whole blocked words list (trimmed, lower case, duplicates dropped) */
   blockedWords?: string[];
+  /** merged per field; fixed is merged per game (null: back to a price by how much it's played) */
+  coins?: Partial<Omit<CoinRules, 'fixed'>> & { fixed?: Partial<Record<GameKind, number | null>> };
 }
 
 /** one line of the admin_audit log: who changed what, when */
@@ -6329,7 +6457,7 @@ export interface GameAnalytics {
 }
 
 /** why coins entered or left an account (coin_daily ledger) */
-export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift' | 'cup_prize' | 'cup_finish' | 'invite';
+export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift' | 'cup_prize' | 'cup_finish' | 'invite' | 'game_fee' | 'chat' | 'cup_entry' | 'cup_pot';
 
 /** one IST day of the coin ledger */
 export interface CoinDay {

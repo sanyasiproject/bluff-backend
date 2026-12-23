@@ -6,6 +6,7 @@ import { warmDictionary } from '../games/wordhunt/dictionary.js';
 import type { GameRecord } from '../models.js';
 import type { Room } from '../rooms.js';
 import { safe } from '../safe.js';
+import { STAKED_GAME_TEXT } from '../services/escrow.js';
 import { gameName, SWITCH_TEXT } from '../switches.js';
 import {
   CUPS,
@@ -14,6 +15,7 @@ import {
   type AdminCupRow,
   type CupCallEvent,
   type CupCard,
+  type CupEntryEvent,
   type CupInviteEvent,
   type CupMatchLink,
   type CupMatchView,
@@ -52,6 +54,7 @@ import {
   noShow,
   openTables,
   pickGame,
+  potByPlace,
   replayMatch,
   replayTable,
   reportTable,
@@ -63,8 +66,9 @@ import {
   waitText,
   type CupEvent,
 } from './engine/index.js';
+import { allBack, entryBack, entryDue, entryIds, playedOpen, sharePot, unplayedBack } from './entry.js';
 import { addEntrant, dropEntrant, joinOpenCup, newCupDoc, newCupId, nextHost, nounOf, openDoors, planStart, seatsOf, setPairs, setRules, setSeeds, startCup, startProblem } from './lobby.js';
-import type { CupApp, CupGameEnd, CupRunnerDeps, CupTimes, CupUser } from './model.js';
+import type { CupApp, CupGameEnd, CupPaid, CupRunnerDeps, CupTimes, CupUser } from './model.js';
 import { absentAccounts, accountPlaces, appHas, arrangeSeats, connectedAt, CUP_SEEN_MS, finishedGame, isDuo, isPairs, linkFor, matchConfig, memberOf, missingApp, missingPairs, presentAt, walkedOut } from './rooms.js';
 import { CUP_APPLIED_KEEP, CUP_KEEP_MS } from './store.js';
 import { CUP_FEED_TEXT, CUP_PUSH_TEXT, CUP_ROOM_TEXT, CUP_TEXT } from './text.js';
@@ -109,6 +113,8 @@ const FRIEND_CUPS_MAX = 6;
 const CALL_GAP_MS = 10 * 60_000;
 /** a cup's timer that found nothing to do, or failed, looks again after this long at the earliest */
 const LOOK_AGAIN_MS = 250;
+/** entries whose player never got in are looked for at boot and this often */
+const ENTRY_SWEEP_MS = 15 * 60_000;
 
 const isOpenCup = (d: CupDoc): boolean => d.settings.format === 'open';
 
@@ -178,6 +184,9 @@ export class CupRunner {
   private readonly noStartUntil = new Map<string, number>();
   /** cups whose prizes are being paid right now */
   private readonly paying = new Set<string>();
+  /** cups whose entries are being settled right now (their prizes wait for it) */
+  private readonly settling = new Map<string, Promise<void>>();
+  private sweptAt = 0;
   private readonly nudgedAt = new Map<string, number>();
   private readonly invitedAt = new Map<string, number>();
   /** open cups: when someone last heard "Ravi wants a game", and since when a waiting player is offline (by cup and account) */
@@ -333,6 +342,7 @@ export class CupRunner {
         console.error('[cups] after a change:', err);
       }
     }
+    if (d.settle?.length) this.settleSoon(d._id);
     for (const [code, text] of tx.notes) {
       const room = this.deps.rooms.peek(code);
       if (room?.cupMatch?.cupId === d._id) this.deps.ops.publish(room, [room.note('room', text)]);
@@ -902,11 +912,14 @@ export class CupRunner {
     for (const m of d.matches) m.deadline = null;
     if (!d.championId || d.crowned) {
       this.feed(d, 'ended', isOpenCup(d) ? CUP_FEED_TEXT.notEnough : CUP_FEED_TEXT.overNoChampion);
+      if (!d.crowned) allBack(d);
       return;
     }
     d.crowned = true;
     const left = d.entrants.filter((e) => e.left).map((e) => e.id);
     d.prizes = [...cupWinners(coreOf(d), left), ...cupFinishers(coreOf(d), left)].map((p) => ({ ...p, state: 'due' as const }));
+    if (isOpenCup(d)) unplayedBack(d);
+    sharePot(d);
     d.prizeDue = d.prizes.length > 0;
     if (d.prizeDue) tx.after.push(() => this.settlePrizes(d._id));
     this.feed(d, 'champion', CUP_FEED_TEXT.champion(nameOf(d, d.championId)));
@@ -947,29 +960,150 @@ export class CupRunner {
   }
 
   private async payPrizes(id: string): Promise<void> {
+    // the entries first: cup:prize tells the winner's part of them too
+    await this.settleEntries(id);
     const d = await this.load(id);
     if (!d?.prizeDue || !d.prizes) return;
+    // someone whose entry couldn't be settled yet waits for it, the others don't
+    const waits = new Set(d.settle?.map((s) => s.user));
     const at = new Date(d.endedAt ?? Date.now());
     const states = new Map<string, 'paid' | 'limit' | 'gone'>();
     for (const p of d.prizes) {
-      if (p.state !== 'due') continue;
-      const res = await this.deps.store.payPrize(p.id, id, p.coins, at, p.place === 0);
+      if (p.state !== 'due' || waits.has(p.id)) continue;
+      // only a part of the entries, which they have by now: no prize to pay
+      const res = p.coins === 0 ? 'paid' : await this.deps.store.payPrize(p.id, id, p.coins, at, p.place === 0).catch((err: Error) => console.error('[cups] could not pay a prize yet:', err.message));
+      if (!res) continue;
       states.set(p.id, res === 'already' ? 'paid' : res);
       if (res !== 'paid' && res !== 'limit') continue;
-      const ev: CupPrizeEvent = { cupId: id, code: d.code, name: d.settings.name, place: p.place, coins: p.coins, paid: res === 'paid' };
+      const ev: CupPrizeEvent = { cupId: id, code: d.code, name: d.settings.name, place: p.place, coins: p.coins, paid: res === 'paid', ...(p.pot ? { pot: p.pot } : {}) };
       const open = this.deps.presence.socketsOf(p.id);
       for (const sid of open) this.deps.io.to(sid).emit('cup:prize', ev);
-      if (res !== 'paid' || open.length > 0 || !this.deps.pushOn()) continue;
-      const notice = { title: CUP_PUSH_TEXT.prizeTitle(p.coins), body: CUP_PUSH_TEXT.prizeBody(d.settings.name, p.place), url: `/?cup=${d.code}`, tag: `cup-prize-${id}` };
+      const won = (res === 'paid' ? p.coins : 0) + (p.pot ?? 0);
+      if (won === 0 || open.length > 0 || !this.deps.pushOn()) continue;
+      const notice = { title: CUP_PUSH_TEXT.prizeTitle(won), body: CUP_PUSH_TEXT.prizeBody(d.settings.name, p.place), url: `/?cup=${d.code}`, tag: `cup-prize-${id}` };
       void this.track(this.deps.push(p.id, notice, 86_400)).catch((err: Error) => console.error('[cups] push:', err.message));
     }
+    if (states.size === 0 && d.prizes.some((p) => p.state === 'due')) return;
     await this.mutate(id, (x) => {
       x.prizes = x.prizes?.map((p) => ({ ...p, state: states.get(p.id) ?? p.state }));
-      x.prizeDue = false;
+      x.prizeDue = x.prizes?.some((p) => p.state === 'due') ?? false;
     });
   }
 
-  /** the cup ends before a champion (the host, a quiet cup, a lobby nobody started): its rooms close */
+  /** settles a cup's entries on their way out in the background (a run that is on takes new ones too); what fails is tried again on the regular check */
+  private settleSoon(id: string): void {
+    if (this.frozen || this.settling.has(id)) return;
+    this.settleEntries(id).catch((err: Error) => console.error('[cups] could not settle the entries:', err.message));
+  }
+
+  /** the run settling this cup's entries: the one that is on, else a new one */
+  private settleEntries(id: string): Promise<void> {
+    const on = this.settling.get(id);
+    if (on) return on;
+    const run = this.track(this.settleAll(id));
+    this.settling.set(id, run);
+    return run;
+  }
+
+  /** each entry is settled (once, guarded on the account), then taken off the cup's list, until none are left that weren't tried */
+  private async settleAll(id: string): Promise<void> {
+    const tried = new Set<string>();
+    try {
+      for (;;) {
+        const d = await this.load(id);
+        const list = (d?.settle ?? []).filter((s) => !tried.has(s.entry));
+        if (!d || this.frozen || list.length === 0) return;
+        const got = await Promise.allSettled(list.map((s) => this.deps.store.settleEntry(s.user, s.entry, s.coins, s.back ? 'cup_entry' : 'cup_pot')));
+        const done = new Set<string>();
+        for (const [i, s] of list.entries()) {
+          tried.add(s.entry);
+          const r = got[i];
+          if (r.status === 'rejected') {
+            console.error('[cups] could not settle an entry:', (r.reason as Error).message);
+            continue;
+          }
+          done.add(s.entry);
+          if (r.value && s.back) this.tellBack(d, s.user, s.coins, s.back);
+        }
+        if (done.size === 0) continue;
+        await this.mutate(id, (x) => {
+          const rest = (x.settle ?? []).filter((s) => !done.has(s.entry));
+          if (rest.length > 0) x.settle = rest;
+          else delete x.settle;
+        });
+      }
+    } finally {
+      this.settling.delete(id);
+    }
+  }
+
+  /** cup:entry to every open app of someone whose entry is back on their account */
+  private tellBack(d: CupDoc, userId: string, coins: number, why: CupEntryEvent['why']): void {
+    const ev: CupEntryEvent = { cupId: d._id, code: d.code, name: d.settings.name, coins, why };
+    for (const sid of this.deps.presence.socketsOf(userId)) this.deps.io.to(sid).emit('cup:entry', ev);
+  }
+
+  /** takes what coming in costs (0: nothing), then lets them in; an entry that didn't get them in goes back. Never inside a change to the cup: that can run twice */
+  private async payIn(userId: string, cup: string, coins: number, host: boolean, enter: (paid: CupPaid | null) => Promise<CupDoc>): Promise<CupDoc> {
+    if (coins === 0) return enter(null);
+    this.assertOpen();
+    // like the shop: coins may already be lost in the game they're in
+    if (this.deps.rooms.inStakedGame(userId)) throw new GameError(STAKED_GAME_TEXT);
+    const entry: CupPaid = { id: newCupId(), coins };
+    let taken = true;
+    let d: CupDoc | null = null;
+    try {
+      const { paid, have } = await this.deps.store.payEntry(userId, cup, entry.id, coins);
+      taken = paid;
+      if (!paid) throw new GameError(CUP_TEXT.entryShort(coins, have, host));
+      d = await enter(entry);
+      return d;
+    } finally {
+      if (taken && d?.paid?.[userId]?.id !== entry.id) await this.undoEntry(userId, cup, entry);
+    }
+  }
+
+  /** an entry that got nobody in goes back, unless the cup as saved has it (a write can land though its answer was lost); if that can't be read now, the sweep does it later */
+  private async undoEntry(userId: string, cup: string, entry: CupPaid): Promise<void> {
+    try {
+      // an empty change first: after it a write still on its way can't land any more, and the copy in memory is the saved one
+      const saved = await this.mutate(cup, (d) => d).catch((err: Error) => {
+        // no such cup, or this server is stopping
+        if (err instanceof GameError) return this.deps.store.load(cup);
+        throw err;
+      });
+      if (saved && entryIds(saved).includes(entry.id)) return;
+      await this.deps.store.settleEntry(userId, entry.id, entry.coins);
+    } catch (err) {
+      console.error('[cups] could not give an entry back yet:', (err as Error).message);
+    }
+  }
+
+  /** gives back entries no cup knows, in the background, and settles those a cup still owes (also a cup this server never had in memory) */
+  private sweep(now = Date.now()): void {
+    this.sweptAt = now;
+    this.track(this.deps.store.sweepEntries(now, (cup) => this.settleSoon(cup))).catch((err: Error) => console.error('[cups] could not look for lost entries:', err.message));
+  }
+
+  /** in the background: cups whose saved copy isn't the one in memory. A deploy's old server plays on after this one started, and a write can land though its answer was lost */
+  private catchUp(): void {
+    const look = async () => {
+      const saved = await this.deps.store.revs();
+      for (const id of new Set([...saved.keys(), ...this.cups.keys()])) if (saved.get(id) !== this.cups.get(id)?.rev && !this.busy(id)) await this.reread(id);
+    };
+    this.track(look()).catch((err: Error) => console.error('[cups] could not look for newer cups:', err.message));
+  }
+
+  /** reads a cup again: if the saved one is newer than the copy in memory, it counts from now on */
+  private reread(id: string): Promise<void> {
+    return this.queue(id, async () => {
+      const have = this.doc(id);
+      const saved = await this.deps.store.load(id);
+      if (!this.frozen && saved && saved.rev > (have?.rev ?? -1)) this.commit(saved, have ?? saved, new CupTx());
+    });
+  }
+
+  /** the cup ends before a champion (the host, a quiet cup, a lobby nobody started): its rooms close and every entry goes back */
   endCup(d: CupDoc, why: 'host' | 'idle' | 'lobby', tx: CupTx, now: number): void {
     d.status = 'ended';
     d.endedWhy = why;
@@ -977,6 +1111,7 @@ export class CupRunner {
     d.purgeAt = new Date(now + CUP_KEEP_MS);
     for (const m of d.matches) m.deadline = null;
     this.feed(d, 'ended', CUP_FEED_TEXT.ended(why));
+    allBack(d);
     const codes = [...new Set(d.matches.flatMap((m) => m.tables.flatMap((t) => (t.room ? [t.room] : []))))];
     tx.after.push(() => {
       for (const code of codes) {
@@ -1078,6 +1213,7 @@ export class CupRunner {
       d.closing = true;
       d.waiting = [];
       d.seatAt = null;
+      unplayedBack(d, this.playingIn(d));
       if (d.matches.some((m) => m.status !== 'done')) this.feed(d, 'time', CUP_FEED_TEXT.closing);
       this.absorb(d, [], tx, now);
       return true;
@@ -1188,10 +1324,10 @@ export class CupRunner {
   }
 
   /** cup:queue: I want a game now (or not any more); a table is made as soon as enough people are free */
-  async wantGame(userId: string, id: string, on: boolean): Promise<void> {
+  async wantGame(userId: string, id: string, on: boolean): Promise<CupView> {
     this.assertOpen();
     this.limit(userId, 40);
-    await this.mutate(id, (d, tx) => {
+    const cup = await this.mutate(id, (d, tx) => {
       if (!isOpenCup(d)) throw new GameError(CUP_TEXT.openOnly);
       if (d.status !== 'running') throw new GameError(CUP_TEXT.over);
       const me = d.entrants.find((e) => e.id === userId && !e.left);
@@ -1200,7 +1336,7 @@ export class CupRunner {
       const line = d.waiting ?? [];
       if (line.some((w) => w.id === userId) === on) {
         tx.skip = true;
-        return;
+        return d;
       }
       if (!on) d.waiting = line.filter((w) => w.id !== userId);
       else {
@@ -1212,7 +1348,9 @@ export class CupRunner {
       this.seatOpen(d, tx, now);
       // nobody else is free: the others hear that someone wants a game
       if (on && d.seatAt === null && d.waiting.some((w) => w.id === userId)) tx.after.push(() => this.callOthers(d, me));
+      return d;
     });
+    return this.viewOf(this.doc(id) ?? cup);
   }
 
   /** sides at a match's waiting tables: here (every player seated, and connected or seen in the last minute; Pair up: one of the team) or away; busy: an away player is playing another cup's match */
@@ -1311,12 +1449,18 @@ export class CupRunner {
         for (const m of x.matches) if (this.judged(m) && m.deadline! < soon) m.deadline = soon;
       }).catch((err: Error) => console.error('[cups] boot:', err.message));
     }
+    // entries a restart cut short: on their way out, or paid by someone who never got in
+    for (const d of await this.deps.store.settleDue()) this.settleSoon(d._id);
+    this.sweep();
   }
 
   /** live tables whose room is gone (or no longer playing) for liveGraceMs go back to waiting, or count the result left in the room; paused matches whose game is back */
   async check(now = Date.now()): Promise<void> {
     if (this.frozen) return;
     for (const d of this.finished.values()) if (d.prizeDue) this.settlePrizes(d._id);
+    for (const d of [...this.finished.values(), ...this.cups.values()]) if (d.settle?.length) this.settleSoon(d._id);
+    if (now - this.sweptAt >= ENTRY_SWEEP_MS) this.sweep(now);
+    this.catchUp();
     for (const d of [...this.cups.values()]) {
       if (d.status !== 'running' || this.busy(d._id)) continue;
       if (openNow(d) && d.waiting?.length) this.checkWaiting(d, now);
@@ -1410,31 +1554,37 @@ export class CupRunner {
     return d;
   }
 
-  /** cup:create: a new lobby with the creator in it */
+  /** cup:create: a new lobby with the creator in it, who pays the entry they ask */
   async create(user: CupUser, settings: CupSettings): Promise<CupView> {
     this.assertOpen();
     this.assertNoMaintenance();
     this.limit(user.id);
     const now = Date.now();
     const problems = [...cupSettingsProblems(settings, null, this.allowed), ...cupTimeProblems(settings, now, undefined, this.times.minuteMs)];
+    const entry = settings.entry ?? 0;
+    const most = this.deps.switches.prices().cupEntryMax;
+    if (entry > most) problems.push(most > 0 ? CUP_TEXT.entryMax(most) : CUP_TEXT.entryOff);
     if (problems.length > 0) throw new GameError(problems[0]);
     const counts = await this.deps.store.counts(user.id);
     if (counts.host >= CUPS.hostLimit) throw new GameError(CUP_TEXT.hostLimit);
     if (counts.member >= CUPS.memberLimit) throw new GameError(CUP_TEXT.memberLimit);
     const id = newCupId();
     const doc = await this.track(
-      this.deps.store.insert((code) => {
-        const d = newCupDoc(id, code, user, settings, now);
-        if (isOpenCup(d)) {
-          openDoors(d, this.rand, now);
-          this.feed(d, 'start', CUP_FEED_TEXT.open(settings.closeAt!));
-        }
-        planStart(d, now, this.times, this.allowed);
-        // made less than the reminder's time ahead: everyone just heard the time
-        d.reminded = (settings.startAt ?? Infinity) - now <= CUPS.remindMin * this.times.minuteMs;
-        d.nextAt = this.dueAt(d);
-        return d;
-      }),
+      this.payIn(user.id, id, entry, true, (paid) =>
+        this.deps.store.insert((code) => {
+          const d = newCupDoc(id, code, user, settings, now);
+          if (paid) d.paid = { [user.id]: paid };
+          if (isOpenCup(d)) {
+            openDoors(d, this.rand, now);
+            this.feed(d, 'start', CUP_FEED_TEXT.open(settings.closeAt!));
+          }
+          planStart(d, now, this.times, this.allowed);
+          // made less than the reminder's time ahead: everyone just heard the time
+          d.reminded = (settings.startAt ?? Infinity) - now <= CUPS.remindMin * this.times.minuteMs;
+          d.nextAt = this.dueAt(d);
+          return d;
+        }),
+      ),
     );
     this.keep(doc);
     this.armCup(doc);
@@ -1462,43 +1612,62 @@ export class CupRunner {
     return taken >= seatsOf(d.settings) ? CUP_TEXT.full : null;
   }
 
-  /** cup:join: into the lobby while there is room, or into an open cup any time until it closes */
-  async join(user: CupUser, code: string): Promise<CupView> {
+  /** cup:join: into the lobby while there is room, or into an open cup any time until it closes; shown: the entry their app showed */
+  async join(user: CupUser, code: string, shown = 0): Promise<CupView> {
     this.assertOpen();
     this.assertNoMaintenance();
     this.limit(user.id);
-    const found = await this.needCode(code);
+    // one tap at a time per player, so a second one finds them in and pays nothing
+    return this.lockTable(`join:${code}:${user.id}`, () => this.comeIn(user, code, shown));
+  }
+
+  private async comeIn(user: CupUser, code: string, shown: number): Promise<CupView> {
+    let found = await this.needCode(code);
+    // about to pay: the saved cup decides, another server may have let them in already
+    if (entryDue(found, user.id) > 0) {
+      await this.reread(found._id);
+      found = this.doc(found._id) ?? found;
+    }
     if (found.entrants.some((e) => e.id === user.id && !e.left)) return this.viewOf(found);
     const no = this.joinProblem(found, user.id);
     if (no) throw new GameError(no);
     if ((await this.deps.store.counts(user.id)).member >= CUPS.memberLimit) throw new GameError(CUP_TEXT.memberLimit);
-    const d = await this.mutate(found._id, (x, tx) => {
-      if (x.entrants.some((e) => e.id === user.id && !e.left)) {
-        tx.skip = true;
+    const entry = entryDue(found, user.id);
+    if (entry > shown) throw new GameError(CUP_TEXT.entryShown(entry));
+    const enter = (paid: CupPaid | null) =>
+      this.mutate(found._id, (x, tx) => {
+        if (x.entrants.some((e) => e.id === user.id && !e.left)) {
+          tx.skip = true;
+          return x;
+        }
+        const why = this.joinProblem(x, user.id);
+        if (why) throw new GameError(why);
+        // their earlier entry went back meanwhile: nobody comes in without one
+        const owed = entryDue(x, user.id);
+        if (owed > (paid?.coins ?? 0)) throw new GameError(CUP_TEXT.busy);
+        const now = Date.now();
+        if (isOpenCup(x)) {
+          joinOpenCup(x, user, now, this.rand);
+          this.feed(x, 'join', CUP_FEED_TEXT.joined(user.displayName));
+        } else {
+          addEntrant(x, user, now);
+          planStart(x, now, this.times, this.allowed);
+        }
+        if (paid && owed > 0) x.paid = { ...x.paid, [user.id]: paid };
         return x;
-      }
-      const why = this.joinProblem(x, user.id);
-      if (why) throw new GameError(why);
-      const now = Date.now();
-      if (isOpenCup(x)) {
-        joinOpenCup(x, user, now, this.rand);
-        this.feed(x, 'join', CUP_FEED_TEXT.joined(user.displayName));
-      } else {
-        addEntrant(x, user, now);
-        planStart(x, now, this.times, this.allowed);
-      }
-      return x;
-    });
+      });
+    const d = await this.track(this.payIn(user.id, found._id, entry, false, enter));
     return this.viewOf(this.doc(found._id) ?? d);
   }
 
-  /** cup:leave: out of the lobby (the host role passes on; the host alone ends it), or out of a running cup (their team too); a game they're in is forfeited */
+  /** cup:leave: out of the lobby (the host role passes on; the host alone ends it), or out of a running cup (their team too); a game they're in is forfeited. Their entry goes back from a lobby, or from an open cup they haven't played in */
   async leave(userId: string, id: string): Promise<void> {
     await this.mutate(id, (d, tx) => {
       const me = d.entrants.find((e) => e.id === userId && !e.left);
       if (!me) throw new GameError(CUP_TEXT.notIn);
       const now = Date.now();
       if (d.status === 'lobby') {
+        entryBack(d, userId, 'left');
         const host = d.hostId === userId ? nextHost(d, userId) : d.hostId;
         if (!host) return this.endCup(d, 'host', tx, now);
         dropEntrant(d, userId);
@@ -1511,6 +1680,7 @@ export class CupRunner {
       }
       if (d.status !== 'running') throw new GameError(CUP_TEXT.over);
       if (isOpenCup(d)) {
+        if (!playedOpen(d, userId)) entryBack(d, userId, 'left');
         this.feed(d, 'left', CUP_FEED_TEXT.left(me.name));
         return this.leaveOpen(d, userId, tx, now);
       }
@@ -1567,7 +1737,7 @@ export class CupRunner {
     });
   }
 
-  /** cup:remove (host): someone out of the lobby, or out of an open cup while it is on (they can't come back in) */
+  /** cup:remove (host): someone out of the lobby, or out of an open cup while it is on (they can't come back in); their entry always goes back */
   async remove(userId: string, id: string, entrant: string): Promise<void> {
     await this.mutate(id, (d, tx) => {
       const open = openNow(d);
@@ -1577,6 +1747,7 @@ export class CupRunner {
       const who = d.entrants.find((e) => e.id === entrant && !e.left);
       if (!who) throw new GameError(CUP_TEXT.notEntrant);
       const now = Date.now();
+      entryBack(d, entrant, 'removed');
       if (open) {
         d.removed = [...(d.removed ?? []), entrant];
         this.feed(d, 'left', CUP_FEED_TEXT.removed(who.name));
@@ -1654,9 +1825,14 @@ export class CupRunner {
     });
   }
 
-  /** cup:again (host of a finished cup): a new lobby with the same rules; everyone still in gets cup:invited */
-  async again(user: CupUser, id: string): Promise<CupView> {
+  /** cup:again (host of a finished cup): a new lobby with the same rules; everyone still in gets cup:invited; shown: the entry the host's app showed */
+  async again(user: CupUser, id: string, shown = 0): Promise<CupView> {
     this.assertOpen();
+    // one tap at a time, so a second one gets the cup the first one made and paid for
+    return this.lockTable(`again:${id}`, () => this.nextCup(user, id, shown));
+  }
+
+  private async nextCup(user: CupUser, id: string, shown: number): Promise<CupView> {
     const old = await this.load(id);
     if (!old) throw new GameError(CUP_TEXT.notFound);
     if (old.hostId !== user.id) throw new GameError(CUP_TEXT.hostOnly);
@@ -1665,14 +1841,18 @@ export class CupRunner {
       const next = await this.byCode(old.nextCode);
       if (next) return this.viewOf(next);
     }
+    // the same entry, at most what the admin allows today
+    const entry = Math.min(old.settings.entry ?? 0, this.deps.switches.prices().cupEntryMax);
+    if (entry > shown) throw new GameError(CUP_TEXT.entryShown(entry));
     // its times are over: a lobby waits for the host again, an open cup stays open as long as the last one did
     const now = Date.now();
     const long = Math.min(CUPS.openLongest * 60 * this.times.minuteMs, Math.max(CUPS.openShortest * this.times.minuteMs, (old.settings.closeAt ?? 0) - old.createdAt));
-    const view = await this.create(user, { ...structuredClone(old.settings), startAt: null, closeAt: isOpenCup(old) ? now + long : null });
+    const view = await this.create(user, { ...structuredClone(old.settings), entry, startAt: null, closeAt: isOpenCup(old) ? now + long : null });
+    // the new cup is made and paid for: it opens even if the old one can't note it down
     await this.mutate(id, (d) => {
       d.nextCode = view.code;
-    });
-    const invite: CupInviteEvent = { cupId: view.id, code: view.code, name: view.settings.name, fromId: user.id, fromName: user.displayName };
+    }).catch((err: Error) => console.error('[cups] next cup:', err.message));
+    const invite: CupInviteEvent = { cupId: view.id, code: view.code, name: view.settings.name, fromId: user.id, fromName: user.displayName, ...(entry > 0 ? { entry } : {}) };
     for (const e of activeEntrants(old)) {
       if (e.id === user.id) continue;
       for (const sid of this.deps.presence.socketsOf(e.id)) this.deps.io.to(sid).emit('cup:invited', invite);
@@ -1693,7 +1873,9 @@ export class CupRunner {
     for (const [k, at] of this.invitedAt) if (now - at >= INVITE_GAP_MS) this.invitedAt.delete(k);
     const pair = `${user.id}:${friendId}`;
     if (this.invitedAt.has(pair)) throw new GameError(CUP_TEXT.invitedJust);
-    const ev: CupInviteEvent = { cupId: d._id, code: d.code, name: d.settings.name, fromId: user.id, fromName: user.displayName };
+    // 0 for a friend whose entry is still in (they left an open cup)
+    const entry = entryDue(d, friendId);
+    const ev: CupInviteEvent = { cupId: d._id, code: d.code, name: d.settings.name, fromId: user.id, fromName: user.displayName, ...(entry > 0 ? { entry } : {}) };
     const sockets = this.deps.presence.socketsOf(friendId);
     if (sockets.length > 0) {
       for (const sid of sockets) this.deps.io.to(sid).emit('cup:invited', ev);
@@ -1701,7 +1883,10 @@ export class CupRunner {
       return {};
     }
     const on = this.deps.pushOn();
-    const notice = { title: CUP_PUSH_TEXT.inviteTitle(user.displayName), body: CUP_PUSH_TEXT.inviteBody(d.settings.name, cupPrizes(d.settings.maxSides, d.settings.teams)[0] ?? 0), url: `/?cup=${d.code}`, tag: `cup-invite-${d._id}` };
+    // 1st place of a full cup: the prize and its part of the entries
+    const { maxSides, teams } = d.settings;
+    const top = (cupPrizes(maxSides, teams)[0] ?? 0) + (potByPlace((d.settings.entry ?? 0) * seatsOf(d.settings), maxSides, teams)[0] ?? 0);
+    const notice = { title: CUP_PUSH_TEXT.inviteTitle(user.displayName), body: CUP_PUSH_TEXT.inviteBody(d.settings.name, top, entry, !!d.paid?.[friendId]), url: `/?cup=${d.code}`, tag: `cup-invite-${d._id}` };
     const sent = on ? await this.track(this.deps.push(friendId, notice, 3_600)) : 0;
     if (sent === 0) throw new GameError(on ? CUP_TEXT.friendOffline : CUP_TEXT.friendOfflineNoPush);
     this.invitedAt.set(pair, now);
@@ -1775,7 +1960,7 @@ export class CupRunner {
     });
   }
 
-  /** cup:play's seat-taking runs one at a time per table, so two taps at once open one room */
+  /** cup:play's seat-taking runs one at a time per table, so two taps at once open one room (joining and Play again use it with keys of their own) */
   lockTable<T>(key: string, work: () => Promise<T>): Promise<T> {
     const before = this.tableLocks.get(key) ?? Promise.resolve();
     const run = before.then(work, work);

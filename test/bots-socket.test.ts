@@ -114,7 +114,7 @@ describe('bots at the table', () => {
     expect(await send(a, 'room:config', config(50, 'normal'))).toEqual({ ok: true });
     await until(() => a.state!.config.stake === 0 && a.state!.config.botLevel === 'normal');
     expect(a.notes.some((n) => n.text === 'Normal bots play only free games, so this game is now free')).toBe(true);
-    expect(await send(a, 'room:config', config(50, 'normal'))).toEqual({ ok: false, error: 'Normal bots play only free games' });
+    expect(await send(a, 'room:config', config(50, 'normal'))).toEqual({ ok: false, error: 'Normal bots play only without a stake' });
     // Crazy 7 bots always play their best: up to 1K
     expect(await send(a, 'room:config', { ...config(1_000, 'normal'), game: 'crazy7' })).toEqual({ ok: true });
     await until(() => a.state!.config.game === 'crazy7' && a.state!.config.stake === 1_000);

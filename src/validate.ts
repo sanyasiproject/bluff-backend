@@ -476,7 +476,14 @@ export function parseCupSettings(value: unknown): CupSettings {
     closeAt: p.format === 'open' ? cupTime(p.closeAt) : null,
     // friends see it on their Home unless the host turned that off
     findable: p.findable !== false,
+    // coins to come in; none sent (older apps): free
+    entry: p.entry === undefined || p.entry === null ? 0 : cupNum(p.entry),
   };
+}
+
+/** cup:join / cup:again: the entry the app showed; nothing usable (older apps send none): 0, so a cup that costs coins is refused */
+export function parseShownEntry(value: unknown): number {
+  return Number.isInteger(value) && (value as number) > 0 ? (value as number) : 0;
 }
 
 /** a cup's code: 5 letters */

@@ -268,6 +268,7 @@ export function cupSettingsProblems(s: CupSettings, sides: number | null, gameAl
       if (sizes.length > 1) out.push(`Winner only works when every game has the same number of players (this cup has games of ${orList(sizes)}). Pick 3 · 2 · 1 points`);
     }
   }
+  if (s.entry !== undefined && s.entry !== 0 && (!Number.isInteger(s.entry) || s.entry < CUPS.entryMin)) out.push(`Make the entry free, or ${CUPS.entryMin} coins or more`);
   return [...new Set(out)];
 }
 

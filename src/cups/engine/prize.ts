@@ -1,4 +1,4 @@
-// Cup prizes: free entry, new coins to the top three and a small one to everyone else who played to the end. The top amounts come from how many people play; every extra player adds more than the last.
+// Cup prizes: free entry, or one the host asks (its coins come on top, see potByPlace); new coins to the top three and a small one to everyone else who played to the end. The top amounts come from how many people play; every extra player adds more than the last.
 import { CUP_FINISH_PRIZE, CUP_PRIZE_FIRST, CUP_PRIZE_MIN, type CupCore, type CupPrize } from '../../types.js';
 import { liveSides, realGames } from './match.js';
 import { openReady } from './open.js';
@@ -52,6 +52,42 @@ export function cupWinners(cup: CupCore, left: readonly string[] = []): Pick<Cup
     at += group.length;
   }
   return out;
+}
+
+/** 1st, 2nd and 3rd place's parts of the entries */
+const POT_PARTS = [4, 2, 1];
+/** the entries go to as many places as the cup has prizes; a cup too small for prizes gives them all to 1st */
+const potParts = (sides: number, teams: boolean): number[] => POT_PARTS.slice(0, Math.max(1, cupPrizes(sides, teams).length));
+const total = (list: number[]): number => list.reduce((a, b) => a + b, 0);
+
+/** what each place gets from the entries with this many sides, 1st first (what rounding leaves goes to 1st) */
+export function potByPlace(pot: number, sides: number, teams: boolean): number[] {
+  if (pot <= 0) return [];
+  const parts = potParts(sides, teams);
+  const out = parts.map((p) => Math.floor((pot * p) / total(parts)));
+  out[0] += pot - total(out);
+  return out;
+}
+
+/** a finished cup's entries by account: the whole pot over the podium, among people who stayed and whose side played; ties share the parts of the places they fill, a team's part goes to its partners still in. [] when nobody can take it (then every entry goes back) */
+export function potWinners(cup: CupCore, left: readonly string[], pot: number): Pick<CupPrize, 'id' | 'place' | 'coins'>[] {
+  if (pot <= 0) return [];
+  const parts = potParts(prizeSides(cup), cup.settings.teams);
+  const stayed = (side: string) => (cup.members?.[side] ?? [side]).filter((id) => !left.includes(id));
+  const takers: { id: string; place: number; part: number }[] = [];
+  let at = 0;
+  for (const group of cup.podium) {
+    const able = group.filter((side) => sidePlayed(cup, side) && stayed(side).length > 0);
+    const part = total(parts.slice(at, at + able.length)) / Math.max(1, able.length);
+    if (part > 0) for (const side of able) for (const id of stayed(side)) takers.push({ id, place: at + 1, part: part / stayed(side).length });
+    at += group.length;
+  }
+  if (takers.length === 0) return [];
+  const all = total(takers.map((t) => t.part));
+  const out = takers.map((t) => ({ id: t.id, place: t.place, coins: Math.floor((pot * t.part) / all) }));
+  // what rounding leaves goes to the first of them, so the winners get exactly what was paid in
+  out[0].coins += pot - total(out.map((w) => w.coins));
+  return out.filter((w) => w.coins > 0);
 }
 
 /** this person played their cup to the end: an open cup asks for CUPS.openMin real games, the others that they turned up every time and walked out of nothing */

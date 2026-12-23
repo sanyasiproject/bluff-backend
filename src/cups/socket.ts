@@ -5,7 +5,7 @@ import type { SocketUser } from '../models.js';
 import { RTC_ICE_SERVERS } from '../config.js';
 import { SWITCH_TEXT } from '../switches.js';
 import { CUP_VOICE_TEXT, type CupRtcSignal, type CupView, type CupVoiceJoin } from '../types.js';
-import { parseBoard, parseCupAction, parseCupCode, parseCupId, parseCupRtc, parseCupSettings, parseFlag, parseMatchId, parsePairs, parseSeedOrder, parseSideId, parseUserId } from '../validate.js';
+import { parseBoard, parseCupAction, parseCupCode, parseCupId, parseCupRtc, parseCupSettings, parseFlag, parseMatchId, parsePairs, parseSeedOrder, parseShownEntry, parseSideId, parseUserId } from '../validate.js';
 import type { CupApp, CupSocketCtx, CupUser } from './model.js';
 import { memberOf } from './rooms.js';
 import { tableKey, type CupRunner } from './runner.js';
@@ -118,9 +118,10 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
     void socket.leave(`cup:${parseCupId(p.id)}`);
   });
 
+  // entry: the coins the app showed; a cup that costs more is refused
   on('cup:join', async (p) => {
     const { r, u } = both();
-    return follow(await r.join(await cupUser(u), parseCupCode(p.code)));
+    return follow(await r.join(await cupUser(u), parseCupCode(p.code), parseShownEntry(p.entry)));
   });
 
   on('cup:leave', async (p) => {
@@ -156,7 +157,7 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
   // open cups: I want a game now (Play now), or not any more
   on('cup:queue', async (p) => {
     const { r, u } = both();
-    await r.wantGame(u.id, parseCupId(p.id), parseFlag(p.on, 'Play now'));
+    return { cup: await r.wantGame(u.id, parseCupId(p.id), parseFlag(p.on, 'Play now')) };
   });
 
   // walkover: side gets the match (the others lose it), or absent: these sides lose it
@@ -174,7 +175,7 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
 
   on('cup:again', async (p) => {
     const { r, u } = both();
-    return follow(await r.again(await cupUser(u), parseCupId(p.id)));
+    return follow(await r.again(await cupUser(u), parseCupId(p.id), parseShownEntry(p.entry)));
   });
 
   on('cup:invite', async (p) => {

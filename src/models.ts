@@ -63,6 +63,8 @@ export interface Member {
   games: string[];
   /** their app shows shared seats (handshake auth.pairs); a game with a shared seat waits for older apps to update (missing: no) */
   hasPairs?: boolean;
+  /** their app shows what games and messages cost (handshake auth.coins); people on older apps pay nothing (missing: no) */
+  hasCoins?: boolean;
   /** Ludo looks they picked on their phone (ludo:look); their gotis and dice show like this for everyone */
   ludoLook: LudoLookChoice;
   /** their picks for every other game with looks (game:looks, sanitised); resolved against their level when a view is made */
@@ -176,6 +178,10 @@ export interface GameRecord {
   held?: Record<string, number>;
   /** a staked game a player ended before anyone finished 1st: every held stake is lost (removed players still get theirs back) */
   stakesLost?: boolean;
+  /** the game's price each account paid at the start, by user id; missing: it was free */
+  fees?: Record<string, number>;
+  /** the price goes back to everyone who paid it: the game was stopped in its first FEE_BACK_SEC seconds, or by a server error */
+  feeBack?: boolean;
 }
 
 /** optional server features wired in by server.ts (accounts, coins, friends) */
@@ -210,6 +216,14 @@ export interface SocketHooks {
   holdStakes?: (hold: StakeHold) => Promise<string[]>;
   /** gives back stakes held for a game that didn't start */
   releaseStakes?: (hold: StakeHold) => Promise<void>;
+  /** takes a game's price from each account as it starts; resolves with the ids that couldn't pay (the rest are given back) */
+  takeFees?: (fee: StakeHold) => Promise<string[]>;
+  /** gives back the price of a game that didn't start, or a removed player's; resolves with the coins given back */
+  returnFees?: (fee: StakeHold) => Promise<number | void>;
+  /** takes a message's price; resolves with the coins left, or null when there aren't enough */
+  payTalk?: (userId: string, coins: number) => Promise<number | null>;
+  /** gives back the price of a message that wasn't sent */
+  returnTalk?: (userId: string, coins: number) => Promise<void>;
   /** the login token is an admin's right now (admin Rooms' Watch); missing: nobody is */
   isAdmin?: (token: string) => Promise<boolean>;
   /** cups (src/cups): the runner and its match-room hooks; missing on a server without accounts */

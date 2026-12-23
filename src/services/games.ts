@@ -29,6 +29,7 @@ import type { RivalService } from './rivals.js';
 import type { SeasonPassService } from './seasonPass.js';
 import { coinLedger } from './coinLedger.js';
 import { StakeEscrow } from './escrow.js';
+import { GameFees } from './gameFees.js';
 import { boostOf } from './shop.js';
 import { statsOf } from './users.js';
 
@@ -85,6 +86,8 @@ const savedStats = ({ habits: _habits, ...stats }: PlayerStats): PlayerStats => 
 export class GameRecorder {
   /** stakes held at a game's start */
   private readonly escrow: StakeEscrow;
+  /** what games that cost coins took at their start */
+  private readonly fees: GameFees;
 
   constructor(
     private readonly cols: Collections,
@@ -96,6 +99,7 @@ export class GameRecorder {
     private readonly invites?: InviteService,
   ) {
     this.escrow = new StakeEscrow(cols);
+    this.fees = new GameFees(cols);
   }
 
   async save(record: GameRecord): Promise<CoinResult[]> {
@@ -153,6 +157,8 @@ export class GameRecorder {
     if (!finished && record.stakesLost) await this.loseHeld(players, record);
     // stakes still held (a stopped game, removed players) go back
     await this.releaseHeld(record);
+    // what the game itself cost: spent, or back
+    const fees = await this.settleFees(players, record);
     if (finished) await this.settleBets(players, record.bets);
     if (counts) await this.payDailyGameRewards(players, (p) => boostOfP(p).coins, addBoostCoins);
 
@@ -273,6 +279,7 @@ export class GameRecorder {
         winStreak: finished && u && !p.kicked ? (u.winStreak ?? 0) : null,
         passXp: u ? (passXp.get(p.memberId) ?? 0) : 0,
         ...(u && welcomes.has(u._id.toHexString()) && { welcome: welcomes.get(u._id.toHexString()) }),
+        ...fees.get(p.memberId),
       };
     });
   }
@@ -332,6 +339,22 @@ export class GameRecorder {
   private async releaseHeld(record: GameRecord): Promise<void> {
     if (!record.gameId || !record.held) return;
     for (const id of Object.keys(record.held)) if (ObjectId.isValid(id)) await this.escrow.refund(new ObjectId(id), record.gameId);
+  }
+
+  /** the game's price each person paid at the start: back when the game was stopped early or they were removed, spent otherwise. Returns each member's line.
+   * A database hiccup never stops the save: a price that isn't settled here goes back later (GameFees.refundOrphans) */
+  private async settleFees(players: (GamePlayerDoc & { memberId: string })[], record: GameRecord): Promise<Map<string, Pick<CoinResult, 'fee' | 'feeBack'>>> {
+    const out = new Map<string, Pick<CoinResult, 'fee' | 'feeBack'>>();
+    const { gameId, fees } = record;
+    if (!gameId || !fees) return out;
+    const settle = async (userId: string, amount: number) => {
+      const p = players.find((x) => x.userId?.toHexString() === userId);
+      const back = record.feeBack === true || p?.kicked === true;
+      const coins = await this.fees.settle(new ObjectId(userId), gameId, amount, back);
+      if (p && coins > 0) out.set(p.memberId, back ? { feeBack: coins } : { fee: coins });
+    };
+    await Promise.all(Object.entries(fees).map(([id, amount]) => settle(id, amount).catch((err: Error) => console.error('[fees] could not settle a game price:', err.message))));
+    return out;
   }
 
   /** each bet's loser pays the winner, never below zero; bets with a removed or guest player don't count.

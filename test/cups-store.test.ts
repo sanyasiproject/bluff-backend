@@ -31,6 +31,7 @@ describe.skipIf(!MONGO)('cups store', () => {
       push: async () => 0,
       pushOn: () => false,
       areFriends: async () => true,
+      friendIdsOf: async () => [],
       freshRoom: async () => {},
     });
 

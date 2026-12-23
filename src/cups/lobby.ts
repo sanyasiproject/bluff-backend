@@ -114,8 +114,9 @@ export function setSeeds(d: CupDoc, order: string[]): void {
   relist(d);
 }
 
-/** new rules for a lobby: refused when fewer would fit than have joined; teams or format changing clears teams and the order */
-export function setRules(d: CupDoc, s: CupSettings, allowed: (k: GameKind) => boolean, now = Date.now(), minute = 60_000): void {
+/** new rules for a lobby: refused when fewer would fit than have joined; teams or format changing clears teams and the order; the entry stays what it was when the cup was made */
+export function setRules(d: CupDoc, sent: CupSettings, allowed: (k: GameKind) => boolean, now = Date.now(), minute = 60_000): void {
+  const s: CupSettings = { ...sent, entry: d.settings.entry ?? 0 };
   // an open cup is on from the start, so a lobby can't turn into one
   if (s.format === 'open') throw new GameError(CUP_TEXT.openMake);
   const problems = [...cupSettingsProblems(s, null, allowed), ...cupTimeProblems(s, now, d.settings, minute)];

@@ -29,14 +29,22 @@ export function sideOf(doc: CupDoc, accountId: string): string | null {
 /** entrants still in the cup */
 export const activeEntrants = (doc: CupDoc) => doc.entrants.filter((e) => !e.left);
 
+/** the entries paid in, all for the winners (0: a free cup, or they went back) */
+export const potOf = (doc: Pick<CupDoc, 'paid'>): number => Object.values(doc.paid ?? {}).reduce((n, p) => n + p.coins, 0);
+
 /** open cups: finished games sent to apps (an evening can have a hundred; the table has the points) */
 const OPEN_GAMES_SENT = 12;
 
+/** a match nobody can play or watch any more: its cup ended early */
+const never = (m: CupMatchView): CupMatchView =>
+  m.status === 'done' ? m : { ...m, status: 'waiting', tables: m.tables.map((t) => (t.status === 'done' ? t : { ...t, status: 'waiting' as const })) };
+
 /** the matches apps get: all of them, or an open cup's games still on and its latest few */
 function shownMatches(doc: CupDoc): CupMatchView[] {
-  if (doc.settings.format !== 'open') return doc.matches;
+  const ended = doc.status === 'ended';
+  if (doc.settings.format !== 'open') return ended ? doc.matches.map(never) : doc.matches;
   const late = new Set(doc.matches.filter((m) => m.status === 'done').slice(-OPEN_GAMES_SENT));
-  return doc.matches.filter((m) => m.status !== 'done' || late.has(m));
+  return doc.matches.filter((m) => (m.status === 'done' ? late.has(m) : !ended));
 }
 
 /** the full view every follower gets; here: who is seated and connected at a table's room */
@@ -57,15 +65,19 @@ export function viewOf(doc: CupDoc, online: (id: string) => boolean, here: (t: C
     met: _m,
     closing: _cl,
     removed: _rm,
+    paid,
+    settle: _s,
     ...rest
   } = doc;
+  const pot = potOf(doc);
   const matches = shownMatches(doc).map((m) => ({ ...m, tables: m.tables.map((t) => ({ ...t, here: t.room && t.status !== 'done' ? here(t) : [] })) }));
   return {
     ...rest,
     id: _id,
     matches,
-    entrants: doc.entrants.map((e) => ({ ...e, online: online(e.id) })),
+    entrants: doc.entrants.map((e) => ({ ...e, online: online(e.id), ...(paid?.[e.id] ? { paid: true } : {}) })),
     tables: doc.stages.length > 0 ? allTables(coreOf(doc)) : {},
+    ...(pot > 0 ? { pot } : {}),
     now,
   };
 }
@@ -110,7 +122,9 @@ function prizeOf(doc: CupDoc, accountId: string | null, sides: number): Pick<Cup
   if (doc.status === 'lobby') return { prizeSides: sides };
   if (doc.status === 'running') return { prizeSides: prizeSides(coreOf(doc)) };
   if (!doc.prizes) return {};
-  const won = doc.prizes.find((p) => p.id === accountId && p.state !== 'limit')?.coins;
+  // over the day's limit only the prize itself isn't paid: a part of the entries always is
+  const mine = doc.prizes.find((p) => p.id === accountId);
+  const won = mine ? (mine.state === 'limit' ? 0 : mine.coins) + (mine.pot ?? 0) : 0;
   return { prizeSides: prizeSides(coreOf(doc)), ...(won ? { won } : {}) };
 }
 
@@ -135,6 +149,7 @@ export function cardOf(doc: CupDoc, accountId: string | null, friend?: CupCard['
   const next = side && doc.status === 'running' ? nextMatchOf(coreOf(doc), side) : null;
   const ready = accountId ? readyMatchOf(doc, accountId) : null;
   const shown = ready ?? next;
+  const pot = potOf(doc);
   return {
     id: doc._id,
     code: doc.code,
@@ -152,6 +167,8 @@ export function cardOf(doc: CupDoc, accountId: string | null, friend?: CupCard['
     mine: accountId ? mineOf(doc, accountId) : null,
     next: shown ? { label: shown.label, deadline: shown.status === 'done' ? null : shown.deadline } : null,
     ...prizeOf(doc, accountId, sides),
+    ...(doc.settings.entry ? { entry: doc.settings.entry } : {}),
+    ...(pot > 0 ? { pot } : {}),
     startAt: doc.settings.startAt ?? null,
     closeAt: doc.settings.closeAt ?? null,
     ...(openNow(doc) ? { waiting: doc.waiting?.length ?? 0 } : {}),

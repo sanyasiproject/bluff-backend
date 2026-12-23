@@ -4,10 +4,16 @@ import {
   BANNER_MAX,
   BLOCKED_WORD_LEN,
   BLOCKED_WORDS_MAX,
+  COIN_RULES,
+  COIN_RULES_MAX,
+  CUPS,
   GAME_CATALOG,
+  gamePrices,
   type AppBanner,
   type AppChat,
   type AppMaintenance,
+  type CoinPrices,
+  type CoinRules,
   type GameConfig,
   type GameKind,
   type GameSwitch,
@@ -25,6 +31,8 @@ export interface SwitchesState {
   chat?: Partial<AppChat>;
   /** blocked words for names and chat (cleaned, lower case); missing: none */
   blockedWords?: string[];
+  /** coin prices; missing parts: COIN_RULES */
+  coins?: Partial<CoinRules>;
   updatedAt: Date | null;
 }
 
@@ -42,6 +50,9 @@ export class Switches {
   readonly words = new BlockedWords();
   /** games by plays in the last POPULAR_DAYS days, most first (set by the server's timer) */
   popular: GameKind[] = [];
+  /** coins can be paid here (a server with accounts); off: everything is free and apps get no prices */
+  paid = false;
+  private priced: { state: SwitchesState; popular: GameKind[]; prices: CoinPrices } | null = null;
 
   /** replaces everything (loaded from the database) */
   set(state: Partial<SwitchesState>): void {
@@ -51,9 +62,32 @@ export class Switches {
       maintenance: state.maintenance ?? { on: false },
       chat: { ...CHAT_ON, ...state.chat },
       blockedWords: state.blockedWords ?? [],
+      coins: state.coins ?? {},
       updatedAt: state.updatedAt ?? null,
     };
     this.words.set(this.state.blockedWords ?? []);
+  }
+
+  /** the admin's coin prices, filled in with defaults */
+  coinRules(): CoinRules {
+    const c = this.state.coins ?? {};
+    return { ...COIN_RULES, ...c, fixed: { ...c.fixed } };
+  }
+
+  /** what games, messages and cup entries cost now (worked out again when the switches or the plays change) */
+  prices(): CoinPrices {
+    if (!this.paid) return { games: {}, emoji: 0, ready: 0, typed: 0, cupEntryMax: 0, guestsFree: true };
+    if (this.priced?.state !== this.state || this.priced.popular !== this.popular) {
+      const r = this.coinRules();
+      const games = gamePrices(r, this.popular, (k) => this.enabled(k));
+      this.priced = { state: this.state, popular: this.popular, prices: { games, emoji: r.emoji, ready: r.ready, typed: r.typed, cupEntryMax: r.cupEntryMax, guestsFree: r.guestsFree } };
+    }
+    return this.priced.prices;
+  }
+
+  /** coins each player pays when a game of this kind starts now (0: free) */
+  priceOf(kind: GameKind): number {
+    return this.prices().games[kind] ?? 0;
   }
 
   /** room chat, quick chat and private messages, filled in with defaults (all on) */
@@ -100,7 +134,8 @@ export class Switches {
     ) as PublicSettings['games'];
     const season = this.seasonInfo?.();
     const popular = this.popular.length > 0 ? { popular: [...this.popular] } : {};
-    return { games, banner, maintenance: { ...this.state.maintenance }, chat: this.chat(), ...(season ? { season } : {}), ...popular, updatedAt: this.state.updatedAt?.toISOString() ?? null };
+    const coins = this.paid ? { coins: this.prices() } : {};
+    return { games, banner, maintenance: { ...this.state.maintenance }, chat: this.chat(), ...(season ? { season } : {}), ...popular, ...coins, updatedAt: this.state.updatedAt?.toISOString() ?? null };
   }
 
   /** the state after a patch, and a line per change ("games.ludo.hidden: false → true"); nothing is applied */
@@ -146,8 +181,59 @@ export class Switches {
         blockedWords = [...patch.blockedWords];
       }
     }
-    return { next: { games, banner, maintenance, chat, blockedWords, updatedAt: changes.length > 0 ? now : this.state.updatedAt }, changes };
+    let coins = this.state.coins ?? {};
+    if (patch.coins !== undefined) {
+      const before = this.coinRules();
+      const { fixed, ...rest } = patch.coins;
+      const after: CoinRules = { ...before, ...rest, fixed: { ...before.fixed } };
+      for (const [kind, n] of Object.entries(fixed ?? {}) as [GameKind, number | null][]) {
+        if (n === null) delete after.fixed[kind];
+        else after.fixed[kind] = n;
+        if (show(before.fixed[kind]) !== show(after.fixed[kind])) changes.push(`coins.fixed.${kind}: ${show(before.fixed[kind])} → ${show(after.fixed[kind])}`);
+      }
+      for (const f of COIN_KEYS) if (before[f] !== after[f]) changes.push(`coins.${f}: ${show(before[f])} → ${show(after[f])}`);
+      if (after.top > 0 && after.low > after.top) throw new GameError('The lowest price is above the highest one');
+      coins = after;
+    }
+    return { next: { games, banner, maintenance, chat, blockedWords, coins, updatedAt: changes.length > 0 ? now : this.state.updatedAt }, changes };
   }
+}
+
+/** the coin rules besides the games' own prices, in the order changes are listed */
+const COIN_KEYS = ['allFree', 'top', 'low', 'share', 'emoji', 'ready', 'typed', 'cupEntryMax', 'guestsFree'] as const;
+
+/** a whole number of coins (or percent) from min to max */
+const whole = (v: unknown, what: string, min: number, max: number): number => {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw new GameError(`${what} must be a whole number from ${min} to ${max.toLocaleString('en-IN')}`);
+  return v;
+};
+
+/** coin prices: only known fields; the biggest a host's entry can be is 0 (off) or at least the smallest */
+function parseCoinRules(v: unknown): NonNullable<SettingsPatch['coins']> {
+  if (!isObject(v)) throw new GameError('Invalid coin prices');
+  const out: NonNullable<SettingsPatch['coins']> = {};
+  for (const [f, raw] of Object.entries(v)) {
+    if (f === 'allFree') out.allFree = bool(raw, 'All games free');
+    else if (f === 'guestsFree') out.guestsFree = bool(raw, 'Free for guests');
+    else if (f === 'top') out.top = whole(raw, 'The highest game price', 0, COIN_RULES_MAX.game);
+    else if (f === 'low') out.low = whole(raw, 'The lowest game price', 1, COIN_RULES_MAX.game);
+    else if (f === 'share') out.share = whole(raw, 'Games that cost coins', 0, 100);
+    else if (f === 'emoji') out.emoji = whole(raw, 'The emoji price', 0, COIN_RULES_MAX.message);
+    else if (f === 'ready') out.ready = whole(raw, 'The ready message price', 0, COIN_RULES_MAX.message);
+    else if (f === 'typed') out.typed = whole(raw, 'The own message price', 0, COIN_RULES_MAX.message);
+    else if (f === 'cupEntryMax') {
+      out.cupEntryMax = whole(raw, 'The highest cup entry', 0, COIN_RULES_MAX.cupEntry);
+      if (out.cupEntryMax > 0 && out.cupEntryMax < CUPS.entryMin) throw new GameError(`The highest cup entry must be 0 (off) or at least ${CUPS.entryMin}`);
+    } else if (f === 'fixed') {
+      if (!isObject(raw)) throw new GameError('Game prices must be a list by game');
+      out.fixed = {};
+      for (const [kind, n] of Object.entries(raw)) {
+        if (!KINDS.includes(kind as GameKind)) throw new GameError(`Unknown game "${kind}"`);
+        out.fixed[kind as GameKind] = n === null ? null : whole(n, `${kind}'s price`, 0, COIN_RULES_MAX.game);
+      }
+    } else throw new GameError(`coins: unknown field "${f}"`);
+  }
+  return out;
 }
 
 const bool = (v: unknown, what: string): boolean => {
@@ -188,7 +274,7 @@ export function parseDefaults(kind: GameKind, v: unknown): GameConfig['opts'] {
 export function parseSettingsPatch(body: unknown, now = Date.now()): SettingsPatch {
   if (!isObject(body)) throw new GameError('Invalid request body');
   const patch: SettingsPatch = {};
-  for (const key of Object.keys(body)) if (!['games', 'banner', 'maintenance', 'chat', 'blockedWords'].includes(key)) throw new GameError(`Unknown setting "${key}"`);
+  for (const key of Object.keys(body)) if (!['games', 'banner', 'maintenance', 'chat', 'blockedWords', 'coins'].includes(key)) throw new GameError(`Unknown setting "${key}"`);
   if (body.games !== undefined) {
     if (!isObject(body.games)) throw new GameError('games must be a list by game');
     patch.games = {};
@@ -238,6 +324,10 @@ export function parseSettingsPatch(body: unknown, now = Date.now()): SettingsPat
     const clean = cleanBlockedList(body.blockedWords as string[], BLOCKED_WORDS_MAX, BLOCKED_WORD_LEN);
     if ('error' in clean) throw new GameError(clean.error);
     patch.blockedWords = clean.words;
+  }
+  if (body.coins !== undefined) {
+    const coins = parseCoinRules(body.coins);
+    if (Object.keys(coins).length > 0) patch.coins = coins;
   }
   if (Object.keys(patch).length === 0) throw new GameError('Nothing to change');
   return patch;

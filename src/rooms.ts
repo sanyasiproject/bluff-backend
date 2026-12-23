@@ -62,13 +62,15 @@ import {
   WATCH_TALK_TEXT,
   type GameKind,
   type CupMatchLink,
+  COIN_TEXT,
+  FEE_BACK_SEC,
 } from './types.js';
 
 /** why a stake is too high for the bots at the table, for players to read */
 export function botStakeText(config: GameConfig): string {
   const cap = botStakeCap(config);
   const level = BOT_LEVEL_NAMES[stakeLevelOf(config)];
-  return cap > 0 ? `With ${level} bots the stake can be up to ${cap.toLocaleString('en-IN')}` : `${level} bots play only free games`;
+  return cap > 0 ? `With ${level} bots the stake can be up to ${cap.toLocaleString('en-IN')}` : `${level} bots play only without a stake`;
 }
 
 /** seats at a strict table (ranked, cup, Pair up sides); casual rooms follow seatLimitOf in types.ts, up to MAX_SEATS */
@@ -115,6 +117,23 @@ function penaltyChain(pile: RangCard[], penalty: number): number[] {
 /** power cards: the suit a J names, spoken */
 const SUIT_WORDS: Record<Suit, string> = { S: 'spades', H: 'hearts', D: 'diamonds', C: 'clubs' };
 
+/** what a seat carries of its account (a guest: none of it) */
+const accountSide = (account: MemberAccount | null) => ({
+  userId: account?.userId ?? null,
+  coins: account?.coins ?? null,
+  username: account?.username ?? null,
+  level: account?.level ?? null,
+  stats: account?.stats ?? null,
+  avatar: account?.avatar ?? null,
+  back: account?.back ?? DEFAULT_CARD_BACK,
+  table: account?.table ?? DEFAULT_TABLE_THEME,
+  habits: account?.habits ?? null,
+  shop: account?.shop ?? NO_WEAR,
+  // logged-in people start a season at Bronze 0
+  rank: account ? (account.rank ?? { division: 'bronze', points: 0 }) : null,
+  streak: account?.streak ?? 0,
+});
+
 export class Room {
   members: Member[] = [];
   hostId = '';
@@ -141,6 +160,10 @@ export class Room {
   gameId = '';
   /** stakes held from each account at this game's start, by user id (escrow) */
   held = new Map<string, number>();
+  /** what this game cost each account that paid for it, by user id; empty when it was free */
+  feePaid = new Map<string, number>();
+  /** the game was stopped: whether its price goes back to everyone who paid (stopFees decides, once); null until then */
+  feeBack: boolean | null = null;
   /** the last game's save, still settling coins */
   saving: Promise<void> | null = null;
   /** secret mission card of each person in the current game, by member id; server only, each person sees just their own */
@@ -347,33 +370,32 @@ export class Room {
       watchByChoice: watch,
       slot: null,
       side: null,
-      userId: account?.userId ?? null,
-      coins: account?.coins ?? null,
-      username: account?.username ?? null,
-      level: account?.level ?? null,
-      stats: account?.stats ?? null,
+      ...accountSide(account),
       bot: false,
-      avatar: account?.avatar ?? null,
-      back: account?.back ?? DEFAULT_CARD_BACK,
-      table: account?.table ?? DEFAULT_TABLE_THEME,
-      habits: account?.habits ?? null,
       ready: false,
       hasReady: false,
       hasTwists: false,
       hasRang: false,
       games: [],
       hasPairs: false,
+      hasCoins: false,
       saza: null,
       ludoLook: DEFAULT_LUDO_LOOK,
       gameLooks: {},
-      shop: account?.shop ?? NO_WEAR,
-      // logged-in people start a season at Bronze 0
-      rank: account ? (account.rank ?? { division: 'bronze', points: 0 }) : null,
-      streak: account?.streak ?? 0,
     };
     this.members.push(member);
     if (!this.hostId) this.hostId = member.id;
     return member;
+  }
+
+  /** a guest who logged in at the table keeps the seat, now as their account; false: it stays the guest's (a game is on, or the account sits here already) */
+  signIn(member: Member, name: string, account: MemberAccount): boolean {
+    if (member.userId || member.bot || this.phase !== 'lobby' || this.cupMatch || !this.members.includes(member)) return false;
+    if (this.members.some((m) => m.userId === account.userId)) return false;
+    // their own old name doesn't count as taken
+    member.name = '';
+    Object.assign(member, accountSide(account), { name: this.freeName(name), ready: false });
+    return true;
   }
 
   /** a name nobody here has: the name itself, else "Rahul 2", "Rahul 3".. */
@@ -696,9 +718,15 @@ export class Room {
       this.config.kismat !== before.kismat ||
       this.config.seedhi !== before.seedhi ||
       this.pairsOn !== this.pairsOnFor(before);
-    const readyAgain = changed && this.members.some((m) => m.ready && m.id !== this.hostId);
-    if (changed) for (const m of this.members) m.ready = false;
+    const readyAgain = changed && this.resetReady();
     return { stakeLowered, readyAgain };
+  }
+
+  /** everyone agrees again before the next start (a new setting, or the game costs more now); true if someone besides the host had said they're ready */
+  resetReady(): boolean {
+    const wasReady = this.members.some((m) => m.ready && m.id !== this.hostId);
+    for (const m of this.members) m.ready = false;
+    return wasReady;
   }
 
   /** 2v2: move yourself into a free team slot, which also picks your team and partner */
@@ -1026,11 +1054,19 @@ export class Room {
     return Math.max(0, member.coins - g.config.stake + net);
   }
 
-  /** heldStakes: stakes already taken from each account (escrow), by user id */
-  start(by: string, gameId: string = randomBytes(12).toString('hex'), heldStakes: Map<string, number> = new Map()): void {
+  /** false when these coins are already lost in this game's bets: the winner gets them once it's saved, so they can't be spent before */
+  canSpend(member: Member, coins: number): boolean {
+    const g = this.game;
+    return !g?.config.bets || this.coinResults !== null || !g.order.includes(member.id) || coins <= this.betRoom(member);
+  }
+
+  /** heldStakes: stakes already taken from each account (escrow), by user id; fees: the game's price they paid, the same way */
+  start(by: string, gameId: string = randomBytes(12).toString('hex'), heldStakes: Map<string, number> = new Map(), fees: Map<string, number> = new Map()): void {
     this.assertCanStart(by);
     this.gameId = gameId;
     this.held = heldStakes;
+    this.feePaid = fees;
+    this.feeBack = null;
     this.notePlaces();
     // another kind starting: the places are cleared (Sikka, Bluff, Sikka doesn't reuse the first Sikka's)
     if (this.lastPlacesKind !== (this.config.game ?? 'bluff')) {
@@ -1190,7 +1226,45 @@ export class Room {
       replay: this.replay?.toReplay() ?? null,
       gameId: this.gameId || undefined,
       ...(this.held.size > 0 && { held: Object.fromEntries(this.held) }),
+      ...(this.feePaid.size > 0 && { fees: Object.fromEntries(this.feePaid), ...((this.feeBack ?? (status !== 'finished' && this.justStarted)) && { feeBack: true }) }),
     };
+  }
+
+  /** still in the first FEE_BACK_SEC seconds of the game: stopped now, its price goes back */
+  private get justStarted(): boolean {
+    return this.startedAt !== null && Date.now() - this.startedAt.getTime() <= FEE_BACK_SEC * 1000;
+  }
+
+  /** a chess game aborted before both sides moved */
+  private get neverBegan(): boolean {
+    const g = this.table;
+    return !!g && g.config.game === 'chess' && g.aborted && !g.closed && g.kicked.size === 0;
+  }
+
+  /** the game on is being stopped, or is over because someone left: true when its price goes back to who paid it, always after a server error or an admin's stop,
+   * or for a chess game that never began. Decided once, so the line people read and the saved game agree */
+  stopFees(always = false): boolean {
+    this.feeBack ??= always || this.justStarted || this.neverBegan;
+    return this.feeBack && this.feePaid.size > 0;
+  }
+
+  /** the price a player the host, a vote or an admin just removed gets back; 0 when they paid none, or count as having left */
+  removedFee(m: Member): number {
+    const removed = this.seatLeft.get(m.id) ?? this.table?.kicked.has(this.seatOf(m.id)) ?? false;
+    return removed && m.userId ? (this.feePaid.get(m.userId) ?? 0) : 0;
+  }
+
+  /** what the game on cost each person; 0 when nobody paid */
+  feeOf(): number {
+    return Math.max(0, ...this.feePaid.values());
+  }
+
+  /** a stopped game's line, made true when the game cost coins: "No coins moved" goes, and a price that comes back is told */
+  stopLine(text: string): string {
+    if (this.feePaid.size === 0) return text;
+    const said = text.replace(/\. No coins moved$/, '');
+    // chess says "Nothing counts", which isn't true when the price stays spent
+    return this.stopFees() ? `${said}. ${COIN_TEXT.back(this.feeOf())}` : said.replace(/\. Nothing counts$/, '');
   }
 
   /** a person's card this game and whether it's done, for the saved game */
@@ -1200,10 +1274,15 @@ export class Room {
   }
 
   /** after game over anyone can return; mid-game only the host (or anyone if the host is offline) */
-  backToLobby(by: string): void {
+  assertCanStop(by: string): void {
     if (this.phase === 'playing' && by !== this.hostId && this.member(this.hostId).socketId) {
       throw new GameError('Only the host can end the game');
     }
+  }
+
+  /** clears the table; assertCanStop says who may */
+  backToLobby(by: string): void {
+    this.assertCanStop(by);
     this.notePlaces();
     this.game = null;
     this.c7 = null;
@@ -1273,26 +1352,27 @@ export class Room {
   }
 
   /** on 'pile': an emoji dropped on the last play, only while a game is on */
-  /** a line for the room's chat list; the oldest drop off past ROOM_CHAT_MAX */
-  addMessage(by: string, text: string, quick: boolean): RoomMessage {
+  /** a line for the room's chat list; the oldest drop off past ROOM_CHAT_MAX. tapped: the speed limit was checked when they tapped Send */
+  addMessage(by: string, text: string, quick: boolean, tapped = quick): RoomMessage {
     const m = this.member(by);
-    if (!quick) {
-      const now = Date.now();
-      if (now - (this.lastChat.get(by) ?? 0) < CHAT_GAP_MS) throw new GameError('Slow down');
-      this.lastChat.set(by, now);
-    }
+    if (!tapped) this.tapChat(by);
     const msg: RoomMessage = { id: ++this.messageSeq, from: m.id, name: m.name, username: m.username, text, at: Date.now(), quick };
     this.messages.push(msg);
     if (this.messages.length > ROOM_CHAT_MAX) this.messages.splice(0, this.messages.length - ROOM_CHAT_MAX);
     return msg;
   }
 
-  chat(by: string, kind: ChatKind, index: number, on?: 'pile'): ChatEvent {
-    this.member(by);
-    if (on && (!this.table || this.table.over)) throw new GameError('Nothing to react to right now');
+  /** the chat speed limit, counted from each tap: one message, emoji or throw every CHAT_GAP_MS */
+  tapChat(by: string): void {
     const now = Date.now();
     if (now - (this.lastChat.get(by) ?? 0) < CHAT_GAP_MS) throw new GameError('Slow down');
     this.lastChat.set(by, now);
+  }
+
+  chat(by: string, kind: ChatKind, index: number, on?: 'pile'): ChatEvent {
+    this.member(by);
+    if (on && (!this.table || this.table.over)) throw new GameError('Nothing to react to right now');
+    this.tapChat(by);
     return on ? { from: by, kind, index, on } : { from: by, kind, index };
   }
 
@@ -1301,9 +1381,7 @@ export class Room {
     this.member(by);
     if (by === to) throw new GameError('Pick someone else');
     if (!this.members.some((m) => m.id === to)) throw new GameError('That player has left');
-    const now = Date.now();
-    if (now - (this.lastChat.get(by) ?? 0) < CHAT_GAP_MS) throw new GameError('Slow down');
-    this.lastChat.set(by, now);
+    this.tapChat(by);
     return { from: by, to, index };
   }
 
@@ -1741,7 +1819,10 @@ export class Room {
   announce(events: GameEvent[]): Announcement[] {
     return events.flatMap((e) => {
       const said = this.describe(e);
-      return said ? [this.note(...said)] : [];
+      if (!said) return [];
+      const [kind, text] = said;
+      // a stopped game's line, for every game here: what it says about coins stays true when the game cost some
+      return [this.note(kind, e.kind === 'gameOver' && this.table?.aborted ? this.stopLine(text) : text)];
     });
   }
 

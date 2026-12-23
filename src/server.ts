@@ -25,6 +25,8 @@ import type { CupTimes } from './cups/model.js';
 const SEASON_CHECK_MS = 60_000;
 /** how often Home's most-played order is worked out again */
 const POPULAR_REFRESH_MS = 15 * 60_000;
+/** how often prices paid for games that never got saved are looked for */
+const FEE_ORPHAN_MS = 30 * 60_000;
 /** how often old replays are cleared */
 const REPLAY_SWEEP_MS = 6 * 60 * 60_000;
 /** how often the server checks whether this month's old-games clean-up is due */
@@ -89,7 +91,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
     switches,
     // every open app gets the new switches at once
     onSwitchesChanged: () => {
-      io.emit(SETTINGS_EVENT, switches.publicView());
+      tellPrices(true);
       // voice switched off for the whole app: every room drops live voice now
       if (switches.chat().voice === false) handlers.voiceOff();
       // voice in cups switched off: cup match rooms drop live voice now
@@ -153,14 +155,32 @@ export function createBluffServer(deps: ServerDeps = {}) {
   void startDueSeason();
   const seasonTimer = setInterval(() => void startDueSeason(), SEASON_CHECK_MS);
   seasonTimer.unref();
+  /** the coin prices every open app and room knows */
+  let prices = switches.prices();
+  /** the most played games were counted once: until then a new price is only this server starting up, not a change */
+  let counted = false;
+  /** new prices reach every open app, then the rooms whose game's price changed; always: the switches go out even when no price changed */
+  const tellPrices = (always = false) => {
+    const before = prices;
+    prices = switches.prices();
+    const changed = JSON.stringify(prices) !== JSON.stringify(before);
+    if (changed || always) io.emit(SETTINGS_EVENT, switches.publicView());
+    if (changed) handlers.pricesChanged(before.games, counted);
+  };
   // Home orders games by everyone's plays: worked out at start and every 15 minutes (apps read it with the settings)
-  const refreshPopular = () =>
-    void store?.gameStats
-      .popular()
-      .then((order) => (switches.popular = order))
-      .catch((err: Error) => console.error('[popular] could not count plays:', err.message));
-  refreshPopular();
-  const popularTimer = setInterval(refreshPopular, POPULAR_REFRESH_MS);
+  const refreshPopular = async () => {
+    if (!store) return;
+    try {
+      switches.popular = await store.gameStats.popular();
+      // the most played games cost the most
+      tellPrices();
+      counted = true;
+    } catch (err) {
+      console.error('[popular] could not count plays:', (err as Error).message);
+    }
+  };
+  void refreshPopular();
+  const popularTimer = setInterval(() => void refreshPopular(), POPULAR_REFRESH_MS);
   popularTimer.unref();
   // replays older than REPLAY_KEEP_DAYS are dropped at start and every 6 hours, so saved games don't grow the database forever
   const clearReplays = () => void store?.games.clearOldReplays().catch((err: Error) => console.error('[games] could not clear old replays:', err.message));
@@ -204,6 +224,11 @@ export function createBluffServer(deps: ServerDeps = {}) {
           // staked games: the stake leaves each account at the start (escrow)
           holdStakes: (hold) => store.escrow.hold(hold, (code) => rooms.liveGameOf(code)),
           releaseStakes: (hold) => store.escrow.release(hold),
+          // games and messages that cost coins: the price leaves the account right away
+          takeFees: (fee) => store.gameFees.take(fee),
+          returnFees: (fee) => store.gameFees.giveBack(fee),
+          payTalk: (userId, coins) => store.users.payTalk(userId, coins),
+          returnTalk: (userId, coins) => store.users.returnTalk(userId, coins),
           // the socket layer runs this in the background; a DB hiccup must never break the game
           onGameEnd: (record) => store.games.save(record),
           chessBadges: (userIds, perf) => store.chess.badges(userIds, perf),
@@ -270,6 +295,15 @@ export function createBluffServer(deps: ServerDeps = {}) {
     .refundOrphans((code) => rooms.liveGameOf(code))
     .then((n) => n > 0 && console.log(`[escrow] gave back ${n} held stakes of games that never settled`))
     .catch((err: Error) => console.error('[escrow] could not give back old held stakes:', err.message));
+  // the same for prices paid for games that never got saved, and again every 30 minutes
+  const refundFees = () =>
+    void store?.gameFees
+      .refundOrphans((code) => rooms.liveGameOf(code))
+      .then((n) => n > 0 && console.log(`[fees] gave back the price of ${n} games that never settled`))
+      .catch((err: Error) => console.error('[fees] could not give back old game prices:', err.message));
+  refundFees();
+  const feeTimer = setInterval(refundFees, FEE_ORPHAN_MS);
+  feeTimer.unref();
   // rooms are saved as they change and come back after a restart
   const persist = store && deps.persistRooms ? startLivePersist(rooms, store.liveRooms, typeof deps.persistRooms === 'object' ? deps.persistRooms : {}) : null;
   signOut = handlers.signOut;
@@ -292,9 +326,12 @@ export function createBluffServer(deps: ServerDeps = {}) {
     pending: () => [...handlers.pending(), ...(cups?.pending() ?? [])],
     /** the cups runner (null without accounts) */
     cups: () => cups,
+    /** works out the most played games and their prices now (tests; it runs by itself every 15 minutes) */
+    refreshPopular,
     close: () => {
       clearInterval(seasonTimer);
       clearInterval(popularTimer);
+      clearInterval(feeTimer);
       clearInterval(replayTimer);
       clearInterval(gamesTimer);
       clearTimeout(gamesFirst);

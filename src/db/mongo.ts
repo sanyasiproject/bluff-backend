@@ -38,6 +38,9 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     cols.users.createIndex({ createdAt: -1 }),
     // the people someone brought with their link
     cols.users.createIndex({ 'invite.by': 1 }, { sparse: true }),
+    // game prices and cup entries still held: old ones without their game or cup go back (services/gameFees.ts, cups/store.ts)
+    cols.users.createIndex({ 'gameFees.at': 1 }, { sparse: true }),
+    cols.users.createIndex({ 'cupEntries.at': 1 }, { sparse: true }),
     // player search: the display name and each of its words, lower case, matched from the start
     cols.users.createIndex({ nameWords: 1 }),
     cols.sessions.createIndex({ tokenHash: 1 }, { unique: true }),

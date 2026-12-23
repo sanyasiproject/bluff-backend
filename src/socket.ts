@@ -26,7 +26,7 @@ import type { CupRoomOps } from './cups/model.js';
 import { registerCupHandlers } from './cups/socket.js';
 import { CupVoice, cupVoiceRoom } from './cups/voice.js';
 import { CUP_TEXT } from './cups/text.js';
-import { SWITCH_TEXT, Switches } from './switches.js';
+import { gameName, SWITCH_TEXT, Switches } from './switches.js';
 import { STAKED_GAME_TEXT } from './services/escrow.js';
 import { banKeys, parseJoinPin, parsePin } from './removeVote.js';
 import { botStakeText, type Room, type RoomManager } from './rooms.js';
@@ -63,6 +63,9 @@ import {
   WATCH_TALK_TEXT,
   type RoomKickedEvent,
   type SeatPeekEvent,
+  COIN_TEXT,
+  type CoinPrices,
+  type CoinsBackEvent,
 } from './types.js';
 import {
   asPayload,
@@ -136,12 +139,6 @@ const formatCoins = (n: number) => n.toLocaleString('en-IN');
 const stakesLostText = (name: string, stake: number) => `${name} ended the game before anyone won. Everyone lost their ${formatCoins(stake)} coin stake`;
 const listNames = (members: Member[]) => members.map((m) => m.name).join(', ');
 
-/** said when the bots at the table brought the stake down */
-const stakeLoweredText = (room: Room) => {
-  const level = BOT_LEVEL_NAMES[stakeLevelOf(room.config)];
-  return room.config.stake > 0 ? `Stake lowered to ${formatCoins(room.config.stake)} for ${level} bots` : `${level} bots play only free games, so this game is now free`;
-};
-
 /** Wires socket events to rooms; returns stop (the sweep timer) and live account updates */
 export function registerHandlers(
   io: Server,
@@ -177,6 +174,8 @@ export function registerHandlers(
   adminRooms: AdminRoomOps;
   /** cups: start, stop and close match rooms */
   cupRooms: CupRoomOps;
+  /** game prices changed (before: the ones until now): lobbies and result pages of those games hear their new one; told false: they only show it */
+  pricesChanged: (before: CoinPrices['games'], told?: boolean) => void;
 } {
   const alerts = { ...ONLINE_ALERTS, ...alertTimes };
   /** set on shutdown: no more events are taken */
@@ -203,7 +202,9 @@ export function registerHandlers(
     const pending = livePush.get(room);
     if (pending) clearTimeout(pending);
     livePush.delete(room);
-    for (const m of room.members) if (m.socketId) io.to(m.socketId).emit('state', room.view(m.id));
+    // every view says what the room's game costs now
+    const fee = priceFor(room);
+    for (const m of room.members) if (m.socketId) io.to(m.socketId).emit('state', { ...room.view(m.id), ...(fee > 0 && { fee }) });
     // a cup match room: the cup checks it right after (seats, the next game, a full table starting)
     if (room.cupMatch) hooks.cups?.onRoom(room);
     bots.wake(room);
@@ -249,6 +250,7 @@ export function registerHandlers(
     const notes = [voteNote(room, 'passed', target, byName)];
     if (forfeit && !playsOn) notes.push(forfeitNote(room, seat, target.name, 'removed'));
     if (newHost) notes.push(room.note('room', `👑 ${newHost.name} is the host now`));
+    refundRemoved(room, target);
     afterExit(room, events, notes);
   };
 
@@ -293,6 +295,15 @@ export function registerHandlers(
   /** remote switches; a server without them has everything on */
   const switches = hooks.switches ?? new Switches();
   const kindOf = (room: Room): GameKind => room.config.game ?? 'bluff';
+  /** coins each person pays when this room's game starts now: 0 in a cup match room, or on a server without accounts */
+  const priceFor = (room: Room): number => (room.cupMatch || !hooks.takeFees ? 0 : switches.priceOf(kindOf(room)));
+  /** said when the bots at the table brought the stake down */
+  const stakeLoweredText = (room: Room) => {
+    const level = BOT_LEVEL_NAMES[stakeLevelOf(room.config)];
+    if (room.config.stake > 0) return `Stake lowered to ${formatCoins(room.config.stake)} for ${level} bots`;
+    // without a stake the game itself can still cost coins
+    return priceFor(room) > 0 ? botStakeText(room.config) : `${level} bots play only free games, so this game is now free`;
+  };
   /** a guest's typed name: checked, and refused when it has a blocked word */
   const guestName = (raw: unknown): string => {
     const name = parseName(raw);
@@ -347,8 +358,30 @@ export function registerHandlers(
         }
         if (room.table === game) room.coinResults = results;
         broadcast(room);
+        // not at the table any more: their own app hears that the price came back
+        for (const r of results) {
+          const userId = r.feeBack && !room.members.some((m) => m.id === r.playerId) ? record.players.find((p) => p.memberId === r.playerId)?.userId : null;
+          if (userId) tellBack(room, userId, r.feeBack!);
+        }
       })
       .catch((err: Error) => console.error('[games] could not save game:', err.message));
+  };
+
+  /** coins:back to every open app of an account whose game's price came back */
+  const tellBack = (room: Room, userId: string, coins: number) => {
+    const event: CoinsBackEvent = { game: kindOf(room), coins };
+    for (const id of presence.socketsOf(userId)) io.to(id).emit('coins:back', event);
+  };
+
+  /** removed from a running game: its price goes back now, not when the game ends */
+  const refundRemoved = (room: Room, m: Member) => {
+    const amount = room.removedFee(m);
+    if (amount === 0 || !hooks.returnFees) return;
+    track(hooks.returnFees({ room: room.code, gameId: room.gameId, userIds: [m.userId!], amount }))
+      .then((coins) => {
+        if (coins) tellBack(room, m.userId!, coins);
+      })
+      .catch((err: Error) => console.error('[fees] could not give a game price back:', err.message));
   };
 
   /** a finished chess game: stored with its ratings moved (rated games), then the table shows the change */
@@ -384,7 +417,8 @@ export function registerHandlers(
     return g && isPlugged(g.config.game) ? (moduleOf(g.config.game).live ?? null) : null;
   };
 
-  const afterMove = (room: Room, events: GameEvent[], notes: Announcement[] = []) => {
+  /** exit: these events come from someone leaving or giving up their seat */
+  const afterMove = (room: Room, events: GameEvent[], notes: Announcement[] = [], exit = notes.some((n) => n.forfeit)) => {
     const live = liveOf(room);
     // only moves: no replay step, no announcer, a coalesced view push
     if (live && notes.length === 0 && events.length > 0 && events.every((e) => live.is(e))) return pushSoon(room, live.ms);
@@ -398,16 +432,20 @@ export function registerHandlers(
     const said = [...notes, ...room.announce(all), ...(over ? room.settleSaza() : [])];
     // the replay keeps each move with what the table heard
     if (all.length > 0 || said.length > 0) room.recordStep(said.map((a) => a.text), all);
+    // over in its first minute because someone walked out: a false start, the price goes back like after a Stop (an aborted game's own line says so)
+    if (over && exit && !room.table?.aborted && room.stopFees()) said.push(room.note('room', COIN_TEXT.back(room.feeOf())));
     publish(room, said);
     if (over) saveGame(room, room.snapshot(room.table?.aborted ? 'ended_early' : 'finished'));
   };
 
   /** after someone leaves: a room with no person left never carries on with bots alone */
   const afterExit = (room: Room, events: GameEvent[], notes: Announcement[]) => {
-    if (room.hasPeople) return afterMove(room, events, notes);
+    if (room.hasPeople) return afterMove(room, events, notes, true);
     const all = [...events, ...room.endGameNow()];
     room.recordStep([...notes, ...room.announce(all)].map((a) => a.text), all);
-    if (all.some((e) => e.kind === 'gameOver')) saveGame(room, room.snapshot(room.table?.aborted ? 'ended_early' : 'finished'), true);
+    const over = all.some((e) => e.kind === 'gameOver');
+    if (over) room.stopFees();
+    if (over) saveGame(room, room.snapshot(room.table?.aborted ? 'ended_early' : 'finished'), true);
     room.clearBots();
     bots.forget(room);
     c7bots.forget(room);
@@ -434,19 +472,33 @@ export function registerHandlers(
     guard.forget(room);
   };
 
+  /** a stopped game that can't be saved: what it cost goes straight back */
+  const returnFees = (room: Room) => {
+    if (room.feePaid.size === 0 || !hooks.returnFees) return;
+    const fee: StakeHold = { room: room.code, gameId: room.gameId, userIds: [...room.feePaid.keys()], amount: Math.max(...room.feePaid.values()) };
+    track(hooks.returnFees(fee)).catch((err: Error) => console.error('[fees] could not give a game price back:', err.message));
+  };
+
   /** an unexpected error in a room's game: stop just that game, move no coins and tell the table */
   const stopForError = (room: Room) => {
     if (!rooms.isOpen(room)) return;
     let record: GameRecord | null = null;
-    try {
-      if (room.phase === 'playing') record = room.snapshot('ended_early');
-    } catch {
-      // nothing worth saving
+    let text: string = GAME_ERROR_TEXT.en;
+    if (room.phase === 'playing') {
+      // what the game cost goes back, however long it ran
+      room.stopFees(true);
+      text = room.stopLine(text);
+      try {
+        record = room.snapshot('ended_early');
+      } catch {
+        // nothing worth saving
+        returnFees(room);
+      }
     }
     forgetGame(room);
     room.backToLobby(room.hostId);
     if (record) saveGame(room, record);
-    publish(room, [{ ...room.note('room', GAME_ERROR_TEXT.en), error: true }]);
+    publish(room, [{ ...room.note('room', text), error: true }]);
   };
   const unhook = onRoomCrash({ owns: (room) => rooms.isOpen(room), crash: (room) => stopForError(room) });
 
@@ -518,11 +570,34 @@ export function registerHandlers(
     botSpeed,
   );
 
-  /** coin checks for a staked game, then deal; shared by Start and Play again */
+  /** Start or Play again from a host whose app shows prices: refused when the game costs more now than that app showed */
+  const assertPriceShown = (room: Room, by: Member, shown: unknown) => {
+    const fee = priceFor(room);
+    if (by.id !== room.hostId || !by.hasCoins || fee <= (Number.isFinite(shown) ? (shown as number) : 0)) return;
+    // the new price is on their screen before they tap again
+    broadcast(room);
+    throw new GameError(COIN_TEXT.priceUp(gameName(kindOf(room)), fee));
+  };
+
+  /** who pays the game's price: every seated person with an account, each partner of a shared seat too; people on older apps play free */
+  const feePayers = (room: Room, fee: number): Member[] => {
+    if (fee === 0) return [];
+    const people = room.players().filter((m) => !m.bot && m.hasCoins);
+    const guests = people.filter((m) => !m.userId);
+    if (guests.length > 0 && !switches.prices().guestsFree) throw new GameError(COIN_TEXT.guests(listNames(guests), gameName(kindOf(room))));
+    return people.filter((m) => m.userId);
+  };
+
+  /** coin checks for a staked game or one that costs coins, then deal; shared by Start and Play again */
   const startGame = async (room: Room, member: Member, label: string) => {
     // a game switched off by an admin: the one running finished, no new one starts
     if (!switches.enabled(kindOf(room))) throw new GameError(SWITCH_TEXT.disabled(kindOf(room)));
     const stake = room.config.stake;
+    // the price at the tap: one that changes while the checks below wait is for the next game
+    const fee = priceFor(room);
+    const payers = feePayers(room, fee);
+    const shortText = (short: Member[]) =>
+      short.some((m) => payers.includes(m)) ? COIN_TEXT.short(listNames(short), gameName(kindOf(room)), fee, stake) : `Not enough coins for a ${formatCoins(stake)} stake: ${listNames(short)}`;
     // the settings Start was tapped with: a change while the checks below wait is refused
     const tapped = JSON.stringify(room.config);
     const sameSettings = () => {
@@ -530,15 +605,22 @@ export function registerHandlers(
     };
     const gameId = randomBytes(12).toString('hex');
     let held = new Map<string, number>();
-    if (stake > 0) {
+    let fees = new Map<string, number>();
+    /** the game doesn't start: whatever was taken for it goes back */
+    const giveBack = async () => {
+      const failed = (err: Error) => console.error('[coins] could not give coins back:', err.message);
+      if (held.size > 0) await hooks.releaseStakes?.({ room: room.code, gameId, userIds: [...held.keys()], amount: stake }).catch(failed);
+      if (fees.size > 0) await hooks.returnFees?.({ room: room.code, gameId, userIds: [...fees.keys()], amount: fee }).catch(failed);
+    };
+    if (stake > 0 || payers.length > 0) {
       if (room.starting) throw new GameError('Already starting');
       const seated = room.players();
       // a bot sharing a person's seat doesn't cap the stake
       if (stake > botStakeCap(room.config) && room.seatBots().length > 0) throw new GameError(botStakeText(room.config));
       // bots have no coins: only the people pay in
-      const people = seated.filter((m) => !m.bot);
-      const guests = people.filter((m) => !m.userId);
-      if (guests.length > 0) {
+      const people = seated.filter((m) => !m.bot && m.userId);
+      const guests = seated.filter((m) => !m.bot && !m.userId);
+      if (stake > 0 && guests.length > 0) {
         throw new GameError(`${listNames(guests)}: guests can only play Free games. Log in or set the stake to Free`);
       }
       if (!hooks.getAccounts) throw new GameError('Coins are not available on this server');
@@ -555,31 +637,42 @@ export function registerHandlers(
             m.habits = a.habits;
           }
         }
-        const short = people.filter((m) => (m.coins ?? 0) < stake);
+        const short = people.filter((m) => (m.coins ?? 0) < stake + (payers.includes(m) ? fee : 0));
         if (short.length > 0) {
           broadcast(room);
-          throw new GameError(`Not enough coins for a ${formatCoins(stake)} stake: ${listNames(short)}`);
+          throw new GameError(shortText(short));
         }
         const now = room.players();
         if (now.length !== seated.length || now.some((m, i) => m !== seated[i])) throw new GameError('Players changed, tap Start again');
         sameSettings();
-        // the stake leaves each account now and comes back with the result (or in full if the game stops)
-        if (hooks.holdStakes) {
-          const hold: StakeHold = { room: room.code, gameId, userIds: people.map((m) => m.userId!), amount: stake };
-          const unpaid = await hooks.holdStakes(hold);
+        // the game's price leaves each account first, then the stake
+        if (payers.length > 0) {
+          fees = new Map(payers.map((m) => [m.userId!, fee]));
+          const unpaid = await hooks.takeFees!({ room: room.code, gameId, userIds: [...fees.keys()], amount: fee });
           if (unpaid.length > 0) {
-            const short = people.filter((m) => unpaid.includes(m.userId!));
-            throw new GameError(`Not enough coins for a ${formatCoins(stake)} stake: ${listNames(short)}`);
-          }
-          held = new Map(hold.userIds.map((id) => [id, stake]));
-          const after = room.players();
-          // someone left or the settings changed while the stakes were taken: they all go back
-          if (!rooms.isOpen(room) || after.length !== seated.length || after.some((m, i) => m !== seated[i]) || JSON.stringify(room.config) !== tapped) {
-            await hooks.releaseStakes?.(hold);
-            held = new Map();
-            throw new GameError(after.length !== seated.length ? 'Players changed, tap Start again' : 'Settings changed, tap Start again');
+            // the others have theirs back already
+            fees = new Map();
+            throw new GameError(shortText(payers.filter((m) => unpaid.includes(m.userId!))));
           }
         }
+        // the stake leaves each account now and comes back with the result (or in full if the game stops)
+        if (stake > 0 && hooks.holdStakes) {
+          const hold: StakeHold = { room: room.code, gameId, userIds: people.map((m) => m.userId!), amount: stake };
+          held = new Map(hold.userIds.map((id) => [id, stake]));
+          const unpaid = await hooks.holdStakes(hold);
+          if (unpaid.length > 0) {
+            held = new Map();
+            throw new GameError(shortText(people.filter((m) => unpaid.includes(m.userId!))));
+          }
+        }
+        const after = room.players();
+        // someone left or the settings changed while the coins were taken: they all go back
+        if ((held.size > 0 || fees.size > 0) && (!rooms.isOpen(room) || after.length !== seated.length || after.some((m, i) => m !== seated[i]) || JSON.stringify(room.config) !== tapped)) {
+          throw new GameError(after.length !== seated.length ? 'Players changed, tap Start again' : 'Settings changed, tap Start again');
+        }
+      } catch (err) {
+        await giveBack();
+        throw err;
       } finally {
         room.starting = false;
       }
@@ -595,12 +688,14 @@ export function registerHandlers(
       sameSettings();
     }
     try {
-      room.start(member.id, gameId, held);
+      room.start(member.id, gameId, held, fees);
     } catch (err) {
       // the game didn't start: the stakes taken go back
-      if (held.size > 0) void hooks.releaseStakes?.({ room: room.code, gameId, userIds: [...held.keys()], amount: stake }).catch((e: Error) => console.error('[escrow] could not give stakes back:', e.message));
+      await giveBack();
       throw err;
     }
+    // what each person has left; the stake still counts in it (betRoom takes it off), the game's price is gone
+    for (const m of payers) m.coins = Math.max(0, (m.coins ?? 0) - fee);
     const table = room.table!;
     if (hooks.gameStats) {
       const key = groupOf(room);
@@ -637,7 +732,7 @@ export function registerHandlers(
     const wild = kismat ? [room.note('round', `🍀 Kismat card: ${rankPlural(kismat)} are wild this game`)] : [];
     const said = [room.note('round', `${label}${first}${pot}`), ...wild, ...room.announce(opening)];
     room.replay?.addStartLines(said.map((a) => a.text));
-    publish(room, said);
+    publish(room, fees.size > 0 ? [...said, room.note('room', COIN_TEXT.paid(fee))] : said);
   };
 
   /** before a free deal with bots: each person's latest lifetime numbers and habits, so the bots size them up from their last games too */
@@ -656,6 +751,27 @@ export function registerHandlers(
     } catch {
       // the bots go with what they read when each person joined
     }
+  };
+
+  /** sends an emoji or message, once its price is paid; the speed limit is checked before, at the tap, so a double tap never pays twice. Free ones (no price, an older app) go out at once.
+   * Returns the coins left when it was paid */
+  const talk = async (room: Room, member: Member, what: 'emoji' | 'ready' | 'typed', send: () => void): Promise<{ coins: number } | void> => {
+    const { [what]: price, guestsFree } = switches.prices();
+    if (price === 0 || !member.hasCoins || !hooks.payTalk || (!member.userId && guestsFree)) return send();
+    if (!member.userId) throw new GameError(COIN_TEXT.talkGuest(price));
+    // coins lost in bets wait for their winner, like gifts and shop buys wait for a staked game's end
+    if (!room.canSpend(member, price)) throw new GameError(STAKED_GAME_TEXT);
+    const left = await track(hooks.payTalk(member.userId, price));
+    if (left === null) throw new GameError(COIN_TEXT.talk(price));
+    // the room closed or they left while it was paid: nothing is sent and the coins go back
+    if (!rooms.isOpen(room) || !room.members.includes(member)) {
+      await track(hooks.returnTalk?.(member.userId, price) ?? Promise.resolve()).catch((err: Error) => console.error("[coins] could not give a message's price back:", err.message));
+      return;
+    }
+    // counted down from what the table shows: a held stake is still in it, but not in the account's coins
+    if (member.coins !== null) member.coins = Math.max(0, member.coins - price);
+    send();
+    return { coins: left };
   };
 
   /** let a waiting person in (watching mid-game, a seat back in the lobby); their app rejoins with the seat token */
@@ -754,6 +870,8 @@ export function registerHandlers(
     socket.data.games = parseGames((socket.handshake.auth as { games?: unknown } | undefined)?.games);
     // and apps that show shared seats
     socket.data.hasPairs = (socket.handshake.auth as { pairs?: unknown } | undefined)?.pairs === true;
+    // and apps that show what games and messages cost; people on older ones pay nothing
+    socket.data.hasCoins = (socket.handshake.auth as { coins?: unknown } | undefined)?.coins === true;
     next();
   });
 
@@ -838,6 +956,7 @@ export function registerHandlers(
       member.hasRang = socket.data.hasRang === true;
       member.games = Array.isArray(socket.data.games) ? [...(socket.data.games as string[])] : [];
       member.hasPairs = socket.data.hasPairs === true;
+      member.hasCoins = socket.data.hasCoins === true;
       socket.join(room.code);
       seat = next;
     };
@@ -979,6 +1098,24 @@ export function registerHandlers(
       pins.check(ip, parseJoinPin(pin), room.pin);
     };
 
+    /** a guest who logged in at the table keeps the seat, now as their account (in the lobby); the lines to say in the room */
+    const signInSeat = async ({ room, member }: Seat): Promise<Announcement[]> => {
+      if (!user || member.userId || member.bot || room.phase !== 'lobby' || room.cupMatch) return [];
+      const account = await accountOf(user);
+      try {
+        assertMayEnter(room, user.displayName, undefined, false);
+        releaseOthers(room);
+      } catch (err) {
+        // the account can't sit here now (voted out, or busy in another room): the seat stays a guest's, and only they hear why
+        if (!(err instanceof GameError)) throw err;
+        socket.emit('announce', room.note('room', err.message));
+        return [];
+      }
+      const was = member.name;
+      if (!account || !room.signIn(member, user.displayName, account) || was === member.name) return [];
+      return [room.note('room', `${was} logged in as ${member.name}`)];
+    };
+
     on('room:join', async (p) => {
       assertMayPlay();
       assertNotMaintenance();
@@ -1037,7 +1174,7 @@ export function registerHandlers(
       await freshRoom(code);
       const next = rooms.rejoin(code, token);
       attach(next);
-      broadcast(next.room);
+      publish(next.room, await signInSeat(next));
       return { code: next.room.code };
     });
 
@@ -1107,20 +1244,25 @@ export function registerHandlers(
       publish(room, everyone ? [room.note('room', 'Everyone is ready ✅')] : []);
     });
 
-    on('room:start', async () => {
+    // fee: the game's price as the host's app showed it (older apps send nothing)
+    on('room:start', async (p) => {
       const { room, member } = current();
       // the cup starts its matches by itself once everyone is here
       if (room.cupMatch) throw new GameError(CUP_TEXT.roomLocked);
       room.assertCanStart(member.id);
-      await startGame(room, member, 'Game started');
+      assertPriceShown(room, member, p.fee);
+      // a shutdown waits for it, so coins taken for it are never left behind
+      await track(startGame(room, member, 'Game started'));
     });
 
-    on('room:rematch', async () => {
+    on('room:rematch', async (p) => {
       const { room, member } = current();
+      // before the table is cleared, so the result page stays with the new price on it
+      assertPriceShown(room, member, p.fee);
       room.rematch(member.id);
       try {
         room.assertCanStart(member.id);
-        await startGame(room, member, 'Rematch');
+        await track(startGame(room, member, 'Rematch'));
       } catch (err) {
         // can't deal again (e.g. someone is short of coins): everyone lands in the lobby instead
         broadcast(room);
@@ -1143,15 +1285,18 @@ export function registerHandlers(
           return;
         }
       }
+      // checked before anything is saved: a Stop that's refused settles no coins
+      room.assertCanStop(member.id);
       const endedText = stakesLost ? stakesLostText(member.name, room.table!.config.stake) : `${member.name} stopped the game. No coins moved`;
       if (wasPlaying) room.recordStep([stakesLost ? endedText : `${member.name} stopped the game`], []);
       // snapshot before the game is cleared; a stopped game moves no coins
       // (stakesLost: every player's held stake is taken instead of given back)
+      const notes = wasPlaying ? [room.note('room', room.stopLine(endedText))] : [];
       const record = wasPlaying ? room.snapshot('ended_early') : null;
       if (record && stakesLost) record.stakesLost = true;
       saveGame(room, record);
       room.backToLobby(member.id);
-      publish(room, wasPlaying ? [room.note('room', endedText)] : []);
+      publish(room, notes);
       // anyone still waiting to watch can simply come in now
       for (const req of room.takeAllWatchRequests()) admit(room, req);
     });
@@ -1327,6 +1472,7 @@ export function registerHandlers(
         target?.leave(room.code);
         target?.emit('room:kicked', { code: room.code });
       }
+      refundRemoved(room, kicked);
       afterExit(room, events, [room.note('room', `${kicked.name} was removed by the host`)]);
     });
 
@@ -1472,9 +1618,13 @@ export function registerHandlers(
       const { kind, index, on } = parseChat(p, room.config.game);
       if (!switches.chat().quick) throw new GameError(SWITCH_TEXT.quickChat);
       room.assertCanTalk(member.id);
-      io.to(room.code).emit('chat', room.chat(member.id, kind, index, on));
-      // Quick Chat lines go into the room's chat list too
-      if (kind === 'message' && !on) io.to(room.code).emit('room:msg', room.addMessage(member.id, chatSetOf(room.config.game).messages[index], true));
+      const event = room.chat(member.id, kind, index, on);
+      const line = chatSetOf(room.config.game).messages[index];
+      return talk(room, member, kind === 'message' ? 'ready' : 'emoji', () => {
+        io.to(room.code).emit('chat', event);
+        // Quick Chat lines go into the room's chat list too
+        if (kind === 'message' && !on) io.to(room.code).emit('room:msg', room.addMessage(member.id, line, true));
+      });
     });
 
     // room chat: type a line; everyone in the room gets it in their list
@@ -1483,7 +1633,11 @@ export function registerHandlers(
       if (!switches.chat().room) throw new GameError(SWITCH_TEXT.roomChat);
       room.assertCanTalk(member.id);
       // blocked words show as *** for everyone, and are kept that way
-      io.to(room.code).emit('room:msg', room.addMessage(member.id, switches.words.mask(parseRoomText(p.text)), false));
+      const text = switches.words.mask(parseRoomText(p.text));
+      room.tapChat(member.id);
+      return talk(room, member, 'typed', () => {
+        io.to(room.code).emit('room:msg', room.addMessage(member.id, text, false, true));
+      });
     });
 
     // the room's whole chat list, for someone who just came in or reconnected
@@ -1497,7 +1651,10 @@ export function registerHandlers(
       const { room, member } = current();
       const { to, index } = parseThrow(p);
       room.assertCanTalk(member.id);
-      io.to(room.code).emit('throw', room.throwAt(member.id, to, index));
+      const event = room.throwAt(member.id, to, index);
+      return talk(room, member, 'emoji', () => {
+        io.to(room.code).emit('throw', event);
+      });
     });
 
     // live voice on or off: everyone's state says who's in it, so phones connect to and drop each other by themselves
@@ -1613,13 +1770,14 @@ export function registerHandlers(
       console.error('[sweep]', err);
     }
   }, SWEEP_EVERY_MS);
-  /** a room dropped mid-game by the idle sweep: saved as ended early (held stakes go back) and its timers let go */
+  /** a room dropped mid-game by the idle sweep: saved as ended early (held stakes go back; the game's price is spent, like for anyone who walks out) and its timers let go */
   const sweptMidGame = (room: Room) => {
     let record: GameRecord | null = null;
     try {
       record = room.snapshot('ended_early');
     } catch {
       // nothing worth saving
+      returnFees(room);
     }
     forgetGame(room);
     if (record) saveGame(room, record, true);
@@ -1668,7 +1826,7 @@ export function registerHandlers(
     },
     pending: () => [...inFlight],
     maxSocketsPerIp: () => Math.max(0, ...connections.values()),
-    adminRooms: adminRoomOps({ io, rooms, forgetGame, saveGame, afterExit }),
+    adminRooms: adminRoomOps({ io, rooms, forgetGame, saveGame, refundRemoved, afterExit }),
     cupRooms: {
       start: async (room, label) => {
         const by = room.members.find((m) => m.id === room.hostId) ?? room.players()[0];
@@ -1737,6 +1895,24 @@ export function registerHandlers(
       if (look.shop) member.shop = look.shop;
       if (look.name) member.name = look.name;
       broadcast(room);
+    },
+    pricesChanged: (before: CoinPrices['games'], told = true) => {
+      for (const room of rooms.all()) {
+        const kind = kindOf(room);
+        const was = before[kind] ?? 0;
+        const fee = priceFor(room);
+        // a game on carries on with what was paid; one an admin switched off isn't free, it just can't start; older apps show no prices
+        if (room.cupMatch || fee === was || room.phase === 'playing' || !switches.enabled(kind) || !room.members.some((m) => m.hasCoins)) continue;
+        safe(room, 'prices', () => {
+          const wasReady = told && fee > was && room.resetReady();
+          // nobody is here right now: they see it when they come back
+          if (!room.members.some((m) => m.socketId)) return;
+          if (!told) return broadcast(room);
+          const notes = [room.note('room', COIN_TEXT.price(gameName(kind), fee))];
+          if (wasReady && room.phase === 'lobby') notes.push(room.note('room', 'Settings changed: tap Ready again'));
+          publish(room, notes);
+        });
+      }
     },
     /** the admin turned live voice off for the whole app: every room drops it at once */
     voiceOff: (cupsOnly = false) => {

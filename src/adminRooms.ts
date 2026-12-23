@@ -1,5 +1,5 @@
 import type { Server } from 'socket.io';
-import type { GameEvent, GameRecord } from './models.js';
+import type { GameEvent, GameRecord, Member } from './models.js';
 import { roomChanged } from './persist/index.js';
 import type { Room, RoomManager } from './rooms.js';
 import { ADMIN_ROOM_TEXT, type AdminRoomRow, type AdminRoomSeat, type AdminRoomWatcher, type Announcement, type GameKind, type Phase, type RoomKickedEvent } from './types.js';
@@ -41,6 +41,8 @@ export interface AdminRoomDeps {
   forgetGame: (room: Room) => void;
   /** saves a game record (a stopped one moves no coins) */
   saveGame: (room: Room, record: GameRecord | null) => void;
+  /** a removed player's price goes back at once */
+  refundRemoved: (room: Room, m: Member) => void;
   /** after someone leaves: views out, or the game ends if no person is left */
   afterExit: (room: Room, events: GameEvent[], notes: Announcement[]) => void;
 }
@@ -109,6 +111,8 @@ export function adminRoomOps(deps: AdminRoomDeps): AdminRoomOps {
       let record: GameRecord | null = null;
       if (room.phase === 'playing') {
         room.recordStep(['An admin closed the room'], []);
+        // what the game cost goes back, however long it ran
+        room.stopFees(true);
         record = room.snapshot('ended_early');
       }
       deps.forgetGame(room);
@@ -130,7 +134,10 @@ export function adminRoomOps(deps: AdminRoomDeps): AdminRoomOps {
       if (!room || !target) return null;
       const watcher = target.watching;
       const { kicked, events } = room.adminRemove(memberId);
+      // a removal that ends the game is an admin's stop too
+      if (room.table?.aborted) room.stopFees(true);
       tell(kicked.socketId, code, 'removed');
+      deps.refundRemoved(room, kicked);
       deps.afterExit(room, events, [room.note('room', `${kicked.name} was removed by an admin`)]);
       return { code, name: kicked.name, accountId: kicked.userId, bot: kicked.bot, watcher };
     },

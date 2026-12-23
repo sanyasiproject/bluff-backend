@@ -53,9 +53,10 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
   r.get(
     '/',
     ah(async (_req, res) => {
-      // a stake held for a game that's long gone comes back first
+      // a stake held for a game that's long gone comes back first, and what a game that never got saved cost
       const before = currentUser(res);
-      const back = await store.escrow.refundOrphanOf(before._id, stakes.liveGameOf ?? (() => null));
+      const liveGame = stakes.liveGameOf ?? (() => null);
+      const back = (await store.escrow.refundOrphanOf(before._id, liveGame)) + (await store.gameFees.refundOrphanOf(before._id, liveGame));
       const daily = await store.users.claimLoginBonus(back > 0 ? { ...before, coins: before.coins + back, held: undefined } : before);
       // a new ranked season since last time: last season goes into the history and the rank drops a little
       const rolled = await store.ranked.rollover(daily.user);

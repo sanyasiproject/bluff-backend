@@ -120,7 +120,7 @@ describe('chess bots cap the stake by their level (R0)', () => {
     expect(stakeLowered).toBe(true);
     expect(room.config.stake).toBe(0);
     // and a stake above it is refused while the level stays
-    expect(() => room.setConfig(host.id, base({ game: 'chess', stake: 100, opts: { level: 1 } }))).toThrow('Normal bots play only free games');
+    expect(() => room.setConfig(host.id, base({ game: 'chess', stake: 100, opts: { level: 1 } }))).toThrow('Normal bots play only without a stake');
     expect(() => room.setConfig(host.id, base({ game: 'chess', stake: 1_000, opts: { level: 4 } }))).not.toThrow();
     expect(room.config.stake).toBe(100);
   });

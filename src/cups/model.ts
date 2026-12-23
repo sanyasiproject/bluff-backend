@@ -1,5 +1,6 @@
 // Server-only shapes for cups: timings, what the socket layer lets the runner do with match rooms, and the hooks it calls.
 import type { Server, Socket } from 'socket.io';
+import type { CupDoc } from '../db/documents.js';
 import type { GameRecord, Member, MemberAccount, SocketUser } from '../models.js';
 import type { Presence } from '../presence.js';
 import type { Room, RoomManager } from '../rooms.js';
@@ -72,6 +73,9 @@ export interface CupUser {
   avatar: string | null;
   level: number | null;
 }
+
+/** an entry taken from an account: its id there and its coins */
+export type CupPaid = NonNullable<CupDoc['paid']>[string];
 
 /** what an app can play: the registry games it has, and Rang */
 export interface CupApp {

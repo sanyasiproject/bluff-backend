@@ -5,6 +5,7 @@ import { istDay } from '../days.js';
 import type { Collections, CupDoc, UserDoc } from '../db/documents.js';
 import { coinLedger } from '../services/coinLedger.js';
 import { CUP_FINISH_DAILY, CUP_PRIZE_DAILY, CUPS, type CupTrophy } from '../types.js';
+import { entryIds } from './entry.js';
 
 /** letters for cup codes (no I or O, like room codes) */
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -17,6 +18,9 @@ export const CUP_KEEP_MS = 60 * 86_400_000;
 
 /** cup prizes remembered per account (well over a day's limit, so a retry never pays twice) */
 export const CUP_PRIZES_KEEP = 50;
+
+/** an entry no cup knows goes back once it is this old (its player is well past joining) */
+export const ENTRY_ORPHAN_MS = 10 * 60_000;
 
 export const newCupCode = (): string => Array.from({ length: CUPS.codeLength }, () => CODE_LETTERS[randomInt(CODE_LETTERS.length)]).join('');
 
@@ -51,6 +55,12 @@ export class CupStore {
   /** cups still in the lobby or running (the runner holds these) */
   unfinished(): Promise<CupDoc[]> {
     return this.cols.cups.find({ status: { $in: ['lobby', 'running'] } }).toArray();
+  }
+
+  /** the rev of every unfinished cup as saved, by its id */
+  async revs(): Promise<Map<string, number>> {
+    const docs = await this.cols.cups.find({ status: { $in: ['lobby', 'running'] } }, { projection: { rev: 1 } }).toArray();
+    return new Map(docs.map((d) => [d._id, d.rev]));
   }
 
   /** writes the cup if nobody else did since it was read (its rev); false on a clash */
@@ -121,6 +131,59 @@ export class CupStore {
     const u = await this.cols.users.findOne({ _id }, { projection: { cupPrizes: 1, deletedAt: 1 } });
     if (!u || u.deletedAt) return 'gone';
     return u.cupPrizes?.some((p) => p.cup === cup) ? 'already' : 'limit';
+  }
+
+  /** takes a cup's entry in one guarded write, once per entry id, and keeps it on the account until it is settled; paid false: too few coins; have: the coins they have now */
+  async payEntry(userId: string, cup: string, entry: string, coins: number, at = new Date()): Promise<{ paid: boolean; have: number }> {
+    if (!isAccount(userId)) return { paid: false, have: 0 };
+    const _id = new ObjectId(userId);
+    const after = await this.cols.users.findOneAndUpdate(
+      { _id, deletedAt: { $exists: false }, coins: { $gte: coins }, 'cupEntries.id': { $ne: entry } },
+      { $inc: { coins: -coins }, $push: { cupEntries: { id: entry, cup, coins, at } } },
+      { returnDocument: 'after', projection: { coins: 1 } },
+    );
+    if (after) {
+      coinLedger.add('cup_entry', -coins, at);
+      return { paid: true, have: after.coins };
+    }
+    const u = await this.cols.users.findOne({ _id }, { projection: { coins: 1, cupEntries: 1 } });
+    return { paid: !!u?.cupEntries?.some((e) => e.id === entry), have: u?.coins ?? 0 };
+  }
+
+  /** settles one entry in one guarded write, so it can only happen once: the entry leaves the account and these coins come in (all of it back, a part of the pot, or 0); false: it was settled before */
+  async settleEntry(userId: string, entry: string, coins: number, reason: 'cup_entry' | 'cup_pot' = 'cup_entry'): Promise<boolean> {
+    if (!isAccount(userId)) return false;
+    const res = await this.cols.users.updateOne({ _id: new ObjectId(userId), 'cupEntries.id': entry }, { $inc: { coins }, $pull: { cupEntries: { id: entry } } });
+    if (res.modifiedCount !== 1) return false;
+    coinLedger.add(reason, coins);
+    return true;
+  }
+
+  /** cups with entries still on their way out (a restart came in between) */
+  settleDue(): Promise<CupDoc[]> {
+    return this.cols.cups.find({ 'settle.0': { $exists: true } }).toArray();
+  }
+
+  /** entries older than ENTRY_ORPHAN_MS that no cup knows go back (the server stopped between paying and joining); returns how many. owes: hears of each cup that still has entries to settle. Accounts are read first: an entry its cup settles meanwhile is gone from them, so it can't come back twice */
+  async sweepEntries(now = Date.now(), owes: (cup: string) => void = () => {}): Promise<number> {
+    const before = new Date(now - ENTRY_ORPHAN_MS);
+    const users = await this.cols.users.find({ 'cupEntries.at': { $lt: before } }, { projection: { cupEntries: 1 } }).toArray();
+    const old = users.flatMap((u) => (u.cupEntries ?? []).filter((e) => e.at < before).map((e) => ({ ...e, user: u._id.toHexString() })));
+    if (old.length === 0) return 0;
+    const cups = await this.cols.cups.find({ _id: { $in: [...new Set(old.map((e) => e.cup))] } }, { projection: { paid: 1, settle: 1 } }).toArray();
+    for (const c of cups) if (c.settle?.length) owes(c._id);
+    const known = new Set(cups.flatMap((c) => entryIds(c)));
+    let n = 0;
+    for (const e of old) {
+      if (known.has(e.id)) continue;
+      try {
+        if (await this.settleEntry(e.user, e.id, e.coins)) n++;
+      } catch (err) {
+        // the others still get theirs; this one is looked for again next time
+        console.error('[cups] could not give an entry back yet:', (err as Error).message);
+      }
+    }
+    return n;
   }
 
   async trophiesOf(userId: string): Promise<CupTrophy[]> {
