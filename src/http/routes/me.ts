@@ -74,6 +74,21 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
     }),
   );
 
+  // bringing friends: who I brought and my friend spins, and using one
+  r.get(
+    '/invites',
+    ah(async (_req, res) => {
+      res.json(await store.invites.mine(currentUser(res)._id));
+    }),
+  );
+
+  r.post(
+    '/friend-spin',
+    ah(async (_req, res) => {
+      res.json(await store.invites.spin(currentUser(res)._id));
+    }),
+  );
+
   r.get(
     '/overview',
     ah(async (_req, res) => {

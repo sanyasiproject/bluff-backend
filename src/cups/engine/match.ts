@@ -1,5 +1,5 @@
 // A match's parts: its sides and their players, the game it plays, its tables (rooms), who is through in a game of 3 or more, and the coin.
-import type { CupCore, CupGamePick, CupHow, CupMatchView, CupTable, GameKind } from '../../types.js';
+import { MIN_REWARD_GAME_SEC, type CupCore, type CupGamePick, type CupGameResult, type CupHow, type CupMatchView, type CupTable, type GameKind } from '../../types.js';
 import { cupPairsOn, cupTeamPlay, gameFits } from './settings.js';
 
 /** what changed, for notes, alerts and pushes; 'ready' comes again before every further game of a match (series, replays, deciders, tiebreaks) */
@@ -33,6 +33,13 @@ export function membersOf(cup: CupCore, side: string): string[] {
 /** the side an account plays for (null: not in this cup) */
 export function accountSide(cup: CupCore, accountId: string): string | null {
   return cup.sides.find((side) => membersOf(cup, side).includes(accountId)) ?? null;
+}
+
+/** a match's games this player really played to the end: they turned up, didn't walk out, and it was long enough (older games don't say, so they count) */
+export function realGames(m: Pick<CupMatchView, 'games' | 'absent' | 'result'>, side: string, accountId = side): number {
+  if (m.result?.how === 'void' || (m.absent ?? []).includes(side)) return 0;
+  const real = (g: CupGameResult) => g.places.some((p) => p.includes(side)) && !(g.quit ?? []).includes(accountId) && (g.sec === undefined || g.sec >= MIN_REWARD_GAME_SEC);
+  return m.games.filter(real).length;
 }
 
 /** a random order (Fisher-Yates with the caller's rand) */

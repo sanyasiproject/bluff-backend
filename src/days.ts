@@ -6,6 +6,13 @@ export function istDay(now = new Date()): string {
 const IST_OFFSET_MS = 330 * 60_000;
 const DAY_MS = 86_400_000;
 
+/** a time of day in India, for server texts: "9:00 PM" */
+export function istClock(at: number): string {
+  const min = Math.floor(((at + IST_OFFSET_MS) % DAY_MS) / 60_000);
+  const h = Math.floor(min / 60);
+  return `${h % 12 || 12}:${String(min % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
 /** start of today in India, on a clock shifted so its UTC fields read as IST */
 function istDayStart(now: Date): number {
   return Math.floor((now.getTime() + IST_OFFSET_MS) / DAY_MS) * DAY_MS;

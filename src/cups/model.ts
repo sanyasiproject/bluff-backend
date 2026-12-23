@@ -24,8 +24,18 @@ export interface CupTimes {
   lobbyMs: number;
   /** a running cup with no finished game for this long ends */
   idleMs: number;
-  /** one minute of the time to join (tests shorten it) */
+  /** one minute of the time to join and of the reminder (tests shorten it) */
   minuteMs: number;
+  /** a scheduled lobby whose time came without enough players starts this long after enough have joined */
+  startSoonMs: number;
+  /** ... and only within this long after its time; later the host starts it */
+  startLateMs: number;
+  /** open cups: people waiting get a table that isn't full after this long */
+  openWaitMs: number;
+  /** open cups: someone waiting for a game who is offline this long loses their place */
+  openAwayMs: number;
+  /** open cups: games still on this long after closing time don't count */
+  openOverMs: number;
 }
 
 /** what the socket layer lets the cups runner do with match rooms */
@@ -82,6 +92,8 @@ export interface CupRunnerDeps {
   /** push is set up and switched on */
   pushOn: () => boolean;
   areFriends: (a: string, b: string) => Promise<boolean>;
+  /** an account's friends (their cups on my Home) */
+  friendIdsOf: (userId: string) => Promise<string[]>;
   /** loads a room saved before a restart */
   freshRoom: (code: string) => Promise<void>;
   times?: Partial<CupTimes>;

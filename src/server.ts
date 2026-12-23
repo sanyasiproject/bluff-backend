@@ -9,6 +9,7 @@ import { stopChessBots } from './games/chess/pool.js';
 import { ApiError } from './http/errors.js';
 import { Presence } from './presence.js';
 import { DEFAULT_ROOM_LIMITS, RoomManager, type RoomLimits } from './rooms.js';
+import { friendSpinNotice } from './services/invites.js';
 import type { Store } from './services/store.js';
 import type { PlayerLook } from './models.js';
 import { SETTINGS_EVENT, type AppSettings } from './types.js';
@@ -238,6 +239,13 @@ export function createBluffServer(deps: ServerDeps = {}) {
 
   lookChanged = handlers.lookChanged;
   if (store) {
+    // a friend I brought has played enough: my open apps hear it, or my phone when none is open
+    store.invites.onSpin = (userId, event) => {
+      const open = presence.socketsOf(userId);
+      for (const id of open) io.to(id).emit('friend:spin', event);
+      if (open.length > 0 || !store.push.ready || !store.settings.pushInvites) return;
+      void store.push.sendNotice(userId, friendSpinNotice(event), 86_400).catch((err: Error) => console.error('[invites] push:', err.message));
+    };
     const runner = new CupRunner({
       io,
       rooms,
@@ -249,6 +257,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
       pushOn: () => store.push.ready && store.settings.pushInvites,
       push: (userId, notice, ttlSec) => (store.push.ready && store.settings.pushInvites ? store.push.sendNotice(userId, notice, ttlSec) : Promise.resolve(0)),
       areFriends: (a, b) => store.friends.areFriends(a, b),
+      friendIdsOf: (userId) => store.friends.friendIdsOf(userId),
       freshRoom,
       times: deps.cupTimes,
     });

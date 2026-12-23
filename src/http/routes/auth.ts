@@ -1,9 +1,11 @@
 import { Router } from 'express';
+import { ObjectId } from 'mongodb';
 import type { Store } from '../../services/store.js';
 import { BLOCKED_NAME_TEXT, PASSWORD_FORGOT_TEXT, RESET_TEXT, type PasswordRequestResponse } from '../../types.js';
 import { asPayload, parseName, parsePassword, parseUsername } from '../../validate.js';
 import { ApiError } from '../errors.js';
 import { ah, currentUser, requireUser, type rateLimit } from '../middleware.js';
+import type { NotifyFriends } from './friends.js';
 import type { DeliverDm } from './messages.js';
 
 export function authRoutes(
@@ -13,6 +15,7 @@ export function authRoutes(
   deliver: DeliverDm = () => {},
   // password-change asks per network: tighter than the other auth routes
   asks: ReturnType<typeof rateLimit> = limited,
+  notifyFriends: NotifyFriends = () => {},
 ): Router {
   const r = Router();
 
@@ -26,7 +29,13 @@ export function authRoutes(
       // display name is what others see at the table; same rules as a guest name
       const displayName = parseName(b.displayName === undefined || b.displayName === '' ? username.slice(0, 16) : b.displayName);
       if (store.settings.switches.words.hasBlocked(displayName)) throw new ApiError(400, BLOCKED_NAME_TEXT);
-      res.status(201).json(await store.users.register(username, password, displayName));
+      // a friend's link: an unknown name never stops the sign-up
+      const by = typeof b.invitedBy === 'string' && b.invitedBy.length <= 20 ? await store.invites.inviterOf(b.invitedBy.trim().toLowerCase()) : null;
+      const auth = await store.users.register(username, password, displayName, by ? { by: by.id, from: by.name, games: 0, days: [] } : undefined);
+      // they get a friend request from the new player; accepting it stays their choice
+      const asked = by && (await store.friends.request({ _id: new ObjectId(auth.user.id) }, by.username).then(() => true, () => false));
+      if (by && asked) notifyFriends(by.id.toHexString());
+      res.status(201).json(by ? { ...auth, invitedBy: by.name } : auth);
     }),
   );
 

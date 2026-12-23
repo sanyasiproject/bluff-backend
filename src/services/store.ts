@@ -9,6 +9,7 @@ import { GameStatsService } from './gameStats.js';
 import { FriendService } from './friends.js';
 import { GameRecorder } from './games.js';
 import { GiftService, type GiftDoc } from './gifts.js';
+import { InviteService } from './invites.js';
 import { LeagueService } from './league.js';
 import { MissionService } from './missions.js';
 import { MessageService } from './messages.js';
@@ -56,6 +57,8 @@ export interface Store {
   economy: EconomyService;
   /** admin gifts to many accounts, claimed on GET /api/me (gifts) */
   gifts: GiftService;
+  /** the reward for bringing a friend (services/invites.ts) */
+  invites: InviteService;
   /** coin farming alerts for the admin Economy tab, cached */
   alerts: CoinAlertService;
   /** cups (tournaments outside rooms), and trophies on accounts */
@@ -76,6 +79,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
   const friends = new FriendService(cols);
   const rivals = new RivalService(cols);
   const users = new UserService(cols, opts);
+  const invites = new InviteService(cols);
   // accounts from before name search used nameWords get them, in the background
   void users.backfillNameWords().catch((err: Error) => console.error('[users] name words backfill failed:', err.message));
   // games saved before the head-to-head totals existed are added once, in the background
@@ -91,7 +95,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
   await Promise.all([gifts.ensureIndexes(), alerts.ensureIndexes()]).catch((err: Error) => console.error('[gifts] index setup failed:', err.message));
   return {
     users,
-    games: new GameRecorder(cols, missions, league, ranked, pass, rivals),
+    games: new GameRecorder(cols, missions, league, ranked, pass, rivals, invites),
     missions,
     league,
     rivals,
@@ -111,6 +115,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     gameStats,
     economy: new EconomyService(cols),
     gifts,
+    invites,
     alerts,
     cups: new CupStore(cols),
     close: async () => {

@@ -1,9 +1,9 @@
-// Cup settings: defaults, which games fit which match sizes, player ranges, plain problems, and the cup's phases and shape.
+// Cup settings: defaults, which games fit which match sizes, player ranges, plain problems (rules and times), and the cup's phases and shape.
 import { CUPS, CUP_TROPHIES, GAME_CATALOG, pairsAllowed, type CupFormat, type CupGameMode, type CupGamePick, type CupPlayoff, type CupPointsRule, type CupSettings, type GameKind } from '../../types.js';
 import { CUP_PLAYOFF_INFO, ordinal, phaseName, waitText } from './labels.js';
 import { cupRounds, planShape } from './plan.js';
 
-const FORMATS: CupFormat[] = ['knockout', 'league', 'groups'];
+const FORMATS: CupFormat[] = ['knockout', 'league', 'groups', 'open'];
 const PLAYOFFS: CupPlayoff[] = ['none', 'final', 'ladder3', 'semis4', 'ipl4', 'table3', 'table4'];
 const POINTS: CupPointsRule[] = ['classic', 'winner'];
 const MODES: CupGameMode[] = ['one', 'phase', 'rotate', 'surprise'];
@@ -50,6 +50,9 @@ export function cupGameSizes(pick: CupGamePick): number[] {
   return out;
 }
 
+/** open cups: the match sizes made of this game, up to the cup's biggest table (leagueSize; 0: as many as a room takes) */
+export const openSizes = (s: Pick<CupSettings, 'leagueSize'>, pick: CupGamePick): number[] => cupGameSizes(pick).filter((k) => k <= (s.leagueSize || 5));
+
 /** a team cup with Pair up can play this game shared: turn-based, and a game for 2 */
 export function cupPairsFits(pick: CupGamePick): boolean {
   const info = GAME_CATALOG.find((g) => g.kind === pick.game);
@@ -95,6 +98,7 @@ export interface CupPhase {
 
 /** the cup's phases in play order and the match sizes each one uses (byes left out) */
 export function cupPhases(s: CupSettings, sides: number): CupPhase[] {
+  if (s.format === 'open') return [{ key: 'league', name: 'Open table', sizes: [...new Set(s.games.list.flatMap((p) => openSizes(s, p)))].sort((a, b) => a - b) }];
   const out: CupPhase[] = [];
   for (const m of planShape(s, sides).matches) {
     if (m.slots.length < 2) continue;
@@ -130,6 +134,7 @@ const shortLabel = (label: string) => label.replace(/^Qualifier (\d)$/, 'Q$1').r
 
 /** the cup for this many sides as steps (one a round or stage) and its real matches (byes left out) */
 export function cupShape(s: CupSettings, sides: number): CupShape {
+  if (s.format === 'open') return { steps: [{ key: 'league', name: 'Open table', detail: `Join any time · your best ${CUPS.openBest} games count` }], matches: 0 };
   const core = planShape(s, sides);
   const n = core.sides.length;
   const steps: CupShape['steps'] = [];
@@ -197,7 +202,7 @@ export function cupSettingsProblems(s: CupSettings, sides: number | null, gameAl
   if (!name) out.push('Give your cup a name');
   else if (name.length > CUPS.nameMax) out.push(`Keep the name to ${CUPS.nameMax} letters or fewer`);
   if (!CUP_TROPHIES.some((t) => t.id === s.trophy)) out.push('Pick a trophy');
-  if (!FORMATS.includes(s.format)) out.push('Pick knockout, points table or groups');
+  if (!FORMATS.includes(s.format)) out.push('Pick knockout, points table, groups or an open cup');
   if (typeof s.teams !== 'boolean') out.push('Pick solo or teams of 2');
   if (s.pairs !== undefined && typeof s.pairs !== 'boolean') out.push('Turn Pair up on or off');
   if (!isIn(s.koSize, [2, 3, 4])) out.push('Knockout games take 2, 3 or 4 players');
@@ -216,6 +221,7 @@ export function cupSettingsProblems(s: CupSettings, sides: number | null, gameAl
   const waits = CUPS.turnUpChoices.filter((m) => m > 0);
   if (!isIn(s.turnUpMin, [...CUPS.turnUpChoices])) out.push(`Pick how long players get to join: ${orList(waits.map(waitText))}, or no limit`);
   if (s.teams === true && s.format === 'league' && (s.playoff === 'table3' || s.playoff === 'table4')) out.push('A final table is for solo cups. Pick another playoff');
+  if (s.teams === true && s.format === 'open') out.push('An open cup is for single players. Pick solo');
   const shapeOk = out.length === 0;
   const r = cupSideRange(s);
   let countOk = false;
@@ -258,11 +264,30 @@ export function cupSettingsProblems(s: CupSettings, sides: number | null, gameAl
     const n = sides !== null && sides >= r.min && sides <= r.max ? sides : s.maxSides;
     if (known && countOk && !s.teams) out.push(...fitProblems(s, n));
     if (countOk && s.points === 'winner' && s.format !== 'knockout') {
-      const sizes = [...new Set(planShape(s, n).matches.filter((m) => m.stage === 'league' || m.stage.startsWith('g')).map((m) => m.slots.length))].sort((a, b) => a - b);
+      const sizes = s.format === 'open' ? cupPhases(s, n)[0].sizes : [...new Set(planShape(s, n).matches.filter((m) => m.stage === 'league' || m.stage.startsWith('g')).map((m) => m.slots.length))].sort((a, b) => a - b);
       if (sizes.length > 1) out.push(`Winner only works when every game has the same number of players (this cup has games of ${orList(sizes)}). Pick 3 · 2 · 1 points`);
     }
   }
   return [...new Set(out)];
+}
+
+const isTime = (t: unknown): t is number => typeof t === 'number' && Number.isInteger(t) && t > 0;
+
+/** what's wrong with the cup's times at this moment ([] = fine); before: the times it already had, which may have come and gone; minute: one minute (the server's tests shorten it) */
+export function cupTimeProblems(s: CupSettings, now: number, before?: Pick<CupSettings, 'startAt'>, minute = 60_000): string[] {
+  const { startAt: at, closeAt: end } = s;
+  if (s.format === 'open') {
+    if (!isTime(end)) return ['Pick when the cup closes'];
+    // a minute's grace: people pick a time and read the page before they tap Create
+    if (end < now + (CUPS.openShortest - 1) * minute) return [`Keep it open for ${CUPS.openShortest} minutes or more`];
+    if (end > now + CUPS.openLongest * 60 * minute) return [`An open cup closes within ${CUPS.openLongest} hours`];
+    if (at !== null && at !== undefined && (!isTime(at) || at < now - minute || at >= end)) return ['Pick a meeting time before the cup closes'];
+    return [];
+  }
+  if (at === null || at === undefined || at === before?.startAt) return [];
+  if (!isTime(at) || at < now - minute) return ['Pick a start time that is still to come'];
+  if (at > now + CUPS.startAheadDays * 1_440 * minute) return [`Pick a start within ${CUPS.startAheadDays} days`];
+  return [];
 }
 
 /** games that can't be played by the match sizes this cup has */
@@ -278,6 +303,10 @@ function fitProblems(s: CupSettings, n: number): string[] {
     return !sizes.includes(now) && can.length ? ` or make games of ${orList(can)}` : ' or change the number of players';
   };
   const out: string[] = [];
+  if (s.format === 'open') {
+    for (const p of list) if (openSizes(s, p).length === 0) out.push(`${nameOf(p)} is for ${forWho(cupGameSizes(p))}, but games here take up to ${s.leagueSize}. Remove it or make games of ${orList([3, 4, 5].filter((k) => cupGameSizes(p).includes(k)))}`);
+    return out;
+  }
   if (mode === 'one') {
     const sizes = cupGameSizes(list[0]);
     const bad = all.filter((k) => !sizes.includes(k));

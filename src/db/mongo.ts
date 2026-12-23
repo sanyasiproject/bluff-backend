@@ -36,6 +36,8 @@ export async function connectMongo(uri: string, names: DbNames): Promise<MongoCo
     cols.users.createIndex({ coins: -1 }),
     // the admin list, newest first
     cols.users.createIndex({ createdAt: -1 }),
+    // the people someone brought with their link
+    cols.users.createIndex({ 'invite.by': 1 }, { sparse: true }),
     // player search: the display name and each of its words, lower case, matched from the start
     cols.users.createIndex({ nameWords: 1 }),
     cols.sessions.createIndex({ tokenHash: 1 }, { unique: true }),

@@ -51,7 +51,7 @@ describe.skipIf(!MONGO)('cups over sockets', () => {
   it('refuses bad settings with a plain reason', async () => {
     const a = await join('Asha');
     expect((await send(a, 'cup:create', { settings: cupRules({ name: '  ' }) })).error).toBe('Give your cup a name');
-    expect((await send(a, 'cup:create', { settings: cupRules({ format: 'nope' as never }) })).error).toBe('Pick knockout, points table or groups');
+    expect((await send(a, 'cup:create', { settings: cupRules({ format: 'nope' as never }) })).error).toBe('Pick knockout, points table, groups or an open cup');
     expect((await send(a, 'cup:create', { settings: { ...cupRules(), games: { mode: 'one', list: [{ game: 'rmcs' }] } } })).error).toContain('Raja Mantri');
     expect((await send(a, 'cup:create', {})).error).toBeTruthy();
   }, 30_000);
@@ -121,6 +121,9 @@ describe.skipIf(!MONGO)('cups over sockets', () => {
     expect(mine.trophies.length).toBe(1);
     const card = (await request(server.app).get(`/api/cups/${cup.code}`)).body as CupCard;
     expect(card).toMatchObject({ code: cup.code, name: 'Diwali Cup', hostName: 'Aarav', mine: null, status: 'done' });
+    // first names only: the link's page shows them to anyone with the code
+    expect(card.people).toEqual(['Aarav', 'Bina', 'Chetan'].map((name) => ({ name, avatar: null })));
+    expect(JSON.stringify(card)).not.toContain(a.username);
     expect((await request(server.app).get('/api/cups/ZZZZZ')).status).toBe(404);
   }, 30_000);
 });

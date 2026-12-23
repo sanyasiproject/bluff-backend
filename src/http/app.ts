@@ -90,7 +90,7 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
   if (store) {
     const limited = rateLimit(opts.authAttempts ?? 20, 15 * 60_000);
     const signOut = opts.onSignOut ?? (() => {});
-    app.use('/api/auth', authRoutes(store, limited, signOut, opts.onDirectMessage ?? (() => {}), rateLimit(opts.passwordAsks ?? 5, 60 * 60_000)));
+    app.use('/api/auth', authRoutes(store, limited, signOut, opts.onDirectMessage ?? (() => {}), rateLimit(opts.passwordAsks ?? 5, 60 * 60_000), opts.notifyFriends ?? (() => {})));
     // cups: my cups (logged in) and a cup's card by code (logged out too, for invite links)
     app.use('/api', cupRoutes(store, opts.cups ?? (() => null)));
     app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {}), opts.stakes, opts.onDirectMessage ?? (() => {})));

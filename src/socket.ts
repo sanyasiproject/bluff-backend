@@ -1424,6 +1424,7 @@ export function registerHandlers(
       // a cup match: giving up chess (an abort before both sides moved too) is that player's own forfeit, so the cup knows who
       const type = (move as { type?: unknown }).type;
       if (room.cupMatch && kind === 'chess' && (type === 'resign' || type === 'abort')) {
+        if (type === 'resign' && room.gameId && member.userId) room.cupResign = { gameId: room.gameId, userId: member.userId };
         afterMove(room, room.forfeit(seatId), [forfeitNote(room, seatId, member.name, 'stopped')]);
         return;
       }

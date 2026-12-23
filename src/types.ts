@@ -73,6 +73,48 @@ export interface SpinResponse {
   lucky?: boolean;
 }
 
+/** the friend spin's slices, in wheel order, all equally likely: given for each friend you bring who really plays */
+export const FRIEND_SPIN_PRIZES: readonly number[] = [500, 1_000, 500, 2_500, 500, 1_000, 500, 5_000];
+
+/** bringing a friend: the friend's sure coins after a first real game, then your friend spin after this many real games on this many days */
+export const FRIEND_REWARD = { welcome: 1_000, games: 5, days: 2, monthMax: 10 } as const;
+
+/** what one friend spin gave */
+export interface FriendSpinResponse {
+  /** slice of FRIEND_SPIN_PRIZES the wheel stops on */
+  index: number;
+  coins: number;
+  user: PublicUser;
+}
+
+/** someone who signed up with my link, and how far they've got */
+export interface BroughtFriend {
+  id: string;
+  name: string;
+  avatar: string | null;
+  /** real games with other people so far (at most FRIEND_REWARD.games) and the days they were on */
+  games: number;
+  days: number;
+  /** my friend spin for them was given */
+  done: boolean;
+}
+
+/** GET /api/me/invites */
+export interface MyInvitesResponse {
+  /** newest first */
+  friends: BroughtFriend[];
+  /** friend spins waiting for me */
+  spins: number;
+  /** friend spins I can still earn this month (IST) */
+  monthLeft: number;
+}
+
+/** a friend I brought has played enough: my friend spin is ready */
+export interface FriendSpinEvent {
+  name: string;
+  spins: number;
+}
+
 /** turn timer (a room setting): default seconds each turn shows; after missesToAway timed-out turns in a row a player is away and gets awaySec */
 export const TURN_TIMER = { turnSec: 30, awaySec: 8, missesToAway: 2 } as const;
 /** turn lengths the host can pick */
@@ -1739,6 +1781,8 @@ export interface CoinResult {
   winStreak?: number | null;
   /** season pass XP this game gave (games that count, wins and missions finished); missing from older servers */
   passXp?: number;
+  /** a new player's sure coins for joining with a friend's link, paid by their first real game (already in coins) */
+  welcome?: { coins: number; from: string };
 }
 
 export interface LastPlayView {
@@ -1864,8 +1908,8 @@ export interface RoomView {
 
 // ---------- Cups: tournaments that live outside rooms (src/cups on the server, shared engine in src/cups/engine) ----------
 
-/** knockout (lose and you're out), league (points table, then playoffs) or groups then a knockout */
-export type CupFormat = 'knockout' | 'league' | 'groups';
+/** knockout (lose and you're out), league (points table, then playoffs), groups then a knockout, or open (join any time until it closes, play whoever is free, the best CUPS.openBest games count) */
+export type CupFormat = 'knockout' | 'league' | 'groups' | 'open';
 /** after a league: none (the table's top wins), final (1st v 2nd), ladder3 (2nd v 3rd, then the winner v 1st), semis4 (1v4, 2v3, final),
  *  ipl4 (Qualifier 1: 1v2, Eliminator: 3v4, Qualifier 2: loser Q1 v winner Eliminator, final), table3 / table4 (one final game of the top 3 or 4; solo only) */
 export type CupPlayoff = 'none' | 'final' | 'ladder3' | 'semis4' | 'ipl4' | 'table3' | 'table4';
@@ -1875,8 +1919,8 @@ export type CupPointsRule = 'classic' | 'winner';
 export type CupGameMode = 'one' | 'phase' | 'rotate' | 'surprise';
 /** the trophy drawn for the cup (looks only) */
 export type CupTrophyLook = 'gold' | 'silver' | 'diamond' | 'kalash';
-/** the named cup a format gives: Knockout Cup, Tables Cup (knockout games of 3–4), League Shield (points table), Grand Cup (groups) */
-export type CupKind = 'knockout' | 'tables' | 'league' | 'groups';
+/** the named cup a format gives: Knockout Cup, Tables Cup (knockout games of 3–4), League Shield (points table), Grand Cup (groups), Open Cup (open) */
+export type CupKind = 'knockout' | 'tables' | 'league' | 'groups' | 'open';
 /** how hard a cup was to win, from players and the champion's wins (cupTier in the engine) */
 export type CupTier = 'bronze' | 'silver' | 'gold' | 'legend';
 export type CupStatus = 'lobby' | 'running' | 'done' | 'ended';
@@ -1934,6 +1978,12 @@ export interface CupSettings {
   draw: 'random' | 'host';
   /** minutes to turn up once a match is ready (CUPS.turnUpChoices); 0: no limit, the host decides */
   turnUpMin: number;
+  /** when it starts by itself (ms since 1970); null or missing: the host starts it. Open cups: the time everyone is asked to come */
+  startAt?: number | null;
+  /** open cups: when the table closes (ms since 1970) */
+  closeAt?: number | null;
+  /** friends of the people in it see it on their Home and can join; missing: yes */
+  findable?: boolean;
 }
 
 export type CupStageKind = 'knockout' | 'league' | 'group' | 'playoff';
@@ -1972,6 +2022,10 @@ export interface CupGameResult {
   gameId: string;
   /** team cups: points each side made in this game (summed places, or board wins) */
   pts?: Record<string, number>;
+  /** how long it took, in seconds (missing: older games) */
+  sec?: number;
+  /** account ids that walked out of it before its end (missing: nobody, or an older game) */
+  quit?: string[];
 }
 
 /** one room of a match: most matches have one; team cups with a 2-player game play two boards at once, then maybe a decider (board 3) */
@@ -1988,6 +2042,9 @@ export interface CupTable {
   gameId?: string | null;
   /** account ids seated and connected in the room right now (server) */
   here?: string[];
+  /** its finished game: seconds it took, and the account ids that walked out of it */
+  sec?: number;
+  quit?: string[];
 }
 
 export interface CupMatchView {
@@ -2047,6 +2104,8 @@ export interface CupCore {
   tossOrder: string[];
   /** account ids by side, in seat order (solo: [id]; team: [captain, partner]) */
   members?: Record<string, string[]>;
+  /** open cups: past closing time with the last game over, so the table is final */
+  closed?: boolean;
 }
 
 export interface CupEntrant {
@@ -2093,11 +2152,13 @@ export interface CupRow {
   toss: boolean;
   /** inside the cut (goes on once the table is done) */
   goesOn: boolean;
+  /** open cups: games really played to the end (CUPS.openMin of them put a player in the running) */
+  real?: number;
 }
 
 export interface CupFeedItem {
   at: number;
-  kind: 'start' | 'ready' | 'result' | 'walkover' | 'bye' | 'replay' | 'toss' | 'left' | 'champion' | 'ended';
+  kind: 'start' | 'ready' | 'result' | 'walkover' | 'bye' | 'replay' | 'toss' | 'left' | 'champion' | 'ended' | 'join' | 'time';
   text: string;
   match?: string;
 }
@@ -2124,6 +2185,12 @@ export interface CupView extends CupCore {
   endedWhy: string | null;
   /** the coins this finished cup gave, by account (missing: still on, or a cup from before prizes) */
   prizes?: CupPrize[];
+  /** a lobby with a start time: when it starts by itself; null: it waits for more players (or the host) */
+  goAt?: number | null;
+  /** open cups: who wants a game now and since when, longest first */
+  waiting?: { id: string; at: number }[];
+  /** open cups: the people waiting get a table at this time even if it isn't full (null: nobody to seat yet) */
+  seatAt?: number | null;
   /** server time when this view was made, for countdowns */
   now: number;
 }
@@ -2135,7 +2202,7 @@ export type CupPrizeState = 'due' | 'paid' | 'limit' | 'gone';
 export interface CupPrize {
   /** account id */
   id: string;
-  /** 1 to 3 */
+  /** 1 to 3; 0: the finish prize (CUP_FINISH_PRIZE) */
   place: number;
   coins: number;
   state: CupPrizeState;
@@ -2146,6 +2213,7 @@ export interface CupPrizeEvent {
   cupId: string;
   code: string;
   name: string;
+  /** 1 to 3; 0: the finish prize */
   place: number;
   coins: number;
   /** false: over the day's limit, nothing was paid */
@@ -2176,6 +2244,16 @@ export interface CupCard {
   prizeSides?: number;
   /** coins I won in it */
   won?: number;
+  /** when it starts by itself, or an open cup's meeting time (null or missing: none) */
+  startAt?: number | null;
+  /** open cups: when it closes */
+  closeAt?: number | null;
+  /** open cups: how many people want a game right now */
+  waiting?: number;
+  /** a friend's cup on my Home: the friend who is in it */
+  friend?: { name: string; avatar: string | null };
+  /** one cup by its code (GET /api/cups/:code): the first few people in it, first names only (people see it before they log in) */
+  people?: { name: string; avatar: string | null }[];
   updatedAt: number;
 }
 
@@ -2198,6 +2276,8 @@ export interface MyCupsResponse {
   trophies: CupTrophy[];
   /** cup prizes paid to me today (IST), out of CUP_PRIZE_DAILY */
   prizesToday?: number;
+  /** cups my friends are in that I can join now, soonest first (missing from older servers) */
+  friends?: CupCard[];
 }
 
 /** a cup won, kept on the account (newest first, at most CUPS.trophiesKeep) */
@@ -2240,6 +2320,25 @@ export interface CupReadyEvent {
 
 /** a friend asks you into their cup (cup:invited) */
 export interface CupInviteEvent {
+  cupId: string;
+  code: string;
+  name: string;
+  fromId: string;
+  fromName: string;
+}
+
+/** to every app of the people in a cup: it starts soon, or it's time to meet (cup:soon) */
+export interface CupSoonEvent {
+  cupId: string;
+  code: string;
+  name: string;
+  /** the start (open cups: the meeting time) */
+  at: number;
+  open: boolean;
+}
+
+/** someone in an open cup wants a game and nobody was free (cup:call) */
+export interface CupCallEvent {
   cupId: string;
   code: string;
   name: string;
@@ -2302,6 +2401,16 @@ export const CUPS = {
   trophiesKeep: 30,
   /** named cups a player can show on their profile */
   featuredMax: 3,
+  /** open cups: this many of a player's best games count, this many real games put them in the running, and this many is the most they may play */
+  openBest: 5,
+  openMin: 3,
+  openMax: 20,
+  /** open cups: minutes from now they must stay open at least, and hours at most */
+  openShortest: 20,
+  openLongest: 24,
+  /** a start time can be this many days ahead; everyone in the cup is reminded this many minutes before */
+  startAheadDays: 7,
+  remindMin: 15,
 } as const;
 
 /** cup prizes: 1st place's coins by people playing, from CUP_PRIZE_MIN up to CUPS.maxSolo; each step is bigger than the one before (2nd and 3rd: cupPrizes in the engine) */
@@ -2310,6 +2419,10 @@ export const CUP_PRIZE_FIRST: readonly number[] = [17_000, 20_000, 24_000, 30_00
 export const CUP_PRIZE_MIN = 3;
 /** cup prizes one account can be paid in a day (IST), so cups can't be farmed */
 export const CUP_PRIZE_DAILY = 3;
+/** the finish prize: everyone who played their games to the end without a top place (cupFinishers in the engine), in cups that give prizes */
+export const CUP_FINISH_PRIZE = 1_000;
+/** finish prizes one account can be paid in a day (IST); they don't use up CUP_PRIZE_DAILY */
+export const CUP_FINISH_DAILY = 3;
 
 /** team names and colours in team cups, in order */
 export const CUP_TEAM_LOOKS: readonly { name: string; emoji: string; color: string }[] = [
@@ -2332,8 +2445,8 @@ export const CUP_TROPHIES: readonly { id: CupTrophyLook; name: string }[] = [
 ];
 
 /** the named cups, in the order shelves show them */
-export const CUP_KINDS: readonly CupKind[] = ['knockout', 'tables', 'league', 'groups'];
-export const CUP_KIND_NAMES: Record<CupKind, string> = { knockout: 'Knockout Cup', tables: 'Tables Cup', league: 'League Shield', groups: 'Grand Cup' };
+export const CUP_KINDS: readonly CupKind[] = ['knockout', 'tables', 'league', 'groups', 'open'];
+export const CUP_KIND_NAMES: Record<CupKind, string> = { knockout: 'Knockout Cup', tables: 'Tables Cup', league: 'League Shield', groups: 'Grand Cup', open: 'Open Cup' };
 /** trophy tiers, weakest first */
 export const CUP_TIERS: readonly CupTier[] = ['bronze', 'silver', 'gold', 'legend'];
 export const CUP_TIER_NAMES: Record<CupTier, string> = { bronze: 'Bronze', silver: 'Silver', gold: 'Gold', legend: 'Legend' };
@@ -2788,6 +2901,10 @@ export interface PublicUser {
   loginStreak?: number;
   /** used today's free spin (missing from older servers) */
   spunToday?: boolean;
+  /** friend spins waiting: one for each friend I brought who has played enough (missing from older servers) */
+  friendSpins?: number;
+  /** I came through a friend's link: the sure coins my first real game with someone pays; null once paid or without a link (missing from older servers) */
+  welcomeGift?: { coins: number; from: string } | null;
   /** cups won, newest first (missing from older servers) */
   trophies?: CupTrophy[];
   /** named cups pinned to show on the profile, in the order picked (empty: none picked; missing from older servers) */
@@ -2799,6 +2916,8 @@ export interface AuthResponse {
   user: PublicUser;
   /** daily login bonus just added (0 if already claimed today) */
   bonus: number;
+  /** a sign-up through a friend's link: who gets a friend request from me (missing without one) */
+  invitedBy?: string;
 }
 
 export interface MyGameStats {
@@ -6094,11 +6213,10 @@ export interface PublicSettings {
 /** the days of plays that order Home's games */
 export const POPULAR_DAYS = 30;
 
-/** games ordered most played first (PublicSettings.popular), NEW games before all (so they are seen); the rest keep their order, after */
-export function byPopularity<T extends { kind: GameKind }>(games: T[], popular: GameKind[] | undefined, isNew: (g: T) => boolean = () => false): T[] {
+/** games ordered most played first (PublicSettings.popular); the rest keep their order, after */
+export function byPopularity<T extends { kind: GameKind }>(games: T[], popular: GameKind[] | undefined): T[] {
   const pop = popular ?? [];
   const rank = (g: T) => {
-    if (isNew(g)) return -1;
     const i = pop.indexOf(g.kind);
     return i < 0 ? pop.length : i;
   };
@@ -6211,7 +6329,7 @@ export interface GameAnalytics {
 }
 
 /** why coins entered or left an account (coin_daily ledger) */
-export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift' | 'cup_prize';
+export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift' | 'cup_prize' | 'cup_finish' | 'invite';
 
 /** one IST day of the coin ledger */
 export interface CoinDay {

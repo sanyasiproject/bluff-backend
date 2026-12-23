@@ -1,6 +1,7 @@
-// Cup prizes: free entry, new coins to the top three. The amounts come from how many people play; every extra player adds more than the last.
-import { CUP_PRIZE_FIRST, CUP_PRIZE_MIN, type CupCore, type CupPrize } from '../../types.js';
-import { liveSides } from './match.js';
+// Cup prizes: free entry, new coins to the top three and a small one to everyone else who played to the end. The top amounts come from how many people play; every extra player adds more than the last.
+import { CUP_FINISH_PRIZE, CUP_PRIZE_FIRST, CUP_PRIZE_MIN, type CupCore, type CupPrize } from '../../types.js';
+import { liveSides, realGames } from './match.js';
+import { openReady } from './open.js';
 import { sideStatus } from './status.js';
 import { cupPlayers } from './trophy.js';
 
@@ -22,8 +23,9 @@ export function cupPrizes(sides: number, teams: boolean): number[] {
 /** the side finished at least one game of this cup */
 export const sidePlayed = (cup: Pick<CupCore, 'matches'>, side: string): boolean => cup.matches.some((m) => m.games.some((g) => g.places.some((p) => p.includes(side))));
 
-/** sides the prize counts: those that finished a game, or still can (a side that never turns up stops counting once it's out) */
+/** sides the prize counts: those that finished a game, or still can (a side that never turns up stops counting once it's out); an open cup counts players with CUPS.openMin real games */
 export function prizeSides(cup: CupCore): number {
+  if (cup.settings.format === 'open') return openReady(cup).length;
   return cup.sides.filter((s) => {
     if (sidePlayed(cup, s)) return true;
     if (cup.matches.some((m) => m.status !== 'done' && liveSides(cup, m).includes(s))) return true;
@@ -50,4 +52,17 @@ export function cupWinners(cup: CupCore, left: readonly string[] = []): Pick<Cup
     at += group.length;
   }
   return out;
+}
+
+/** this person played their cup to the end: an open cup asks for CUPS.openMin real games, the others that they turned up every time and walked out of nothing */
+export function playedToEnd(cup: CupCore, side: string, id: string = side): boolean {
+  if (cup.settings.format === 'open') return openReady(cup).includes(side);
+  return cup.matches.some((m) => realGames(m, side, id) > 0) && !cup.matches.some((m) => (m.absent ?? []).includes(side) || m.games.some((g) => (g.quit ?? []).includes(id)));
+}
+
+/** the finish prize: everyone without a top prize who stayed and played to the end, in cups that give prizes */
+export function cupFinishers(cup: CupCore, left: readonly string[] = []): Pick<CupPrize, 'id' | 'place' | 'coins'>[] {
+  if (cupPrizes(prizeSides(cup), cup.settings.teams).length === 0) return [];
+  const paid = new Set([...left, ...cupWinners(cup, left).map((w) => w.id)]);
+  return cup.sides.flatMap((side) => (cup.members?.[side] ?? [side]).filter((id) => !paid.has(id) && playedToEnd(cup, side, id)).map((id) => ({ id, place: 0, coins: CUP_FINISH_PRIZE })));
 }

@@ -153,6 +153,12 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
     await r.start(u.id, parseCupId(p.id));
   });
 
+  // open cups: I want a game now (Play now), or not any more
+  on('cup:queue', async (p) => {
+    const { r, u } = both();
+    await r.wantGame(u.id, parseCupId(p.id), parseFlag(p.on, 'Play now'));
+  });
+
   // walkover: side gets the match (the others lose it), or absent: these sides lose it
   on('cup:host', async (p) => {
     const { r, u } = both();

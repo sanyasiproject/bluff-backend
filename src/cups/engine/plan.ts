@@ -1,4 +1,4 @@
-// Plans a cup: stages, matches and where each empty spot comes from, for knockout, league (+ playoffs) and groups (+ knockout).
+// Plans a cup: stages, matches and where each empty spot comes from, for knockout, league (+ playoffs), groups (+ knockout) and open cups (a table that fills as games are made).
 import { CUPS, type CupCore, type CupGamePick, type CupMatchView, type CupSettings, type CupSlot, type CupSrc, type CupStageView } from '../../types.js';
 import { CUP_PLAYOFF_INFO, koPhaseKey, koRoundName } from './labels.js';
 import { gameFits } from './settings.js';
@@ -36,13 +36,14 @@ export function planShape(s: CupSettings, n: number): CupCore {
 }
 
 function layout(settings: CupSettings, sides: string[], rand: Rand, search: boolean): CupCore {
-  if (sides.length < 2) throw new Error('A cup needs at least 2 sides');
+  if (sides.length < 2 && settings.format !== 'open') throw new Error('A cup needs at least 2 sides');
   const s = sane(JSON.parse(JSON.stringify(settings)));
   const p: Plan = { s, stages: [], matches: [] };
   if (s.format === 'league') {
     league(p, sides, rand, search);
     playoffs(p);
   } else if (s.format === 'groups') groups(p, sides, rand, search);
+  else if (s.format === 'open') p.stages.push({ id: 'league', kind: 'league', name: 'Open table', cut: 0, done: false, byAverage: false });
   else {
     p.stages.push({ id: 'ko', kind: 'knockout', name: 'Knockout', cut: 0, done: false, byAverage: false });
     if (s.teams || s.koSize <= 2) bracket(p, sides);
@@ -65,14 +66,17 @@ function sane(s: CupSettings): CupSettings {
   s.groupAdvance = oneOf(s.groupAdvance, [1, 2], 1);
   s.bestOf = oneOf(s.bestOf, [1, 3], 1);
   s.finalBestOf = oneOf(s.finalBestOf, [1, 3, 5], 1);
+  // open cups are solo, and the table's top wins
+  if (s.format === 'open') Object.assign(s, { teams: false, playoff: 'none' });
   // Pair up is for team cups only
   s.pairs = s.teams === true && s.pairs === true;
   return s;
 }
 
-function add(p: Plan, stage: string, round: number, label: string, phase: string, slots: CupSlot[], advance: number, bestOf: number): CupMatchView {
-  const m: CupMatchView = {
-    id: `m${p.matches.length + 1}`,
+/** a match nobody has played yet */
+export function newMatch(id: string, stage: string, round: number, label: string, phase: string, slots: CupSlot[], advance: number, bestOf: number): CupMatchView {
+  return {
+    id,
     stage,
     round,
     no: 0,
@@ -95,11 +99,15 @@ function add(p: Plan, stage: string, round: number, label: string, phase: string
     stops: 0,
     tiebreak: null,
   };
+}
+
+function add(p: Plan, stage: string, round: number, label: string, phase: string, slots: CupSlot[], advance: number, bestOf: number): CupMatchView {
+  const m = newMatch(`m${p.matches.length + 1}`, stage, round, label, phase, slots, advance, bestOf);
   p.matches.push(m);
   return m;
 }
 
-const sideSlot = (side: string): CupSlot => ({ side, src: null });
+export const sideSlot = (side: string): CupSlot => ({ side, src: null });
 const srcSlot = (src: CupSrc): CupSlot => ({ side: null, src });
 const refSlot = (r: Ref): CupSlot => ('side' in r ? sideSlot(r.side) : srcSlot(r.src));
 const placeOf = (m: CupMatchView, place: number): CupSrc => ({ match: m.id, place });

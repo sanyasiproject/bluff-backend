@@ -1,11 +1,12 @@
 // Named cups and trophy tiers: the cup's kind from its format, and a tier from its players and the champion's wins.
-import { CUP_KIND_NAMES, CUP_TIER_MIN, CUP_TIERS, type CupCore, type CupFormat, type CupKind, type CupSettings, type CupTier, type CupTrophy, type CupTrophyLook } from '../../types.js';
+import { CUP_KIND_NAMES, CUP_TIER_MIN, CUP_TIERS, CUPS, type CupCore, type CupFormat, type CupKind, type CupSettings, type CupTier, type CupTrophy, type CupTrophyLook, type CupView } from '../../types.js';
 import { planShape } from './plan.js';
 
 /** the named cup for these settings: knockout games of 3 or 4 make a Tables Cup */
 export function cupKindOf(s: Pick<CupSettings, 'format' | 'koSize'>): CupKind {
   if (s.format === 'league') return 'league';
   if (s.format === 'groups') return 'groups';
+  if (s.format === 'open') return 'open';
   return s.koSize > 2 ? 'tables' : 'knockout';
 }
 
@@ -26,19 +27,23 @@ export function cupTier(players: number, wins: number): CupTier {
 /** players in a cup of this many sides (a team counts both) */
 export const cupPlayers = (sides: number, teams: boolean): number => sides * (teams ? 2 : 1);
 
-/** matches the champion side won: decided matches of 2 or more sides where it shares 1st (free passes don't count) */
-export function championWins(cup: Pick<CupCore, 'matches' | 'championId'>): number {
+/** matches the champion side won: decided matches of 2 or more sides where it shares 1st (free passes don't count); an open cup counts at most CUPS.openBest, from its table */
+export function championWins(cup: Pick<CupCore, 'matches' | 'championId'> & Partial<Pick<CupCore, 'settings'> & Pick<CupView, 'tables'>>): number {
   const champ = cup.championId;
   if (!champ) return 0;
-  return cup.matches.filter((m) => {
+  const row = cup.tables?.league?.find((r) => r.side === champ);
+  if (cup.settings?.format === 'open' && row) return Math.min(CUPS.openBest, row.won);
+  const won = cup.matches.filter((m) => {
     const r = m.result;
     if (!r || r.how === 'bye' || r.how === 'void' || m.slots.length < 2) return false;
     return m.slots.some((x) => x.side === champ) && (r.places[0] ?? []).includes(champ);
   }).length;
+  return cup.settings?.format === 'open' ? Math.min(CUPS.openBest, won) : won;
 }
 
 /** the most matches a champion can win in a cup of this many sides (one a round in each stage; the biggest group) */
 export function cupMostWins(s: CupSettings, sides: number): number {
+  if (s.format === 'open') return CUPS.openBest;
   const core = planShape(s, sides);
   let groups = 0;
   let rest = 0;
@@ -56,12 +61,12 @@ export function cupTopTier(s: CupSettings, sides: number): CupTier {
 }
 
 /** the old trophy look that fits each named cup (settings.trophy, kept for older apps) */
-export const CUP_KIND_LOOK: Record<CupKind, CupTrophyLook> = { knockout: 'gold', tables: 'silver', league: 'kalash', groups: 'diamond' };
+export const CUP_KIND_LOOK: Record<CupKind, CupTrophyLook> = { knockout: 'gold', tables: 'silver', league: 'kalash', groups: 'diamond', open: 'gold' };
 
 /** a won trophy's named cup; older trophies go by their format */
 export function trophyKind(t: Pick<CupTrophy, 'kind' | 'format'>): CupKind {
   if (t.kind) return t.kind;
-  const byFormat: Record<CupFormat, CupKind> = { knockout: 'knockout', league: 'league', groups: 'groups' };
+  const byFormat: Record<CupFormat, CupKind> = { knockout: 'knockout', league: 'league', groups: 'groups', open: 'open' };
   return byFormat[t.format] ?? 'knockout';
 }
 

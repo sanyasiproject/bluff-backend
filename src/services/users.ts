@@ -5,7 +5,7 @@ import { MongoServerError, ObjectId, type AnyBulkWriteOperation, type Filter, ty
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
 import { hashToken, newToken } from '../auth/tokens.js';
 import { istDay } from '../days.js';
-import type { Actor, AuditDoc, Collections, UserDoc } from '../db/documents.js';
+import type { Actor, AuditDoc, Collections, InviteDoc, UserDoc } from '../db/documents.js';
 import { habitsFrom } from '../habits.js';
 import { ApiError } from '../http/errors.js';
 import type { AccountInfo } from '../models.js';
@@ -18,6 +18,7 @@ import {
   DELETED_NAME,
   DEFAULT_CARD_BACK,
   DEFAULT_TABLE_THEME,
+  FRIEND_REWARD,
   HISTORY_PAGE_SIZE,
   levelOf,
   LOGIN_BONUS,
@@ -108,6 +109,8 @@ export function toPublicUser(u: WithId<UserDoc>): PublicUser {
     passwordRequestAt: u.passwordRequestAt?.toISOString() ?? null,
     loginStreak: loginStreakOf(u),
     spunToday: u.lastSpinDay === istDay(),
+    friendSpins: u.friendSpin?.waiting ?? 0,
+    welcomeGift: u.invite && !u.invite.welcome ? { coins: FRIEND_REWARD.welcome, from: u.invite.from } : null,
     // cups won, newest first, and the named cups pinned to the profile
     trophies: u.trophies ?? [],
     featuredCups: featuredCupsOf(u.featuredCups, u.trophies),
@@ -202,7 +205,8 @@ export class UserService {
     return done + batch.length;
   }
 
-  async register(username: string, password: string, displayName: string): Promise<AuthResponse> {
+  /** invite: whose link brought them (services/invites.ts) */
+  async register(username: string, password: string, displayName: string, invite?: InviteDoc): Promise<AuthResponse> {
     // sign-up counts as the first login of the day
     const doc: Omit<UserDoc, '_id'> = {
       username,
@@ -216,6 +220,7 @@ export class UserService {
       lastLoginAt: new Date(),
       lastLoginBonusDay: istDay(),
       loginStreak: 1,
+      ...(invite && { invite }),
     };
     let insertedId: ObjectId;
     try {
@@ -511,7 +516,7 @@ export class UserService {
       $set: { username, displayName: DELETED_NAME, nameWords: [], blocked: true, deletedAt: now },
       $unset: {
         passwordHash: '', avatar: '', cardBack: '', tableTheme: '', habits: '', shop: '', giftsClaimed: '', cupPrizes: '', resetCode: '',
-        tutorials: '', favGames: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '', passwordRequestAt: '',
+        tutorials: '', favGames: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '', passwordRequestAt: '', invite: '', friendSpin: '',
       },
     });
     let updated: WithId<UserDoc> | null;

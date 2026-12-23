@@ -1,5 +1,5 @@
 // Moves a cup along: fills spots, decides free passes and walkovers, readies matches (their game and tables), leaving and no-shows, stages, the champion.
-import type { CupCore, CupGamePick, CupMatchView, CupRow, CupSrc, GameKind } from '../../types.js';
+import { CUPS, type CupCore, type CupGamePick, type CupMatchView, type CupRow, type CupSrc, type GameKind } from '../../types.js';
 import { choose, coinDecide, cutOf, decide, isDuel, liveSides, matchSides, nextSides, syncTables, withDropped, type CupEvent } from './match.js';
 import { averaged, standings } from './table.js';
 
@@ -107,10 +107,12 @@ export function refresh(cup: CupCore, rand: (n: number) => number): CupEvent[] {
       changed = true;
       if (!prepare(cup, m, rand, events)) events.push({ kind: 'ready', match: m.id });
     }
+    // an open cup's table takes more games until it is closed
+    const stillOpen = cup.settings.format === 'open' && !cup.closed;
     for (const st of cup.stages) {
-      if (st.done || cup.matches.some((m) => m.stage === st.id && m.status !== 'done')) continue;
+      if (st.done || stillOpen || cup.matches.some((m) => m.stage === st.id && m.status !== 'done')) continue;
       st.done = true;
-      if (st.kind === 'league' || st.kind === 'group') st.byAverage = averaged(cup, st.id);
+      if (st.kind === 'league' || st.kind === 'group') st.byAverage = cup.settings.format !== 'open' && averaged(cup, st.id);
       events.push({ kind: 'stageDone', stage: st.id });
       changed = true;
     }
@@ -141,6 +143,11 @@ function loserOf(cup: CupCore, m: CupMatchView | undefined): string[] {
 /** places 1 to 3 once every stage is done; ties share a place */
 function podiumOf(cup: CupCore): string[][] {
   const s = cup.settings;
+  if (s.format === 'open') {
+    // only people who played enough real games are in the running, and it takes two of them
+    const able = standings(cup, 'league').filter((r) => !cup.gone.includes(r.side) && (r.real ?? 0) >= CUPS.openMin);
+    return able.length < 2 ? [] : able.slice(0, 3).map((r) => [r.side]);
+  }
   if (s.format === 'league' && s.playoff === 'none') {
     return standings(cup, 'league')
       .filter((r) => !cup.gone.includes(r.side))

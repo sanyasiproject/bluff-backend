@@ -29,10 +29,37 @@ export function sideOf(doc: CupDoc, accountId: string): string | null {
 /** entrants still in the cup */
 export const activeEntrants = (doc: CupDoc) => doc.entrants.filter((e) => !e.left);
 
+/** open cups: finished games sent to apps (an evening can have a hundred; the table has the points) */
+const OPEN_GAMES_SENT = 12;
+
+/** the matches apps get: all of them, or an open cup's games still on and its latest few */
+function shownMatches(doc: CupDoc): CupMatchView[] {
+  if (doc.settings.format !== 'open') return doc.matches;
+  const late = new Set(doc.matches.filter((m) => m.status === 'done').slice(-OPEN_GAMES_SENT));
+  return doc.matches.filter((m) => m.status !== 'done' || late.has(m));
+}
+
 /** the full view every follower gets; here: who is seated and connected at a table's room */
 export function viewOf(doc: CupDoc, online: (id: string) => boolean, here: (t: CupTable) => string[], now = Date.now()): CupView {
-  const { _id, rev: _rev, applied: _applied, updatedAt: _u, purgeAt: _p, entrantIds: _e, nextAt: _n, crowned: _c, prizeDue: _d, lastGameAt: _l, voice: _v, ...rest } = doc;
-  const matches = doc.matches.map((m) => ({ ...m, tables: m.tables.map((t) => ({ ...t, here: t.room && t.status !== 'done' ? here(t) : [] })) }));
+  const {
+    _id,
+    rev: _rev,
+    applied: _applied,
+    updatedAt: _u,
+    purgeAt: _p,
+    entrantIds: _e,
+    nextAt: _n,
+    crowned: _c,
+    prizeDue: _d,
+    lastGameAt: _l,
+    voice: _v,
+    reminded: _r,
+    met: _m,
+    closing: _cl,
+    removed: _rm,
+    ...rest
+  } = doc;
+  const matches = shownMatches(doc).map((m) => ({ ...m, tables: m.tables.map((t) => ({ ...t, here: t.room && t.status !== 'done' ? here(t) : [] })) }));
   return {
     ...rest,
     id: _id,
@@ -87,10 +114,23 @@ function prizeOf(doc: CupDoc, accountId: string | null, sides: number): Pick<Cup
   return { prizeSides: prizeSides(coreOf(doc)), ...(won ? { won } : {}) };
 }
 
-/** the cup in a list: my place in it (accountId null: the public card) */
-export function cardOf(doc: CupDoc, accountId: string | null): CupCard {
+/** an open cup people can still come into */
+export const openNow = (doc: CupDoc): boolean => doc.settings.format === 'open' && doc.status === 'running' && !doc.closing;
+
+/** faces on a cup's card for people who aren't in it yet */
+const CARD_PEOPLE = 8;
+
+/** the first people in the cup by first name: all a link shows before someone logs in */
+export const peopleOf = (doc: CupDoc): NonNullable<CupCard['people']> =>
+  activeEntrants(doc)
+    .slice(0, CARD_PEOPLE)
+    .map((e) => ({ name: e.name.trim().split(/\s+/)[0] || 'Player', avatar: e.avatar }));
+
+/** the cup in a list: my place in it (accountId null: the public card); friend: whose cup it is on my Home */
+export function cardOf(doc: CupDoc, accountId: string | null, friend?: CupCard['friend']): CupCard {
   const active = activeEntrants(doc);
-  const sides = doc.settings.teams ? (doc.status === 'lobby' ? Math.floor(active.length / 2) : doc.sides.length) : doc.status === 'lobby' ? active.length : doc.sides.length;
+  const now = doc.status === 'lobby' || doc.settings.format === 'open';
+  const sides = doc.settings.teams ? (now ? Math.floor(active.length / 2) : doc.sides.length) : now ? active.length : doc.sides.length;
   const side = accountId ? sideOf(doc, accountId) : null;
   const next = side && doc.status === 'running' ? nextMatchOf(coreOf(doc), side) : null;
   const ready = accountId ? readyMatchOf(doc, accountId) : null;
@@ -112,6 +152,10 @@ export function cardOf(doc: CupDoc, accountId: string | null): CupCard {
     mine: accountId ? mineOf(doc, accountId) : null,
     next: shown ? { label: shown.label, deadline: shown.status === 'done' ? null : shown.deadline } : null,
     ...prizeOf(doc, accountId, sides),
+    startAt: doc.settings.startAt ?? null,
+    closeAt: doc.settings.closeAt ?? null,
+    ...(openNow(doc) ? { waiting: doc.waiting?.length ?? 0 } : {}),
+    ...(friend ? { friend } : {}),
     updatedAt: doc.updatedAt.getTime(),
   };
 }

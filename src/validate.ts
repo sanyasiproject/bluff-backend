@@ -428,6 +428,8 @@ const cupText = (v: unknown, max: number): string => (typeof v === 'string' ? v.
 /** numbers and true/false pass as they are; anything else becomes NaN or undefined, which the cup's checks refuse */
 const cupNum = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
 const cupBool = (v: unknown): boolean => (typeof v === 'boolean' ? v : (undefined as unknown as boolean));
+/** a time (ms), or none; anything else becomes NaN, which the cup's time checks refuse */
+const cupTime = (v: unknown): number | null => (v === undefined || v === null ? null : cupNum(v));
 
 /** cup:create / cup:settings: the settings' shape only; what's allowed is checked with cupSettingsProblems */
 export function parseCupSettings(value: unknown): CupSettings {
@@ -470,6 +472,10 @@ export function parseCupSettings(value: unknown): CupSettings {
     groupAdvance: cupNum(p.groupAdvance),
     draw: cupText(p.draw, 12) as CupSettings['draw'],
     turnUpMin: cupNum(p.turnUpMin),
+    startAt: cupTime(p.startAt),
+    closeAt: p.format === 'open' ? cupTime(p.closeAt) : null,
+    // friends see it on their Home unless the host turned that off
+    findable: p.findable !== false,
   };
 }
 

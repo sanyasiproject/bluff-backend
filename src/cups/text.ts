@@ -1,4 +1,5 @@
 // What cups say: refusals, room notes, feed lines and notifications (plain English; the apps add the Hindi).
+import { istClock } from '../days.js';
 import { CUPS } from '../types.js';
 
 /** refusals players see */
@@ -49,6 +50,13 @@ export const CUP_TEXT = {
   nudgedJust: 'You just nudged them. Try again in a minute',
   nobodyMissing: 'Everyone is here',
   againState: 'A new cup can start once this one is over',
+  closed: 'This cup has closed',
+  openMake: 'An open cup is made new. Create one instead',
+  openOnly: 'Play now is for open cups',
+  openRuns: 'An open cup makes its own games',
+  haveGame: 'You already have a game in this cup',
+  mostGames: `You've played ${CUPS.openMax} games here, the most one cup allows`,
+  removed: 'The host took you out of this cup',
 } as const;
 
 /** notes in a cup match room */
@@ -69,6 +77,9 @@ export const CUP_ROOM_TEXT = {
   closedOver: 'This cup match is over',
   closedMoved: 'This cup match moved to another room',
   closedEnded: 'The cup has ended',
+  /** open cups */
+  tooShort: 'Too short: that game gives no points',
+  timeUp: 'The cup is closing: this game took too long to count',
 } as const;
 
 /** lines in the cup's feed */
@@ -85,6 +96,15 @@ export const CUP_FEED_TEXT = {
   teamOut: (name: string, team: string) => `${name} left: ${team} is out`,
   hostNow: (name: string) => `👑 ${name} is the host now`,
   champion: (name: string) => `🏆 ${name} won the cup!`,
+  joined: (name: string) => `👋 ${name} joined`,
+  removed: (name: string) => `The host took ${name} out of the cup`,
+  open: (closeAt: number) => `🌙 The cup is open until ${istClock(closeAt)}`,
+  meet: "⏰ It's time to meet: tap Play now",
+  closing: '🔔 Time is up: games on now still count',
+  notEnough: `Nobody won: it takes 2 players with ${CUPS.openMin} games each`,
+  waits: (n: number) => `⏰ It's time! ${n === 1 ? '1 more player' : `${n} more players`} and it starts`,
+  cantStart: (why: string) => `⏰ It's time, but it can't start yet: ${why}`,
+  late: '⏰ The start time passed with nobody here. The host can start it',
   overNoChampion: 'The cup is over',
   ended: (why: string) => (why === 'host' ? 'The host ended the cup' : why === 'idle' ? 'The cup ended: no games for a long time' : 'The cup ended: it never started'),
 } as const;
@@ -94,7 +114,11 @@ export const CUP_PUSH_TEXT = {
   readyTitle: (label: string) => `🏆 Your ${label} is ready`,
   readyBody: (cup: string, wait: string | null) => (wait ? `${cup} · join within ${wait}` : `${cup} · tap to play`),
   prizeTitle: (coins: number) => `🪙 You won ${coins.toLocaleString('en-IN')} coins!`,
-  prizeBody: (cup: string, place: number) => `${place === 1 ? '🥇 1st' : place === 2 ? '🥈 2nd' : '🥉 3rd'} in ${cup}`,
+  prizeBody: (cup: string, place: number) => (place === 0 ? `For playing ${cup} to the end` : `${place === 1 ? '🥇 1st' : place === 2 ? '🥈 2nd' : '🥉 3rd'} in ${cup}`),
+  soonTitle: (cup: string, min: number) => (min > 0 ? `⏰ ${cup} ${min === 1 ? 'in 1 minute' : `in ${min} minutes`}` : `⏰ ${cup}: it's time!`),
+  soonBody: (at: number, open: boolean) => (open ? `Everyone meets at ${istClock(at)}. Tap to play` : `It starts at ${istClock(at)}. Be there or you lose your match`),
+  callTitle: (name: string) => `🎮 ${name} wants a game`,
+  callBody: (cup: string) => `${cup} · tap to play now`,
   inviteTitle: (from: string) => `${from} invited you to a cup`,
   inviteBody: (cup: string, top: number) => `${cup} · free entry, win up to ${top.toLocaleString('en-IN')} coins`,
 } as const;

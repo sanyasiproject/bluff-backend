@@ -103,7 +103,7 @@ describe('problems in plain words', () => {
       'Pick what comes after the points table',
       'Pick who plays whom: random, or you arrange it',
     ]);
-    expect(problems({ format: 'x' as CupSettings['format'] })).toEqual(['Pick knockout, points table or groups']);
+    expect(problems({ format: 'x' as CupSettings['format'] })).toEqual(['Pick knockout, points table, groups or an open cup']);
     // Pair up: true or false (older cups: missing); a game list that can't all be shared is fine
     expect(problems({ teams: true, maxSides: 8, pairs: 'yes' as unknown as boolean })).toEqual(['Turn Pair up on or off']);
     expect(problems({ teams: true, maxSides: 8, pairs: true, games: { mode: 'rotate', list: [{ game: 'uttt' }, { game: 'fruit' }] } })).toEqual([]);

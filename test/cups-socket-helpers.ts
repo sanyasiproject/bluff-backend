@@ -23,7 +23,7 @@ export async function until(check: () => boolean, ms = 4000, what = 'condition')
 }
 
 /** short timings so a whole cup runs in a few seconds */
-export const FAST: Partial<CupTimes> = { autoStartMs: 40, nextGameMs: 120, liveGraceMs: 400, checkMs: 80, minuteMs: 150 };
+export const FAST: Partial<CupTimes> = { autoStartMs: 40, nextGameMs: 120, liveGraceMs: 400, checkMs: 80, minuteMs: 150, startSoonMs: 150, startLateMs: 4_000, openWaitMs: 250, openAwayMs: 250, openOverMs: 700 };
 
 export type Ack = { ok: boolean; error?: string; cup?: CupView; code?: string; token?: string; count?: number; pushed?: boolean };
 

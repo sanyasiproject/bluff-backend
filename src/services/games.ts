@@ -21,6 +21,7 @@ import {
   type ReplayResponse,
   type LifetimeStats,
 } from '../types.js';
+import type { InviteService } from './invites.js';
 import type { LeagueService } from './league.js';
 import type { MissionCounts, MissionDone, MissionService } from './missions.js';
 import type { RankedService } from './ranked.js';
@@ -92,6 +93,7 @@ export class GameRecorder {
     private readonly ranked: RankedService,
     private readonly pass?: SeasonPassService,
     private readonly rivals?: RivalService,
+    private readonly invites?: InviteService,
   ) {
     this.escrow = new StakeEscrow(cols);
   }
@@ -207,6 +209,14 @@ export class GameRecorder {
         .count(people.map((p) => ({ userId: p.userId!, won: p.won, goodCalls: bluff ? p.stats.goodCalls : 0, cleanBluffs: bluff ? Math.max(0, p.stats.bluffs - p.stats.caught) : 0 })))
         .catch((err: Error) => console.error('[league] could not count a game:', err.message));
     }
+    // new players who came through a friend's link: their sure coins, and the friend spin for who brought them
+    const welcomes =
+      counts && people.length >= 2 && this.invites
+        ? await this.invites.count(people.map((p) => p.userId!)).catch((err: Error) => {
+            console.error('[invites] could not count a game:', err.message);
+            return new Map<string, NonNullable<CoinResult['welcome']>>();
+          })
+        : new Map<string, NonNullable<CoinResult['welcome']>>();
     // a ranked Bluff table that finished and counts moves each player's rank points (Crazy 7 is never ranked)
     const ranks =
       counts && record.config.ranked && (record.config.game ?? 'bluff') === 'bluff' && people.length >= 2
@@ -262,6 +272,7 @@ export class GameRecorder {
         rank: u ? (ranks.get(p.memberId) ?? null) : null,
         winStreak: finished && u && !p.kicked ? (u.winStreak ?? 0) : null,
         passXp: u ? (passXp.get(p.memberId) ?? 0) : 0,
+        ...(u && welcomes.has(u._id.toHexString()) && { welcome: welcomes.get(u._id.toHexString()) }),
       };
     });
   }

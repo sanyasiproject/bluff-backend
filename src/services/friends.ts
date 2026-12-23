@@ -53,7 +53,7 @@ export class FriendService {
   }
 
   /** sends a request; if they already asked me, this accepts it instead */
-  async request(me: WithId<UserDoc>, username: string): Promise<{ result: 'sent' | 'accepted'; otherId: ObjectId }> {
+  async request(me: Pick<WithId<UserDoc>, '_id'>, username: string): Promise<{ result: 'sent' | 'accepted'; otherId: ObjectId }> {
     const other = await this.cols.users.findOne({ username }, { projection: { _id: 1 } });
     if (!other) throw new ApiError(404, 'No player with that username');
     if (other._id.equals(me._id)) throw new ApiError(400, "That's you!");

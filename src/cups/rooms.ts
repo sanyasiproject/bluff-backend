@@ -191,6 +191,12 @@ export function absentAccounts(room: Room, record: GameRecord): string[] {
   return out;
 }
 
+/** who walked out of a game before its end (left, or was removed); resigning at chess is a normal end */
+export function walkedOut(room: Room, record: GameRecord): string[] {
+  const resigned = room.cupResign && room.cupResign.gameId === record.gameId ? room.cupResign.userId : null;
+  return seatsOf(room, record).seats.flatMap((s) => (s.out && s.account && s.account !== resigned ? [s.account] : []));
+}
+
 /** the game finished with a result (not stopped, abandoned or aborted) */
 export function finishedGame(room: Room, record: GameRecord, abandoned: boolean): boolean {
   if (abandoned || record.status !== 'finished') return false;

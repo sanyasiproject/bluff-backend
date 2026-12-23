@@ -1,10 +1,10 @@
-// A cup before it starts: the new document, joining and leaving, teams, who plays whom, and the start (plan + first matches).
+// A cup before it starts: the new document, joining and leaving, teams, who plays whom, its start time, and the start (plan + first matches). Open cups: on from the moment they're made, people come and go.
 import { randomBytes } from 'node:crypto';
 import type { CupDoc } from '../db/documents.js';
 import { GameError } from '../game.js';
 import { CUP_TEAM_LOOKS, CUPS, type CupSettings, type CupTeamView, type GameKind } from '../types.js';
-import { cupSettingsProblems, cupSideRange, planCup, refresh, shuffled, type CupEvent } from './engine/index.js';
-import type { CupUser } from './model.js';
+import { cupSettingsProblems, cupSideRange, cupTimeProblems, joinOpen, planCup, refresh, shuffled, type CupEvent } from './engine/index.js';
+import type { CupTimes, CupUser } from './model.js';
 import { CUP_TEXT } from './text.js';
 import { activeEntrants, coreOf } from './view.js';
 
@@ -115,8 +115,10 @@ export function setSeeds(d: CupDoc, order: string[]): void {
 }
 
 /** new rules for a lobby: refused when fewer would fit than have joined; teams or format changing clears teams and the order */
-export function setRules(d: CupDoc, s: CupSettings, allowed: (k: GameKind) => boolean): void {
-  const problems = cupSettingsProblems(s, null, allowed);
+export function setRules(d: CupDoc, s: CupSettings, allowed: (k: GameKind) => boolean, now = Date.now(), minute = 60_000): void {
+  // an open cup is on from the start, so a lobby can't turn into one
+  if (s.format === 'open') throw new GameError(CUP_TEXT.openMake);
+  const problems = [...cupSettingsProblems(s, null, allowed), ...cupTimeProblems(s, now, d.settings, minute)];
   if (problems.length > 0) throw new GameError(problems[0]);
   const joined = activeEntrants(d).length;
   if (joined > seatsOf(s)) throw new GameError(CUP_TEXT.maxBelowJoined(s.teams ? Math.ceil(joined / 2) : joined, nounOf(s)));
@@ -124,8 +126,31 @@ export function setRules(d: CupDoc, s: CupSettings, allowed: (k: GameKind) => bo
     d.teams = [];
     d.sides = [];
   }
+  // another start time: everyone is reminded again
+  if ((s.startAt ?? null) !== (d.settings.startAt ?? null)) d.reminded = false;
   d.settings = s;
   relist(d);
+}
+
+/** why this lobby can't start with who is in it now, in words, and how many people it is short of (null: it can start) */
+export function startProblem(d: CupDoc, allowed: (k: GameKind) => boolean): { why: string; short: number } | null {
+  const joined = activeEntrants(d).length;
+  const { min } = cupSideRange(d.settings);
+  const need = min * (d.settings.teams ? 2 : 1);
+  if (joined < need) return { why: CUP_TEXT.tooFewSides(min, nounOf(d.settings)), short: need - joined };
+  if (d.settings.teams && joined % 2 === 1) return { why: CUP_TEXT.oddPlayers, short: 1 };
+  const why = cupSettingsProblems(d.settings, d.settings.teams ? joined / 2 : joined, allowed)[0];
+  return why ? { why, short: 0 } : null;
+}
+
+/** when a lobby with a start time starts by itself; once that time has come it goes shortly after enough have joined (within startLateMs), later only the host starts it */
+export function planStart(d: CupDoc, now: number, times: Pick<CupTimes, 'startSoonMs' | 'startLateMs'>, allowed: (k: GameKind) => boolean): void {
+  const at = d.settings.startAt ?? null;
+  if (d.status !== 'lobby' || at === null) d.goAt = null;
+  else if (now < at) d.goAt = at;
+  else if (now > at + times.startLateMs || startProblem(d, allowed)) d.goAt = null;
+  // enough people now: a short countdown (one that is running stays)
+  else if (!d.goAt || d.goAt <= at) d.goAt = now + times.startSoonMs;
 }
 
 /** the earliest-joined player still in, other than this one (the next host) */
@@ -169,4 +194,20 @@ export function startCup(d: CupDoc, rand: (n: number) => number, allowed: (k: Ga
   d.startedAt = now;
   d.lastGameAt = now;
   return refresh(coreOf(d), rand);
+}
+
+/** an open cup is on from the moment it's made: one table that stays open, no games yet */
+export function openDoors(d: CupDoc, rand: (n: number) => number, now: number): void {
+  const core = planCup(d.settings, d.sides, rand, d.members);
+  Object.assign(d, { settings: core.settings, sides: core.sides, stages: core.stages, matches: [], tossOrder: core.tossOrder, members: core.members ?? d.members });
+  Object.assign(d, { status: 'running', startedAt: now, lastGameAt: now, waiting: [], seatAt: null, closed: false });
+}
+
+/** someone comes into an open cup while it is on, or back into it (their points are kept) */
+export function joinOpenCup(d: CupDoc, u: CupUser, now: number, rand: (n: number) => number): void {
+  const was = d.entrants.find((e) => e.id === u.id);
+  const entry = { id: u.id, name: u.displayName, username: u.username, avatar: u.avatar, level: u.level, joinedAt: was?.joinedAt ?? now, team: null, left: false };
+  d.entrants = [...d.entrants.filter((e) => e.id !== u.id), entry];
+  d.entrantIds = d.entrants.map((e) => e.id);
+  joinOpen(coreOf(d), u.id, rand);
 }

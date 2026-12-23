@@ -4,7 +4,7 @@ import { MongoServerError, ObjectId, type AnyBulkWriteOperation } from 'mongodb'
 import { istDay } from '../days.js';
 import type { Collections, CupDoc, UserDoc } from '../db/documents.js';
 import { coinLedger } from '../services/coinLedger.js';
-import { CUP_PRIZE_DAILY, CUPS, type CupTrophy } from '../types.js';
+import { CUP_FINISH_DAILY, CUP_PRIZE_DAILY, CUPS, type CupTrophy } from '../types.js';
 
 /** letters for cup codes (no I or O, like room codes) */
 const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -103,18 +103,19 @@ export class CupStore {
     return this.cols.cups.find({ status: 'done', prizeDue: true }).toArray();
   }
 
-  /** pays one cup prize in one guarded write: once per cup, at most CUP_PRIZE_DAILY a day; already: paid by an earlier try */
-  async payPrize(userId: string, cup: string, coins: number, at: Date): Promise<'paid' | 'already' | 'limit' | 'gone'> {
+  /** pays one cup prize in one guarded write: once per cup, at most CUP_PRIZE_DAILY a day (finish prizes: CUP_FINISH_DAILY of their own); already: paid by an earlier try */
+  async payPrize(userId: string, cup: string, coins: number, at: Date, finish = false): Promise<'paid' | 'already' | 'limit' | 'gone'> {
     if (!isAccount(userId)) return 'gone';
     const _id = new ObjectId(userId);
     const day = istDay(at);
-    const today = { $size: { $filter: { input: { $ifNull: ['$cupPrizes', []] }, cond: { $eq: ['$$this.day', day] } } } };
+    const same = { $and: [{ $eq: ['$$this.day', day] }, { $eq: [{ $ifNull: ['$$this.finish', false] }, finish] }] };
+    const today = { $size: { $filter: { input: { $ifNull: ['$cupPrizes', []] }, cond: same } } };
     const res = await this.cols.users.updateOne(
-      { _id, deletedAt: { $exists: false }, 'cupPrizes.cup': { $ne: cup }, $expr: { $lt: [today, CUP_PRIZE_DAILY] } },
-      { $inc: { coins }, $push: { cupPrizes: { $each: [{ cup, day, coins }], $slice: -CUP_PRIZES_KEEP } } },
+      { _id, deletedAt: { $exists: false }, 'cupPrizes.cup': { $ne: cup }, $expr: { $lt: [today, finish ? CUP_FINISH_DAILY : CUP_PRIZE_DAILY] } },
+      { $inc: { coins }, $push: { cupPrizes: { $each: [{ cup, day, coins, ...(finish ? { finish } : {}) }], $slice: -CUP_PRIZES_KEEP } } },
     );
     if (res.modifiedCount === 1) {
-      coinLedger.add('cup_prize', coins, at);
+      coinLedger.add(finish ? 'cup_finish' : 'cup_prize', coins, at);
       return 'paid';
     }
     const u = await this.cols.users.findOne({ _id }, { projection: { cupPrizes: 1, deletedAt: 1 } });
@@ -128,11 +129,11 @@ export class CupStore {
     return u?.trophies ?? [];
   }
 
-  /** cup prizes paid to an account today (IST) */
+  /** top-three cup prizes paid to an account today (IST) */
   async prizesToday(userId: string, now = new Date()): Promise<number> {
     if (!isAccount(userId)) return 0;
     const u = await this.cols.users.findOne({ _id: new ObjectId(userId) }, { projection: { cupPrizes: 1 } });
     const day = istDay(now);
-    return u?.cupPrizes?.filter((p) => p.day === day).length ?? 0;
+    return u?.cupPrizes?.filter((p) => p.day === day && !p.finish).length ?? 0;
   }
 }

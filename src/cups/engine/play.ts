@@ -6,6 +6,12 @@ import { cupPairsOn, cupTeamPlay } from './settings.js';
 
 const isOpen = (m: CupMatchView | undefined): m is CupMatchView => !!m && (m.status === 'ready' || m.status === 'live');
 
+/** what the server knows about a finished game besides its places: its length and the accounts that walked out */
+export interface CupGamePlayed {
+  sec?: number;
+  quit?: string[];
+}
+
 /** a match and one of its tables, if both exist */
 function find(cup: CupCore, matchId: string, board: number): { m: CupMatchView; t: CupTable } | null {
   const m = cup.matches.find((x) => x.id === matchId);
@@ -99,13 +105,16 @@ function nextRound(cup: CupCore, m: CupMatchView, rand: Rand, events: CupEvent[]
 }
 
 /** one game of a match by side: a table game decides at once, a series counts wins and replays draws, a game of 3+ replays only the sides tied at the cut */
-function applyGame(cup: CupCore, m: CupMatchView, places: string[][], game: { gameId: string; at: number; pts?: Record<string, number> }, coin: boolean, rand: Rand, events: CupEvent[]): void {
+function applyGame(cup: CupCore, m: CupMatchView, places: string[][], game: { gameId: string; at: number; pts?: Record<string, number> } & CupGamePlayed, coin: boolean, rand: Rand, events: CupEvent[]): void {
   const live = liveSides(cup, m);
   const sides = nextSides(cup, m);
   if (!sides.length) return;
   const played = keepTo(places, sides);
   const dropped = (m.tiebreak ? m.tiebreak.tied : matchSides(m)).filter((s) => !live.includes(s));
-  m.games = [...m.games, { places: withDropped(played, dropped), at: game.at, gameId: game.gameId, ...(game.pts ? { pts: game.pts } : {}) }];
+  m.games = [
+    ...m.games,
+    { places: withDropped(played, dropped), at: game.at, gameId: game.gameId, ...(game.pts ? { pts: game.pts } : {}), ...(game.sec !== undefined ? { sec: game.sec } : {}), ...(game.quit?.length ? { quit: game.quit } : {}) },
+  ];
   const how: CupHow = coin ? 'toss' : 'played';
   if (m.advance === 0) {
     if (live.length === 2 && played[0].length === 1) m.score[played[0][0]] = (m.score[played[0][0]] ?? 0) + 1;
@@ -151,13 +160,15 @@ function applyGame(cup: CupCore, m: CupMatchView, places: string[][], game: { ga
 }
 
 /** counts a table's game; two boards wait for each other, then the totals decide (level: the captains' decider); the match moves on */
-function countTable(cup: CupCore, m: CupMatchView, t: CupTable, gameId: string, side: { places: string[][]; pts?: Record<string, number> }, coin: boolean, rand: Rand, at: number): CupEvent[] {
+function countTable(cup: CupCore, m: CupMatchView, t: CupTable, gameId: string, side: { places: string[][]; pts?: Record<string, number> }, coin: boolean, rand: Rand, at: number, how: CupGamePlayed = {}): CupEvent[] {
   const events: CupEvent[] = [];
   t.status = 'done';
   t.places = side.places;
   t.gameId = gameId;
+  if (how.sec !== undefined) t.sec = how.sec;
+  if (how.quit?.length) t.quit = how.quit;
   if (t.board === 0) {
-    applyGame(cup, m, side.places, { gameId, at, pts: side.pts }, coin, rand, events);
+    applyGame(cup, m, side.places, { gameId, at, pts: side.pts, ...how }, coin, rand, events);
     return [...events, ...refresh(cup, rand)];
   }
   const boards = m.tables.filter((x) => x.board === 1 || x.board === 2);
@@ -172,11 +183,15 @@ function countTable(cup: CupCore, m: CupMatchView, t: CupTable, gameId: string, 
     const first = x.status === 'done' ? (x.places?.[0] ?? []) : [];
     for (const s of first) if (s in pts) pts[s] += first.length > 1 ? 0.5 : 1;
   }
-  const ids = m.tables.filter((x) => x.status === 'done' && x.gameId).map((x) => x.gameId).join('+');
+  const done = m.tables.filter((x) => x.status === 'done' && x.gameId);
+  const ids = done.map((x) => x.gameId).join('+');
+  // the boards are one game: as long as its longest board, and everyone who walked out of one
+  const secs = done.flatMap((x) => (x.sec === undefined ? [] : [x.sec]));
+  const played: CupGamePlayed = { ...(secs.length ? { sec: Math.max(...secs) } : {}), quit: done.flatMap((x) => x.quit ?? []) };
   const [a, b] = sides;
   if (t.board === 3 || !b || pts[a] !== pts[b]) {
     const places = t.board === 3 || !b ? side.places : pts[a] > pts[b] ? [[a], [b]] : [[b], [a]];
-    applyGame(cup, m, places, { gameId: ids, at, pts }, coin && t.board === 3, rand, events);
+    applyGame(cup, m, places, { gameId: ids, at, pts, ...played }, coin && t.board === 3, rand, events);
     return [...events, ...refresh(cup, rand)];
   }
   setTables(m, [...boards, ...tablesFor(cup, m, sides, true)], true);
@@ -186,12 +201,12 @@ function countTable(cup: CupCore, m: CupMatchView, t: CupTable, gameId: string, 
 }
 
 /** a table's game finished: places best first by account id (ties grouped); a game other than the one the table is on doesn't count */
-export function reportTable(cup: CupCore, matchId: string, board: number, gameId: string, places: string[][], rand: (n: number) => number, at = 0): CupEvent[] {
+export function reportTable(cup: CupCore, matchId: string, board: number, gameId: string, places: string[][], rand: (n: number) => number, at = 0, how: CupGamePlayed = {}): CupEvent[] {
   const got = find(cup, matchId, board);
   if (!got || !isOpen(got.m) || got.t.status === 'done' || (got.t.gameId && got.t.gameId !== gameId) || seen(got.m, gameId)) return [];
   const { m, t } = got;
   if (liveSides(cup, m).length < 2 || !tableSides(cup, m, t).length) return refresh(cup, rand);
-  return countTable(cup, m, t, gameId, bySide(cup, m, t, places), false, rand, at);
+  return countTable(cup, m, t, gameId, bySide(cup, m, t, places), false, rand, at, how);
 }
 
 /** one game of a match given by side, all tables at once (tests and tools; rooms report through reportTable) */

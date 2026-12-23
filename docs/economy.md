@@ -20,6 +20,8 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 | `admin` (in) | `UserService.adjustCoins` | any amount, audited |
 | `admin_gift` | `GiftService.claim` (on `GET /api/me`) | an admin's "Gift to everyone": 1–1,000,000 (`GIFT_MAX_COINS`) per account, once per gift, claimable 30 days; new money (counted as a free reward) |
 | `cup_prize` | `CupStore.payPrize` (when a cup finishes) | the top three of a cup: 1st 17,000 (3 people) to 250,000 (16 people), 50,000 at 8; 2nd half, 3rd a quarter (`CUP_PRIZE_FIRST`, `cupPrizes`); once per cup, at most 3 a day per account (`CUP_PRIZE_DAILY`); entry is free, so all of it is new money (counted as a free reward) |
+| `cup_finish` | `CupStore.payPrize` with `finish` (when a cup finishes) | 1,000 (`CUP_FINISH_PRIZE`) to everyone outside the top three who played to the end (open cup: 3 real games), only in cups that give prizes; at most 3 a day per account (`CUP_FINISH_DAILY`), its own limit; new money (added 2026-12-22) |
+| `invite` | `InviteService.count`, `InviteService.spin` | the new friend: 1,000 once, after a first real game with someone; the inviter: one friend spin per friend (500 to 5,000, equal slices, 1,437 on average) after the friend's 5 real games on 2 days, at most 10 a month; new money (added 2026-12-22) |
 
 ## Sinks (coins out)
 
@@ -38,7 +40,7 @@ While a staked game runs its players can't buy in the shop or gift coins (`Finis
 ## Transfers and new money
 
 `stake`/`win`, `bet` and `gift` move coins between people and roughly cancel. New money is `start`, `login`,
-`spin`, `daily_games`, `missions`, `pass`, and wins against bots. The only steady sink is the shop (plus stakes and
+`spin`, `daily_games`, `missions`, `pass`, `cup_prize`, `cup_finish`, `invite`, and wins against bots. The only steady sink is the shop (plus stakes and
 bets lost to bots).
 
 ## Findings (from the amounts above, no live data)

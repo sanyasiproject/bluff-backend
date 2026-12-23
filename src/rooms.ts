@@ -191,6 +191,8 @@ export class Room {
   private messageSeq = 0;
   /** this room plays a cup match (src/cups): only its players get seats, and the cup decides who plays; null otherwise */
   cupMatch: CupMatchLink | null = null;
+  /** cup chess: who resigned which game (giving up a lost game isn't walking out of it) */
+  cupResign: { gameId: string; userId: string } | null = null;
 
   constructor(readonly code: string) {}
 

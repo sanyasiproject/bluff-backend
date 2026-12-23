@@ -3,7 +3,7 @@ import type { CupCore, CupMatchView, CupSrc, CupView } from '../../types.js';
 import { cupOver, finalOf, fromSrc, placeOrder } from './flow.js';
 import { liveSides, matchSides } from './match.js';
 import { ordinal } from './labels.js';
-import { stageMembers, standings } from './table.js';
+import { stageMembers, tableOf } from './table.js';
 
 export type CupSideState = 'ready' | 'live' | 'waiting' | 'out' | 'champion' | 'done';
 
@@ -79,7 +79,7 @@ export function cupPlaceOf(cup: CupCore, side: string): number | null {
   // out at the table: the league's rank, or behind every group's better places
   for (const st of cup.stages) {
     if ((st.kind !== 'league' && st.kind !== 'group') || !st.done) continue;
-    const row = standings(cup, st.id).find((r) => r.side === side);
+    const row = tableOf(cup, st.id).find((r) => r.side === side);
     if (!row || row.goesOn) continue;
     if (st.kind === 'league') return row.rank;
     const groups = cup.stages.filter((x) => x.kind === 'group');
@@ -101,6 +101,6 @@ export function sideStatus(cup: CupCore, side: string): { state: CupSideState; m
   if (next?.status === 'live') return { state: 'live', match: next, text: `Playing ${next.label}`, place: null };
   if (next?.status === 'ready') return { state: 'ready', match: next, text: `${next.label} is ready`, place: null };
   if (next) return { state: 'waiting', match: next, text: `Next: ${next.label}`, place: null };
-  if (stillIn(cup, side)) return { state: 'waiting', match: null, text: 'Waiting for other games', place: null };
+  if (stillIn(cup, side)) return { state: 'waiting', match: null, text: cup.settings.format === 'open' ? 'Free to play' : 'Waiting for other games', place: null };
   return { state: 'out', match: null, text: place ? `Out · ${ordinal(place)}` : 'Out', place };
 }

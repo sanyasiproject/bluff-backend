@@ -1,7 +1,7 @@
 // Words for cups in plain English ('league' is the "Points table", a bye a "free pass"): cards, round and side names, spot sources, times, results.
-import type { CupCore, CupFormat, CupMatchView, CupPlayoff, CupPointsRule, CupSettings, CupSrc, CupView } from '../../types.js';
+import { CUPS, type CupCore, type CupFormat, type CupMatchView, type CupPlayoff, type CupPointsRule, type CupSettings, type CupSrc, type CupView } from '../../types.js';
 
-/** the three formats as the wizard and the cup page show them ('league' is the "Points table") */
+/** the formats as the wizard and the cup page show them ('league' is the "Points table") */
 export const CUP_FORMAT_INFO: Record<CupFormat, { name: string; emoji: string; tagline: string; howTo: string[] }> = {
   knockout: {
     name: 'Knockout',
@@ -20,6 +20,12 @@ export const CUP_FORMAT_INFO: Record<CupFormat, { name: string; emoji: string; t
     emoji: '🧩',
     tagline: 'Small groups first, then a knockout',
     howTo: ['Players are split into 2 or 4 groups', 'Each group plays a small points table', 'The top 1 or 2 of each group go on', 'Then a knockout to the final'],
+  },
+  open: {
+    name: 'Open cup',
+    emoji: '🌙',
+    tagline: 'Join any time, play whoever is free',
+    howTo: ['It stays open all evening: join any time', 'Tap Play now to play whoever is free', `Your best ${CUPS.openBest} games count`, 'Top of the table when it closes wins'],
   },
 };
 
@@ -143,8 +149,9 @@ export function resultText(cup: CupCore & Pick<CupView, 'entrants' | 'teams'>, m
   const name = (s: string) => sideName(cup, s);
   const names = (xs: string[]) => andList(xs.map(name));
   if (r.how === 'bye') return `Free pass for ${names(r.places[0] ?? [])}`;
-  if (r.how === 'void') return 'Nobody came';
   const absent = m.absent ?? [];
+  // an open cup drops a game when someone didn't come, or it was over at once (or never)
+  if (r.how === 'void') return cup.settings.format !== 'open' ? 'Nobody came' : absent.length ? `${names(absent)} didn't come` : 'No points for this one';
   const order = r.places.flat().filter((s) => !absent.includes(s));
   const many = m.advance > 0 && m.slots.length > 2;
   const top = m.advance > 0 ? order.slice(0, m.advance) : (r.places[0] ?? []).filter((s) => !absent.includes(s));

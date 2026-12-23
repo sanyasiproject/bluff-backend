@@ -107,8 +107,12 @@ export interface UserDoc {
   pass?: PassDoc;
   /** admin gifts paid to this account that are still running, at most GIFT_KEEP_CLAIMED (services/gifts.ts) */
   giftsClaimed?: ObjectId[];
-  /** cup prizes paid to this account, newest last, at most CUP_PRIZES_KEEP: each cup pays once, and `day` (IST) counts the daily limit (cups/store.ts) */
-  cupPrizes?: { cup: string; day: string; coins: number }[];
+  /** cup prizes paid to this account, newest last, at most CUP_PRIZES_KEEP: each cup pays once, and `day` (IST) counts the daily limit (cups/store.ts); finish: the small prize for playing to the end, with its own limit */
+  cupPrizes?: { cup: string; day: string; coins: number; finish?: boolean }[];
+  /** who brought this account here and how far the reward has got (services/invites.ts); missing without a friend's link */
+  invite?: InviteDoc;
+  /** friend spins of the person who brings others (services/invites.ts) */
+  friendSpin?: FriendSpinDoc;
   /** a staked game's stake taken at its start, until the game settles or it's given back (services/escrow.ts) */
   held?: HeldStake;
   /** forgot-password code an admin turned on: only its hash, valid until `until`, wrong tries so far */
@@ -121,6 +125,31 @@ export interface UserDoc {
   trophies?: CupTrophy[];
   /** named cups pinned to the profile (cupShelfKey), in the order picked, at most CUPS.featuredMax */
   featuredCups?: string[];
+}
+
+/** a new player who came through a friend's link */
+export interface InviteDoc {
+  by: ObjectId;
+  /** the inviter's name on that day, for "from Ravi" lines */
+  from: string;
+  /** real games with other people so far, and the IST days they were on (at most FRIEND_REWARD.days kept) */
+  games: number;
+  days: string[];
+  /** when the sure coins were paid */
+  welcome?: Date;
+  /** when the inviter's friend spin was settled; nothing is counted after it */
+  done?: Date;
+}
+
+/** an inviter's friend spins */
+export interface FriendSpinDoc {
+  /** spins not used yet */
+  waiting: number;
+  /** friends a spin was given for: each once ever */
+  for: ObjectId[];
+  /** IST month (YYYY-MM) that got counts */
+  month: string;
+  got: number;
 }
 
 /** an account's season pass for one ranked season */
@@ -513,6 +542,13 @@ export interface CupDoc extends Omit<CupView, 'id' | 'now' | 'tables' | 'entrant
   prizeDue?: boolean;
   /** when a game of this cup last finished (idle end) */
   lastGameAt?: number | null;
+  /** everyone was told it starts soon, and (open cups) that it's time to meet */
+  reminded?: boolean;
+  met?: boolean;
+  /** open cups: past closing time, so no new games are made; those on finish first */
+  closing?: boolean;
+  /** open cups: people the host took out (they can't come back in) */
+  removed?: string[];
   /** cup voice: the host's switches (missing: watchers can talk, nobody muted) */
   voice?: { watchTalk: boolean; muted: string[] };
 }
