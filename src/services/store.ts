@@ -75,7 +75,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
   const settings = new SettingsService(cols);
   await settings.load();
   // saving a game counts it for each player's missions, weekly league, rank and season pass
-  const missions = new MissionService(cols);
+  const missions = new MissionService(cols, settings);
   const league = new LeagueService(cols);
   const ranked = new RankedService(cols, settings);
   const pass = new SeasonPassService(cols, settings);

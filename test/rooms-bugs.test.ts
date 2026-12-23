@@ -293,6 +293,31 @@ describe('saves and leaves (R7, R8, R10)', () => {
     expect(a.notes.some((n) => n.forfeit)).toBe(false);
   });
 
+  it('removing someone who already gave up keeps them a loser: the stake and lost bets are not given back', () => {
+    const { room, host, b } = roomOf();
+    room.setConfig(host.id, base({ stake: 100, bets: true }));
+    room.start(host.id);
+    room.game!.leave(b.id);
+    room.kick(host.id, b.id);
+    expect(room.members.some((m) => m.id === b.id)).toBe(false);
+    expect(room.game!.forfeited.has(b.id)).toBe(true);
+    expect(room.game!.kicked.has(b.id)).toBe(false);
+  });
+
+  it('table lines still name a player who left the running game', async () => {
+    const [a, b, c] = [await client(), await client(), await client()];
+    const code = await lobby([a, b, c]);
+    expect(await send(a, 'room:start')).toEqual({ ok: true });
+    const room = rooms.get(code);
+    const gone = room.members[1].id;
+    const name = room.nameOf(gone);
+    expect(name).not.toBe('Someone');
+    expect(await send(b, 'room:leave')).toMatchObject({ ok: true });
+    expect(room.members.some((m) => m.id === gone)).toBe(false);
+    expect(room.nameOf(gone)).toBe(name);
+    expect(room.nameOf('nobody')).toBe('Someone');
+  });
+
   it('the idle sweep saves a room it drops mid-game as ended early', async () => {
     const [a, b] = [await client(), await client()];
     const code = await lobby([a, b]);

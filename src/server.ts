@@ -165,7 +165,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
     prices = switches.prices();
     const changed = JSON.stringify(prices) !== JSON.stringify(before);
     if (changed || always) io.emit(SETTINGS_EVENT, switches.publicView());
-    if (changed) handlers.pricesChanged(before.games, counted);
+    if (changed) handlers.pricesChanged(before, counted);
   };
   // Home orders games by everyone's plays: worked out at start and every 15 minutes (apps read it with the settings)
   const refreshPopular = async () => {
@@ -227,8 +227,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
           // games and messages that cost coins: the price leaves the account right away
           takeFees: (fee) => store.gameFees.take(fee),
           returnFees: (fee) => store.gameFees.giveBack(fee),
-          payTalk: (userId, coins) => store.users.payTalk(userId, coins),
-          returnTalk: (userId, coins) => store.users.returnTalk(userId, coins),
+          payTalk: (userId, coins, why) => store.users.payTalk(userId, coins, why),
+          returnTalk: (userId, coins, why) => store.users.returnTalk(userId, coins, why),
           // the socket layer runs this in the background; a DB hiccup must never break the game
           onGameEnd: (record) => store.games.save(record),
           chessBadges: (userIds, perf) => store.chess.badges(userIds, perf),

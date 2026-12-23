@@ -2,7 +2,7 @@ import { gauss, secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { BetResult, DartsEvent, GameEvent, PlayerStats, TableGame } from '../../tableTypes.js';
 import { standingsOf } from '../../standings.js';
-import { dartScore, DARTS_PER_TURN, gameOpt, PARTY_COLORS_8, type Card, type DartsBullOff, type DartThrow, type DartsView, type GameConfig } from '../../types.js';
+import { COIN_TEXT, dartScore, DARTS_PER_TURN, gameOpt, PARTY_COLORS_8, type Card, type DartsBullOff, type DartThrow, type DartsView, type GameConfig } from '../../types.js';
 
 /** Darts' per-account counters (stats.perGame.darts) */
 export type DartsTally = { t180: number; bulls: number; checkouts: number };
@@ -17,6 +17,16 @@ const BOT_PACE = [1_100, 700] as const;
 export const DARTS_BIG_TABLE = 6;
 export const DARTS_BIG_PAUSE_MS = 1_100;
 const BOT_PACE_BIG = [800, 500] as const;
+/** the pause after a poor dart its thrower can pay to throw again, so there's time to decide (ms) */
+export const DARTS_AGAIN_PAUSE_MS = 4_000;
+/** a dart that scored this or less is a poor one (a bust too) */
+export const DARTS_POOR_SCORE = 10;
+/** a turn's poor last dart is on offer only this close to zero (one dart could win), so early darts keep nobody waiting */
+export const DARTS_AGAIN_FROM = 60;
+/** and only until its thrower let this many of those offers run out */
+export const DARTS_AGAIN_ASKS = 2;
+/** the app is told this much less than the real time left, so a slow phone is never late (ms) */
+export const DARTS_AGAIN_SPARE_MS = 700;
 
 const emptyStats = (): PlayerStats & { tallies: DartsTally } => ({
   bluffs: 0,
@@ -78,6 +88,14 @@ export class DartsGame implements TableGame<Card> {
   bullQueue: { ids: string[]; round: number }[] = [];
   /** players a bull-off placed: true for its winner (the announcer's line) */
   bullPlaced = new Map<string, boolean>();
+  /** seats with someone who can pay to throw a dart again */
+  buyers = new Set<string>();
+  /** seats that threw a dart again (once a game) */
+  rethrown = new Set<string>();
+  /** offers at a turn's end each seat let run out (missing in older saves) */
+  unused?: Map<string, number>;
+  /** the last dart while it can still be taken back. doneAt: when it ended the turn; timed: it was on offer in this pause, so the pause counts from doneAt */
+  undo: { id: string; doneAt: number | null; timed: boolean } | null = null;
 
   constructor(
     readonly order: string[],
@@ -104,6 +122,10 @@ export class DartsGame implements TableGame<Card> {
 
   /** a game saved before fair rounds: the old three darts a turn, rounds counted from the player on turn */
   static revive(g: DartsGame): void {
+    // a game saved before darts could be thrown again
+    g.buyers ??= new Set();
+    g.rethrown ??= new Set();
+    g.undo ??= null;
     if (g.perTurn !== undefined) return;
     Object.assign(g, { perTurn: DARTS_PER_TURN, starter: g.turnId ?? g.order[0], round: 1, waiting: [], bullOff: null, bullQueue: [], bullPlaced: new Map() });
     g.beginRound();
@@ -135,8 +157,8 @@ export class DartsGame implements TableGame<Card> {
     return this.stats.get(id)!.tallies as DartsTally;
   }
 
-  /** a dart aimed at (x, y): the hand's shake moves it a little, then it scores */
-  throw(id: string, x: number, y: number, shake = DART_SHAKE): GameEvent[] {
+  /** a dart aimed at (x, y): the hand's shake moves it a little, then it scores. standIn: the turn timer or a bot threw it for them */
+  throw(id: string, x: number, y: number, shake = DART_SHAKE, standIn = false): GameEvent[] {
     if (this.over) throw new GameError('The game is over');
     if (!this.order.includes(id)) throw new GameError("You're not playing this game");
     if (this.turnId !== id) throw new GameError('Not your turn');
@@ -144,6 +166,7 @@ export class DartsGame implements TableGame<Card> {
     const hx = x + gauss(this.jitter) * shake;
     const hy = y + gauss(this.jitter) * shake;
     const hit = dartScore(hx, hy);
+    this.undo = null;
     if (this.bullOff) return this.bullDart(id, hx, hy, hit);
     const before = this.left.get(id)!;
     const after = before - hit.score;
@@ -157,12 +180,15 @@ export class DartsGame implements TableGame<Card> {
     const turnTotal = this.thrown.reduce((s, d) => s + d.score, 0);
     const events: GameEvent[] = [ev({ type: 'throw', dart: { ...dart }, turnTotal })];
     this.paceBot();
+    if (!standIn && !this.bots.has(id)) this.undo = { id, doneAt: null, timed: false };
     if (bust) {
       this.left.set(id, this.turnStart);
       return [...events, ...this.endTurn(id, turnTotal, true, false)];
     }
     this.left.set(id, after);
     if (after === 0) {
+      // a winning dart stays
+      this.undo = null;
       this.tallyOf(id).checkouts++;
       return [...events, ...this.endTurn(id, turnTotal, false, true)];
     }
@@ -192,7 +218,58 @@ export class DartsGame implements TableGame<Card> {
     if (t180) this.tallyOf(id).t180++;
     // zero waits for the round to finish, so everyone gets as many turns
     if (out) this.waiting.push(id);
-    return [ev({ type: 'turnEnd', playerId: id, total: bust ? 0 : total, bust, out, t180 }), ...this.settle()];
+    // after a good last dart the pause is too short to decide, so it stays
+    if (!this.poorDart()) this.undo = null;
+    if (this.undo) Object.assign(this.undo, { doneAt: Date.now(), timed: this.canUndo() });
+    return [ev({ type: 'turnEnd', playerId: id, total: bust ? 0 : total, bust, out, t180 }), ...this.settleUnlessOffered()];
+  }
+
+  /** the last dart's thrower can pay to throw it again */
+  private canUndo(): boolean {
+    const u = this.undo;
+    return !!u && !this.over && this.inPlay(u.id) && this.buyers.has(u.id) && !this.rethrown.has(u.id) && !(this.turnDone && (this.unused?.get(u.id) ?? 0) >= DARTS_AGAIN_ASKS);
+  }
+
+  /** settle, but the round's end waits for the pause while the dart that finished it can be thrown again */
+  private settleUnlessOffered(): GameEvent[] {
+    if (this.turnDone && this.canUndo()) return [];
+    const events = this.settle();
+    // places given or a bull-off on: that dart stays
+    if (events.length > 0) this.undo = null;
+    return events;
+  }
+
+  /** who can pay now: the pause may get longer or shorter */
+  setBuyers(seats: ReadonlySet<string>): void {
+    this.buyers = new Set(seats);
+    if (this.undo && this.turnDone && this.canUndo()) this.undo.timed = true;
+  }
+
+  /** this seat can pay to throw its last dart again: ms left to decide (null: until the next dart); null when it can't */
+  againOffer(id: string): { ms: number | null } | null {
+    const u = this.undo;
+    if (!u || u.id !== id || !this.canUndo()) return null;
+    if (!this.turnDone) return { ms: null };
+    const left = this.pauseEndsIn(u.doneAt);
+    return left > 0 ? { ms: Math.max(0, left - DARTS_AGAIN_SPARE_MS) } : null;
+  }
+
+  /** paid: the last dart never happened, and its thrower throws it again */
+  throwAgain(id: string): GameEvent[] {
+    if (!this.againOffer(id)) throw new GameError(COIN_TEXT.extraNotNow);
+    const total = this.thrown.reduce((s, d) => s + d.score, 0);
+    const dart = this.thrown.pop()!;
+    if (dart.ring === 'bull') this.tallyOf(id).bulls--;
+    this.left.set(id, this.turnStart - (total - dart.score));
+    this.played.delete(id);
+    this.rethrown.add(id);
+    this.undo = null;
+    this.turnDone = false;
+    // no last dart: going back to an older one would make apps show it landing again
+    this.last = null;
+    this.stepSeq++;
+    this.paceBot();
+    return [ev({ type: 'again', playerId: id, dart: { ...dart } })];
   }
 
   /** a new round: everyone still in play, in seat order from the starter (or the next seat still in play) */
@@ -310,13 +387,17 @@ export class DartsGame implements TableGame<Card> {
   /** after the pause: the next player steps up */
   nextTurn(): GameEvent[] {
     if (this.over || !this.turnDone) return [];
-    this.advance();
-    return [];
+    if (this.longPause()) (this.unused ??= new Map()).set(this.undo!.id, (this.unused.get(this.undo!.id) ?? 0) + 1);
+    // a round's end that waited for the pause (nothing when it's done already)
+    const events = this.settle();
+    if (!this.over) this.advance();
+    return events;
   }
 
   /** the next thrower steps up; a new round once everyone has had their turn */
   private advance(): void {
     this.turnDone = false;
+    this.undo = null;
     this.thrown = [];
     this.stepSeq++;
     let next = this.nextActor();
@@ -337,13 +418,36 @@ export class DartsGame implements TableGame<Card> {
 
   /** how long a finished turn shows before the next player steps up (ms) */
   turnPauseMs(): number {
+    if (this.longPause()) return DARTS_AGAIN_PAUSE_MS;
     return this.order.length >= DARTS_BIG_TABLE ? DARTS_BIG_PAUSE_MS : DARTS_TURN_PAUSE_MS;
+  }
+
+  /** the last dart was a poor one where it counts: a bust, or hardly any points close to zero */
+  private poorDart(): boolean {
+    const d = this.thrown[this.thrown.length - 1];
+    return !!d && (d.bust || (d.score <= DARTS_POOR_SCORE && this.left.get(d.playerId)! + d.score <= DARTS_AGAIN_FROM));
+  }
+
+  /** a turn's poor last dart on offer: time to decide (part of the turn key, so timers follow when it changes) */
+  longPause(): boolean {
+    return this.turnDone && this.canUndo();
+  }
+
+  /** ms of the pause still to go */
+  pauseLeftMs(): number {
+    // counted from the turn's end once the dart was on offer: replanning never moves its end
+    return this.undo?.timed ? this.pauseEndsIn(this.undo.doneAt) : this.turnPauseMs();
+  }
+
+  private pauseEndsIn(doneAt: number | null): number {
+    return Math.max(0, (doneAt ?? 0) + this.turnPauseMs() - Date.now());
   }
 
   private end(): GameEvent[] {
     this.over = true;
     this.turnId = null;
     this.turnDone = false;
+    this.undo = null;
     // a walk-out can end the game mid-round or mid bull-off: the final view shows neither
     this.waiting = [];
     this.bullOff = null;
@@ -354,15 +458,20 @@ export class DartsGame implements TableGame<Card> {
   /** a player walks out: they lose and still pay */
   leave(id: string): GameEvent[] {
     if (this.over || !this.inPlay(id)) return [];
+    const held = this.settleHeld(id);
+    // the game is over, or they have their place: nothing is lost
+    if (this.over || !this.inPlay(id)) return held;
     this.forfeited.add(id);
-    return this.drop(id, false);
+    return [...held, ...this.drop(id, false)];
   }
 
   /** the host removed a player: they pay and win nothing */
   removePlayer(id: string): GameEvent[] {
     if (this.over || !this.order.includes(id) || this.kicked.has(id)) return [];
+    const held = this.settleHeld(id);
+    if (this.over || (held.length > 0 && !this.inPlay(id))) return held;
     this.kicked.add(id);
-    return this.drop(id, true);
+    return [...held, ...this.drop(id, true)];
   }
 
   /** no person is left playing */
@@ -372,10 +481,20 @@ export class DartsGame implements TableGame<Card> {
     return this.end();
   }
 
+  /** the thrower or someone on zero goes while the round's end waits for the pause: the places come first, as without the wait */
+  private settleHeld(id: string): GameEvent[] {
+    if (!this.undo || !this.turnDone || (this.undo.id !== id && !this.waiting.includes(id))) return [];
+    const events = this.settle();
+    if (events.length > 0) this.undo = null;
+    return events;
+  }
+
   private drop(id: string, kicked: boolean): GameEvent[] {
     // a turn in progress doesn't count
     if (this.turnId === id && !this.turnDone && !this.bullOff) this.left.set(id, this.turnStart);
     this.stepSeq++;
+    // their own dart stays once they're gone
+    if (this.undo?.id === id) this.undo = null;
     this.waiting = this.waiting.filter((p) => p !== id);
     const still = this.order.filter((p) => this.inPlay(p));
     if (still.length <= 1) {
@@ -393,7 +512,7 @@ export class DartsGame implements TableGame<Card> {
       return [...events, ...this.end()];
     }
     // their going may finish the round or the bull-off; the next thrower steps up at once if it was their go
-    const events = this.settle();
+    const events = this.settleUnlessOffered();
     if (!this.over && !this.turnDone && (this.turnId === null || !this.isActor(this.turnId))) this.advance();
     return events;
   }

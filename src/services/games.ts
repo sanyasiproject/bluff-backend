@@ -7,6 +7,7 @@ import type { GameRecord, PlayerStats } from '../models.js';
 import {
   DAILY_GAME_REWARDS,
   GAME_HISTORY_DAYS,
+  HARD_MISSIONS,
   levelOf,
   MIN_REWARD_GAME_SEC,
   PASS_XP,
@@ -238,7 +239,9 @@ export class GameRecorder {
     const passXp = new Map<string, number>();
     if (counts && this.pass) {
       for (const p of people) {
-        const xp = PASS_XP.game + (p.won ? PASS_XP.win : 0) + PASS_XP.mission * (missionsDone.get(p.memberId)?.length ?? 0);
+        // a bought hard mission doesn't move the pass: coins can't buy its rewards
+        const done = (missionsDone.get(p.memberId) ?? []).filter((d) => !HARD_MISSIONS.some((h) => h.id === d.id)).length;
+        const xp = PASS_XP.game + (p.won ? PASS_XP.win : 0) + PASS_XP.mission * done;
         try {
           await this.pass.addXp(p.userId!, xp);
           passXp.set(p.memberId, xp);

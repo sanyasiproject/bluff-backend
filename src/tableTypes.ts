@@ -306,6 +306,8 @@ export type BombEvent =
   | { type: 'task'; playerId: string }
   | { type: 'heat'; heat: number }
   | { type: 'boom'; playerId: string; out: boolean; place: number | null }
+  /** paid to come back with one heart, once a game */
+  | { type: 'back'; playerId: string }
   | { type: 'round'; round: number; holder: string };
 
 /** Sea Battle: someone is ready, the battle starts, a shot or power (never a radar's count), a fleet sunk */
@@ -313,6 +315,8 @@ export type SeaEvent =
   | { type: 'ready'; playerId: string }
   | { type: 'battle' }
   | { type: 'shot'; by: string; target: string; kind: 'fire' | 'salvo' | 'torpedo' | 'radar'; hits: number; sunk: number[]; earned: string | null; again: boolean; auto: boolean }
+  /** paid for a radar, once a game */
+  | { type: 'bought'; playerId: string }
   | { type: 'out'; playerId: string; by: string; place: number };
 
 /** chess: a move (with its SAN), an offer made or answered, a takeback done */
@@ -347,6 +351,8 @@ export type SnakesEvent =
 export type DartsEvent =
   | { type: 'throw'; dart: DartThrow; turnTotal: number }
   | { type: 'turnEnd'; playerId: string; total: number; bust: boolean; out: boolean; t180: boolean }
+  /** paid to throw that dart again, once a game: it doesn't count any more (dart: the one taken back) */
+  | { type: 'again'; playerId: string; dart: DartThrow }
   /** players who hit zero in the same round throw at the bull for `place` and down (round 2+: still tied, again) */
   | { type: 'bullOff'; ids: string[]; place: number; round: number };
 
@@ -368,8 +374,10 @@ export type RmcsEvent =
 
 /** one Ludo step; owner: whose goti moved (a 2v2 partner's once the mover's own are all home) */
 export type LudoEvent =
-  | { type: 'roll'; playerId: string; roll: number; sixes: number }
-  | { type: 'move'; playerId: string; owner: string; token: number; from: number; to: number; roll: number; captured: { playerId: string; token: number; from: number }[]; home: boolean; bonus: boolean }
+  /** dice: both numbers with two dice (roll is then the first one, sixes the doubles in a row) */
+  | { type: 'roll'; playerId: string; roll: number; sixes: number; dice?: [number, number] }
+  /** die: which of two dice moved it */
+  | { type: 'move'; playerId: string; owner: string; token: number; from: number; to: number; roll: number; captured: { playerId: string; token: number; from: number }[]; home: boolean; bonus: boolean; die?: 0 | 1 }
   /** no goti could move, or the third 6 in a row lost the turn */
   | { type: 'pass'; playerId: string; roll: number; threeSixes: boolean }
   /** Master mode: nobody could move for a while, so every goti may now go home */

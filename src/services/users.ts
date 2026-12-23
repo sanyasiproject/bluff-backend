@@ -596,22 +596,22 @@ export class UserService {
     return toPublicUser(user);
   }
 
-  /** a room message's price leaves the account in one guarded update; resolves with the coins left, or null when there aren't enough */
-  async payTalk(userId: string, coins: number): Promise<number | null> {
+  /** the price of a room message or an extra leaves the account in one guarded update; resolves with the coins left, or null when there aren't enough */
+  async payTalk(userId: string, coins: number, why: 'chat' | 'extras' = 'chat'): Promise<number | null> {
     const user = await this.cols.users.findOneAndUpdate(
       { _id: objectId(userId), coins: { $gte: coins } },
       { $inc: { coins: -coins } },
       { returnDocument: 'after', projection: { coins: 1 } },
     );
     if (!user) return null;
-    coinLedger.add('chat', -coins);
+    coinLedger.add(why, -coins);
     return user.coins;
   }
 
-  /** a message that wasn't sent after all: its price goes back */
-  async returnTalk(userId: string, coins: number): Promise<void> {
+  /** a message that wasn't sent after all, or an extra that came too late: its price goes back */
+  async returnTalk(userId: string, coins: number, why: 'chat' | 'extras' = 'chat'): Promise<void> {
     const r = await this.cols.users.updateOne({ _id: objectId(userId) }, { $inc: { coins } });
-    if (r.modifiedCount === 1) coinLedger.add('chat', coins);
+    if (r.modifiedCount === 1) coinLedger.add(why, coins);
   }
 
   /** gives a friend coins; one atomic update checks the sender's balance and daily gift limit */

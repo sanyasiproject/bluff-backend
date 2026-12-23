@@ -3,6 +3,9 @@ import { BLOCKED_MASK } from './types.js';
 /** look-alike characters people type to slip past a filter */
 const LOOKALIKE: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', $: 's' };
 const KEEP = /[\p{L}\p{M}\p{N}]/u;
+/** marks and blanks that only decorate a letter (strike-through, accents, unseen joiners and fillers); Indian scripts' own signs are not here */
+const DECOR = /[\u0300-\u036f\u0483-\u0489\u115f\u1160\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe00-\ufe0f\ufe20-\ufe2f\u{e0100}-\u{e01ef}]/u;
+const keeps = (ch: string) => KEEP.test(ch) && !DECOR.test(ch);
 /** Cyrillic and Greek letters that look like Latin ones (after lower case) */
 const CONFUSABLE: Record<string, string> = {
   а: 'a', в: 'b', е: 'e', ё: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', у: 'y', х: 'x', і: 'i', ї: 'i', ј: 'j', ѕ: 's', ԁ: 'd', һ: 'h', ԛ: 'q', ԝ: 'w',
@@ -24,7 +27,7 @@ interface Mapped {
 }
 
 const fold = (ch: string) => LOOKALIKE[ch] ?? CONFUSABLE[ch] ?? ch;
-const kept = (ch: string | undefined) => ch !== undefined && [...ch.normalize('NFKC').toLowerCase()].some((c) => KEEP.test(fold(c)));
+const kept = (ch: string | undefined) => ch !== undefined && [...ch.normalize('NFKC').toLowerCase()].some((c) => keeps(fold(c)));
 
 /** NFKC (full-width and styled letters), lower case, look-alikes swapped, only letters and numbers, runs of one character made one; with the original spans */
 function normalizeMapped(input: string): Mapped {
@@ -39,7 +42,7 @@ function normalizeMapped(input: string): Mapped {
     i += ch.length;
     for (const low of ch.normalize('NFKC').toLowerCase()) {
       const c = fold(low);
-      if (!KEEP.test(c)) {
+      if (!keeps(c)) {
         gap = true;
         continue;
       }

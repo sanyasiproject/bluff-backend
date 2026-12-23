@@ -7,7 +7,9 @@ import { BLOCKED_ONE_LETTER, BlockedWords, normalizeForBlock } from '../src/bloc
 import { createBluffServer } from '../src/server.js';
 import { createStore, type Store } from '../src/services/store.js';
 import { parseSettingsPatch, Switches } from '../src/switches.js';
+import { parseBig } from '../src/validate.js';
 import {
+  BIG_MAX,
   BLOCKED_MASK,
   BLOCKED_NAME_TEXT,
   BLOCKED_NAME_WARNING,
@@ -49,6 +51,34 @@ describe('blocked words: normalizing and masking', () => {
     for (const t of ['B@d', 'b.a.d', 'baaad', 'so bad', 'xBADx', 'tum गंदा ho', 'गं दा']) expect(w.hasBlocked(t), t).toBe(true);
     for (const t of ['8ad', 'good', 'b a', 'गंद']) expect(w.hasBlocked(t), t).toBe(false);
     expect(new BlockedWords().hasBlocked('bad')).toBe(false);
+  });
+
+  it('sees through marks and blanks put on or between the letters, and leaves Indian vowel signs alone', () => {
+    const w = new BlockedWords();
+    w.set(['bad', '\u0917\u0902\u0926\u093e']);
+    // struck through, unseen joiners and fillers between the letters, an accent
+    for (const between of ['\u0336', '\u034f', '\ufe0f', '\u3164', '\uffa0', '\u115f', '\u20e3', '\u0301', '\u200b', '\u200d']) {
+      const typed = [...'bad'].join(between) + between;
+      expect(w.hasBlocked(typed), escape(between)).toBe(true);
+      expect(w.mask(`so ${typed} ok`).startsWith(`so ${BLOCKED_MASK}`), escape(between)).toBe(true);
+    }
+    expect(w.hasBlocked('\u0917\u0902\u0336\u0926\u093e\u0336')).toBe(true);
+    // another vowel sign is another word, and emoji stay as they are
+    for (const t of ['\u0917\u0902\u0926\u0940', '\u2764\ufe0f 1\ufe0f\u20e3 ok', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467}']) expect(w.mask(t), t).toBe(t);
+  });
+
+  it('a big message shows something, reads one way, and has no pile of marks', () => {
+    expect(parseBig('  Well \n played ')).toBe('Well played');
+    // the line can't be turned around or padded with nothing
+    expect(parseBig('\u202edab')).toBe('dab');
+    expect(parseBig('b\u034fa\u2066d')).toBe('bad');
+    for (const nothing of ['\u200b', '\u3164', '\u2800', '\u202e \u2069', '\u200d', '\u0336\u0336']) expect(() => parseBig(nothing), escape(nothing)).toThrow('Type a message first');
+    expect(parseBig(`a${'\u0336'.repeat(39)}`)).toBe(`a${'\u0336'.repeat(3)}`);
+    // Hindi and emoji are as typed
+    for (const t of ['\u0939\u092e\u093e\u0930\u0940 \u092c\u093e\u0930\u0940 \u0939\u0948, \u091c\u093c\u094b\u0902 \u0915\u094d\u200d\u0937', '\u{1f468}\u200d\u{1f469}\u200d\u{1f467} 1\ufe0f\u20e3 \u2764\ufe0f', '\u{1f1ee}\u{1f1f3}!']) expect(parseBig(t), t).toBe(t);
+    expect(parseBig('\u{1f389}'.repeat(BIG_MAX))).toHaveLength(BIG_MAX * 2);
+    expect(() => parseBig('x'.repeat(BIG_MAX + 1))).toThrow(`up to ${BIG_MAX} characters`);
+    for (const bad of [undefined, null, 5, {}, '']) expect(() => parseBig(bad)).toThrow('Type a message first');
   });
 
   it('masks only the matched span and keeps the rest as typed', () => {

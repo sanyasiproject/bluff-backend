@@ -1,7 +1,7 @@
 import { secureRandom, type RandomInt } from '../../cards.js';
 import { GameError } from '../../game.js';
 import type { BetResult, GameEvent, PlayerStats, SeaEvent, TableGame } from '../../models.js';
-import { gameOpt, MAX_SEATS, SEA_MAX_POWERS, SEA_PLACE_MS, SEA_POWERS, SEA_SIZE, SEA_TURN_MS, seaFleetError, seaRandomFleet, seaShipCells, type Card, type GameConfig, type SeaPower, type SeaShip, type SeaShotView, type SeaView } from '../../types.js';
+import { COIN_TEXT, gameOpt, MAX_SEATS, SEA_MAX_POWERS, SEA_PLACE_MS, SEA_POWERS, SEA_SIZE, SEA_TURN_MS, seaFleetError, seaRandomFleet, seaShipCells, type Card, type GameConfig, type SeaPower, type SeaShip, type SeaShotView, type SeaView } from '../../types.js';
 import { seaViewOf } from './view.js';
 
 /** Sea Battle's per-account counters (stats.perGame.seabattle) */
@@ -49,6 +49,8 @@ export class SeaGame implements TableGame<Card> {
   readonly shipHits = new Map<string, number[]>();
   readonly held = new Map<string, SeaPower[]>();
   readonly radars: { by: string; target: string; x: number; y: number; count: number }[] = [];
+  /** who bought a radar this game (missing in games saved before radars were sold) */
+  bought?: Set<string> = new Set();
   readonly outOrder: string[] = [];
   /** out players who walked away afterwards */
   readonly gone = new Set<string>();
@@ -238,6 +240,20 @@ export class SeaGame implements TableGame<Card> {
     }
     this.tallyOf(id).shots++;
     return this.after(id, target, 'torpedo', [], false, row);
+  }
+
+  /** may buy a radar now: on their own turn in the battle, powers on, with room for one, once a game */
+  canBuyRadar(id: string): boolean {
+    if (this.over || this.phase !== 'battle' || !this.powers || this.turnId !== id || this.bots.has(id)) return false;
+    return this.held.get(id)!.length < SEA_MAX_POWERS && !this.bought?.has(id);
+  }
+
+  /** paid: a radar to use like an earned one; no move, so the turn and its clock go on */
+  buyRadar(id: string): GameEvent[] {
+    if (!this.canBuyRadar(id)) throw new GameError(COIN_TEXT.extraNotNow);
+    (this.bought ??= new Set()).add(id);
+    this.held.get(id)!.push('radar');
+    return [ev({ type: 'bought', playerId: id })];
   }
 
   /** scans the 3 × 3 round (x, y): how many unhit ship cells; the turn goes on */

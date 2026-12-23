@@ -217,6 +217,12 @@ export interface MissionDoc {
   done: boolean;
 }
 
+/** a hard mission bought with coins (a HARD_MISSIONS id) */
+export interface HardMissionDoc extends MissionDoc {
+  /** it stops counting then, and the next one can be bought */
+  endsAt: Date;
+}
+
 /** an account's daily and weekly sets; a set from an earlier IST day or week is replaced when next read or counted */
 export interface MissionsDoc {
   /** goes up by one on every write; each write checks it, so two writes can't overwrite each other or pay twice */
@@ -229,6 +235,8 @@ export interface MissionsDoc {
   weekly: MissionDoc[];
   /** IST day the free swap was last used */
   swapDay?: string;
+  /** the hard mission bought last; no day or week starts it again */
+  hard?: HardMissionDoc;
 }
 
 export interface SessionDoc {

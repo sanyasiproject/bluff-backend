@@ -13,6 +13,8 @@ interface MoveFacts {
   to: number;
   /** progress of each opponent goti it knocks off */
   victims: number[];
+  /** the same gotis, by seat */
+  knocked: { seat: LudoSeat; token: number }[];
   home: boolean;
   lane: boolean;
   safe: boolean;
@@ -26,6 +28,12 @@ interface MoveFacts {
   guards: number;
   /** joda: risk put on the goti left alone when this move breaks a pair */
   exposes: number;
+}
+
+/** two dice: chance one goti lands exactly d squares ahead, by either die or (deep) by both added up */
+function twoDiceHit(d: number, deep: boolean): number {
+  if (d <= 6) return (deep ? 10 + d : 11) / 36;
+  return deep && d <= 12 ? (13 - d) / 36 : 0;
 }
 
 /** chance an opponent lands on this ring square next turn: 1/6 for each goti 1..6 behind, 1/36 for 7..12 (a 6 first); deep: count the 6+n ones too */
@@ -44,13 +52,18 @@ export function riskAt(g: LudoGame, side: string, ring: number, deep: boolean, s
       if (q > LUDO_LAST_RING) return;
       const d = (ring - ludoRingOf(s.color, q)! + LUDO_RING) % LUDO_RING;
       if (d === 0 || q + d > LUDO_LAST_RING) return;
+      if (g.twoDice) {
+        safe *= 1 - twoDiceHit(d, deep);
+        return;
+      }
       if (d <= 6) safe *= 5 / 6;
       else if (deep && d <= 12) safe *= 35 / 36;
     });
     // a goti in base comes out with a 6 and then moves on
     if (base && deep) {
       const d = (ring - ludoRingOf(s.color, 0)! + LUDO_RING) % LUDO_RING;
-      if (d >= 1 && d <= 6) safe *= 35 / 36;
+      // two dice: one opens it, the other brings it here
+      if (d >= 1 && d <= 6) safe *= g.twoDice && d < 6 ? 34 / 36 : 35 / 36;
     }
   }
   return 1 - safe;
@@ -98,6 +111,7 @@ function factsOf(g: LudoGame, id: string, seat: LudoSeat, token: number, roll: n
     from,
     to,
     victims,
+    knocked,
     home: to === LUDO_HOME,
     lane: from <= LUDO_LAST_RING && to > LUDO_LAST_RING,
     safe: ring !== null && ludoIsSafe(ring),
@@ -165,9 +179,59 @@ function expertScore(g: LudoGame, f: MoveFacts, seat: LudoSeat, locked: boolean,
   return n;
 }
 
+/** two dice: the table right after a move, on its own seats (the game itself isn't touched) */
+function afterMove(g: LudoGame, id: string, seat: LudoSeat, f: MoveFacts): LudoGame {
+  const seats = g.seats.map((s) => {
+    const tokens = s.tokens.map((p, k) => (s === seat && k === f.token ? f.to : f.knocked.some((x) => x.seat === s && x.token === k) ? LUDO_BASE : p));
+    const kills = f.victims.length > 0 && (s === seat || s.playerId === id);
+    return { ...s, tokens, home: s.home + (s === seat && f.home ? 1 : 0), unlocked: s.unlocked || kills };
+  });
+  return Object.create(g, { seats: { value: seats } }) as LudoGame;
+}
+
+/** two dice: what one move is worth at this level; the goti that ends the race beats everything */
+function worthOf(g: LudoGame, f: MoveFacts, seat: LudoSeat, level: BotLevel): number {
+  const locked = g.mode === 'master' && !seat.unlocked;
+  const n = hardScore(f, locked) + (level === 'expert' ? expertScore(g, f, seat, locked) : 0);
+  return f.home && seat.home + 1 >= g.goal ? n + 1000 : n;
+}
+
+/** two dice: which die moves which goti, by level; Hard and Expert also weigh what the other die can do after each choice */
+function decideTwo(g: LudoGame, id: string, level: BotLevel, rand: Rand): LudoMoveInput {
+  const all = g.choices();
+  if (all.length <= 1) return { type: 'move', token: all[0]?.token ?? 0, die: all[0]?.die ?? 0 };
+  const pick = <T extends { die: 0 | 1; token: number }>(pool: T[]): LudoMoveInput => {
+    const c = pool[Math.floor(rand() * pool.length)];
+    return { type: 'move', token: c.token, die: c.die };
+  };
+  if (level === 'hard' && rand() < HARD_SLIP) return pick(all);
+  const seat = g.moverOf(id);
+  const deep = level === 'expert';
+  const options = all.map((c) => ({ ...c, f: factsOf(g, id, seat, c.token, g.pair![c.die], deep) }));
+  if (level === 'normal') {
+    const kills = options.filter((o) => o.f.victims.length > 0);
+    return pick(kills.length > 0 && rand() < 0.35 ? kills : options);
+  }
+  const scored = options.map((o) => {
+    let n = worthOf(g, o.f, seat, level);
+    const other = o.die === 0 ? 1 : 0;
+    if (!g.used[other]) {
+      const next = afterMove(g, id, seat, o.f);
+      const mover = next.moverOf(id);
+      const roll = g.pair![other];
+      const then = next.legal(mover, roll).map((t) => worthOf(next, factsOf(next, id, mover, t, roll, deep), mover, level));
+      if (then.length > 0) n += Math.max(...then);
+    }
+    return { die: o.die, token: o.token, n };
+  });
+  const best = Math.max(...scored.map((s) => s.n));
+  return pick(scored.filter((s) => s.n >= best - 1e-9));
+}
+
 /** a bot's move: roll, or pick a goti by its level */
 export function decide(g: LudoGame, id: string, level: BotLevel, rand: Rand = Math.random): LudoMoveInput {
   if (!g.rolled) return { type: 'roll' };
+  if (g.twoDice) return decideTwo(g, id, level, rand);
   const moves = g.movable();
   if (moves.length <= 1) return { type: 'move', token: moves[0] ?? 0 };
   const seat = g.moverOf(id);

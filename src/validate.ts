@@ -2,8 +2,10 @@ import { GameError } from './game.js';
 import {
   RTC_MAX_SDP,
   BET_STEPS,
+  BIG_MAX,
   BOT_LEVELS,
   GAME_CATALOG,
+  GAME_EXTRAS,
   PLUGGED_GAMES,
   isPlugged,
   type PluggedKind,
@@ -20,6 +22,7 @@ import {
   RANKS,
   RANG_COLORS,
   sazaOf,
+  SOUNDS,
   STAKES,
   THROWS,
   TURN_SECONDS,
@@ -29,6 +32,7 @@ import {
   type BotLevel,
   type ChatKind,
   type GameConfig,
+  type GameExtra,
   type Rank,
   type RangColor,
   type Suit,
@@ -306,6 +310,35 @@ export function parseThrow(p: Payload): { to: string; index: number } {
   const index = p.index;
   if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= THROWS.length) throw new GameError('Invalid emoji');
   return { to: parseMemberId(p.to), index };
+}
+
+/** an emoji for everyone at the table: its index in THROWS */
+export function parseThrowIndex(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value >= THROWS.length) throw new GameError('Invalid emoji');
+  return value;
+}
+
+/** a sound button: its index in SOUNDS */
+export function parseSound(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value >= SOUNDS.length) throw new GameError('Invalid sound');
+  return value;
+}
+
+/** characters that show nothing or turn a line around (not the joiners Hindi and emoji need) */
+const UNSEEN = /[\u00ad\u034f\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff9-\ufffb]/g;
+
+/** a big message: one short line that shows something, without marks piled up over the board */
+export function parseBig(value: unknown): string {
+  const text = parseRoomText(typeof value === 'string' ? value.replace(UNSEEN, '').replace(/(\p{M}{3})\p{M}+/gu, '$1') : value);
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(text)) throw new GameError('Type a message first');
+  if ([...text].length > BIG_MAX) throw new GameError(`Big messages can be up to ${BIG_MAX} characters`);
+  return text;
+}
+
+/** what a player buys in the game on */
+export function parseGameExtra(value: unknown): GameExtra {
+  if (!(GAME_EXTRAS as readonly unknown[]).includes(value)) throw new GameError('Invalid extra');
+  return value as GameExtra;
 }
 
 /** a live voice connection message for one other player: who it's for, and an offer or answer of bounded size */

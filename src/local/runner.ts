@@ -85,11 +85,11 @@ interface Plan {
   thinking?: boolean;
 }
 
-/** builds a full room config for an offline game (stake, voice, ratings and Bluff's extras all off) */
+/** builds a full room config for an offline game (stake, voice, ratings and Bluff's extras all off; choices that cost coins are dropped) */
 export function localConfig(kind: LocalKind, opts: Record<string, string | number | boolean> = {}, teams = false, botLevel: BotLevel = 'expert'): GameConfig {
   const info = gameInfo(kind);
   const clean: Record<string, string | number | boolean> = {};
-  for (const [id, v] of Object.entries(opts)) if (info.options.some((o) => o.id === id && o.choices.some((c) => c.value === v))) clean[id] = v;
+  for (const [id, v] of Object.entries(opts)) if (info.options.some((o) => o.id === id && o.choices.some((c) => !c.extra && c.value === v))) clean[id] = v;
   // offline chess is never rated
   if (kind === 'chess') clean.rated = 'no';
   return {

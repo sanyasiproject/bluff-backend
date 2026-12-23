@@ -19,6 +19,7 @@ import {
   type LudoLastMove,
   type LudoMode,
   type LudoSeat,
+  type LudoTwoDice,
   type LudoView,
 } from '../../types.js';
 
@@ -59,6 +60,14 @@ export class LudoGame implements TableGame<Card> {
   readonly mode: LudoMode;
   /** joda house rule (opts.joda): 2+ gotis of one colour on a plain square can't be cut by a single goti */
   readonly joda: boolean;
+  /** two dice (opts.twoDice): both are rolled together and each moves a goti; missing in games saved by older servers */
+  readonly twoDice: boolean;
+  /** two dice: the last roll's numbers */
+  pair: [number, number] | null = null;
+  /** two dice: which of them have moved a goti this roll */
+  used: [boolean, boolean] = [false, false];
+  /** two dice: a goti was knocked off or got home this roll, so one more roll comes */
+  private again = false;
   readonly seats: LudoSeat[];
   /** the turn's dice, null before its first roll */
   dice: number | null = null;
@@ -90,6 +99,7 @@ export class LudoGame implements TableGame<Card> {
     if (order.length < 2 || order.length > LUDO_TOKENS) throw new GameError('Ludo needs 2 to 4 players');
     this.mode = gameOpt<LudoMode>(config, 'mode');
     this.joda = gameOpt<boolean>(config, 'joda');
+    this.twoDice = gameOpt<boolean>(config, 'twoDice');
     this.teams = config.teams && order.length === 4 ? [[order[0], order[2]], [order[1], order[3]]] : null;
     const colors = LUDO_SEAT_COLORS[order.length as 2 | 3 | 4];
     const start = this.mode === 'quick' ? 0 : LUDO_BASE;
@@ -179,7 +189,20 @@ export class LudoGame implements TableGame<Card> {
   /** gotis the player on turn may move now (empty before rolling, and after a third 6) */
   movable(): number[] {
     if (this.over || !this.turnId || !this.rolled || this.dice === null || this.sixes >= 3) return [];
+    if (this.twoDice) return [...new Set([...this.movableBy(0), ...this.movableBy(1)])].sort((a, b) => a - b);
     return this.legal(this.moverOf(this.turnId), this.dice);
+  }
+
+  /** two dice: gotis this die may move now (empty once it's used) */
+  movableBy(die: 0 | 1): number[] {
+    if (this.over || !this.turnId || !this.rolled || !this.pair || this.used[die] || this.sixes >= 3) return [];
+    return this.legal(this.moverOf(this.turnId), this.pair[die]);
+  }
+
+  /** two dice: every (die, goti) move there is now; equal numbers count as one die */
+  choices(): { die: 0 | 1; token: number }[] {
+    const same = !!this.pair && this.pair[0] === this.pair[1];
+    return ([0, 1] as const).flatMap((die) => (die === 1 && same && !this.used[0] ? [] : this.movableBy(die).map((token) => ({ die, token }))));
   }
 
   /** the room plays the next step itself: no move, or only one real choice (gotis on the same square count once) */
@@ -188,6 +211,7 @@ export class LudoGame implements TableGame<Card> {
     const m = this.movable();
     if (m.length === 0) return true;
     const seat = this.moverOf(this.turnId!);
+    if (this.twoDice) return new Set(this.choices().map((c) => `${c.die}|${seat.tokens[c.token]}`)).size === 1;
     return new Set(m.map((i) => seat.tokens[i])).size === 1;
   }
 
@@ -195,6 +219,10 @@ export class LudoGame implements TableGame<Card> {
   stepAuto(): GameEvent[] {
     if (!this.autoDue || !this.turnId) return [];
     const m = this.movable();
+    if (this.twoDice && m.length > 0) {
+      const [c] = this.choices();
+      return this.move(this.turnId, c.token, c.die);
+    }
     return m.length === 0 ? this.pass() : this.move(this.turnId, m[0]);
   }
 
@@ -212,6 +240,7 @@ export class LudoGame implements TableGame<Card> {
   roll(id: string): GameEvent[] {
     this.assertTurn(id);
     if (this.rolled) throw new GameError('Move a goti first');
+    if (this.twoDice) return this.rollTwo(id);
     const roll = this.rand(6) + 1;
     this.dice = roll;
     this.rollSeq++;
@@ -222,13 +251,40 @@ export class LudoGame implements TableGame<Card> {
     return [ev({ type: 'roll', playerId: id, roll, sixes: this.sixes })];
   }
 
+  /** two dice: one roll of both; a third double in a row loses the turn */
+  private rollTwo(id: string): GameEvent[] {
+    const dice: [number, number] = [this.rand(6) + 1, this.rand(6) + 1];
+    this.pair = dice;
+    this.used = [false, false];
+    this.again = false;
+    this.dice = dice[0];
+    this.rollSeq++;
+    this.stepSeq++;
+    this.rolled = true;
+    this.sixes = dice[0] === dice[1] ? this.sixes + 1 : 0;
+    this.tallyOf(id).sixes += dice.filter((n) => n === 6).length;
+    return [ev({ type: 'roll', playerId: id, roll: dice[0], sixes: this.sixes, dice: [...dice] })];
+  }
+
+  /** two dice: the die a move uses; it may be left out when one die is left or both show the same number */
+  private pickDie(die: 0 | 1 | undefined): 0 | 1 {
+    if (die !== undefined) {
+      if ((die !== 0 && die !== 1) || this.used[die]) throw new GameError('Pick a die');
+      return die;
+    }
+    if (this.used[0]) return 1;
+    if (this.used[1] || this.pair![0] === this.pair![1]) return 0;
+    throw new GameError('Pick a die');
+  }
+
   /** move one goti by the roll: knocks opponents off an unsafe square (a joda only shares it), may finish the player and the game */
-  move(id: string, token: number): GameEvent[] {
+  move(id: string, token: number, die?: 0 | 1): GameEvent[] {
     this.assertTurn(id);
     if (!this.rolled || this.dice === null) throw new GameError('Roll the dice first');
     if (!Number.isInteger(token) || token < 0 || token >= LUDO_TOKENS) throw new GameError('Pick one of your gotis');
-    if (!this.movable().includes(token)) throw new GameError(`That goti can't move ${this.dice}`);
-    const roll = this.dice;
+    const by = this.twoDice ? this.pickDie(die) : null;
+    const roll = by === null ? this.dice : this.pair![by];
+    if (!(by === null ? this.movable() : this.movableBy(by)).includes(token)) throw new GameError(`That goti can't move ${roll}`);
     const seat = this.moverOf(id);
     const me = this.seatOf(id);
     const timed = this.mode === 'timed';
@@ -267,7 +323,13 @@ export class LudoGame implements TableGame<Card> {
       this.tallyOf(id).home++;
       if (timed) seat.score += LUDO_POINTS.home;
     }
-    const bonus = roll === 6 || captured.length > 0 || home;
+    // two dice: a 6 alone earns nothing, only a double does
+    const bonus = (by === null && roll === 6) || captured.length > 0 || home;
+    if (by !== null) {
+      this.dice = roll;
+      this.used[by] = true;
+      if (bonus) this.again = true;
+    }
     this.seq++;
     this.stepSeq++;
     this.lockIdle = 0;
@@ -283,13 +345,25 @@ export class LudoGame implements TableGame<Card> {
       home,
       bonus,
     };
-    const events: GameEvent[] = [ev({ type: 'move', playerId: id, owner: seat.playerId, token, from, to, roll, captured, home, bonus })];
+    const events: GameEvent[] = [ev({ type: 'move', playerId: id, owner: seat.playerId, token, from, to, roll, captured, home, bonus, ...(by === null ? {} : { die: by }) })];
     if (home && seat.home === this.goal && seat.place === null) events.push(...this.finish(seat));
     if (this.over) return events;
+    if (by !== null) {
+      // the other die is next, or skipped when it can't move anything
+      if (this.movable().length === 0) this.endRoll(id);
+      return events;
+    }
     // a bonus roll, unless this player has nothing left to move
     if (bonus && this.canAct(id)) this.rolled = false;
     else this.endTurn(id);
     return events;
+  }
+
+  /** two dice: both are done; one more roll after a double, a kill or a goti home, else the turn moves on */
+  private endRoll(id: string): void {
+    const double = this.pair![0] === this.pair![1];
+    if ((double || this.again) && this.sixes < 3 && this.canAct(id)) this.rolled = false;
+    else this.endTurn(id);
   }
 
   /** no goti could move, or a third 6: a 6 still earns another roll, otherwise the turn moves on */
@@ -302,14 +376,16 @@ export class LudoGame implements TableGame<Card> {
     // Master: gotis stuck only by the lock for long enough, so the table can't stall
     if (this.mode === 'master' && !threeSixes) {
       const seat = this.moverOf(id);
-      this.lockIdle = this.legal(seat, roll, true).length > 0 ? this.lockIdle + 1 : this.lockIdle;
+      const rolls = this.twoDice ? this.pair! : [roll];
+      this.lockIdle = rolls.some((n) => this.legal(seat, n, true).length > 0) ? this.lockIdle + 1 : this.lockIdle;
       if (this.lockIdle >= 3 * this.order.length && this.seats.some((s) => !s.unlocked)) {
         for (const s of this.seats) s.unlocked = true;
         this.lockIdle = 0;
         events.push(ev({ type: 'unlock' }));
       }
     }
-    if (roll === 6 && !threeSixes) this.rolled = false;
+    if (this.twoDice) this.endRoll(id);
+    else if (roll === 6 && !threeSixes) this.rolled = false;
     else this.endTurn(id);
     return events;
   }
@@ -495,6 +571,17 @@ export class LudoGame implements TableGame<Card> {
       teams: this.teams ? [[...this.teams[0]], [...this.teams[1]]] : null,
       kills: this.kills.map((k) => ({ ...k })),
       joda: this.joda,
+      ...(this.twoDice ? { two: this.twoView() } : {}),
+    };
+  }
+
+  /** both dice for the apps; empty before the first roll of a turn */
+  private twoView(): LudoTwoDice {
+    const on = this.dice !== null && this.pair !== null;
+    return {
+      dice: on ? [...this.pair!] : null,
+      used: on ? [...this.used] : [false, false],
+      movable: [this.movableBy(0), this.movableBy(1)],
     };
   }
 }

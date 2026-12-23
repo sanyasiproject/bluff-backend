@@ -1,7 +1,7 @@
 import { ordinal } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { GameEvent } from '../../tableTypes.js';
-import type { AnnounceKind, DartsMoveInput } from '../../types.js';
+import { EXTRA_NOTES, type AnnounceKind, type DartsMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { DartsGame, type DartsTally } from './game.js';
@@ -47,6 +47,7 @@ function describe(g: DartsGame, e: GameEvent, n: (id: string | null) => string):
     if (x.out && g.waiting?.includes(x.playerId)) return ['finish', `${n(x.playerId)} hit zero! The rest finish the round`];
     return null;
   }
+  if (x.type === 'again') return ['play', EXTRA_NOTES.rethrow(n(x.playerId))];
   if (x.type === 'bullOff') {
     if (x.round > 1) return ['round', `Still tied! ${names(x.ids, n)} throw again`];
     const prize = x.place === 1 ? 'closest to the bull wins' : `closest to the bull takes ${ordinal(x.place)}`;
@@ -62,14 +63,14 @@ export const dartsModule: GameModule<DartsGame> = {
   view: (g) => ({ kind: 'darts', darts: g.view() }),
   move(g, playerId, raw) {
     const m = parseDartsMove(raw);
-    return g.throw(playerId, m.x, m.y);
+    return g.throw(playerId, m.x, m.y, undefined, (raw as { standIn?: unknown }).standIn === true);
   },
   describe,
   // the finished turn (or bull-off dart) shows, then the next player steps up; bots throw here at a human pace
   auto(g) {
     const id = g.turnId;
     if (g.over || !id) return null;
-    if (g.turnDone) return { delayMs: g.turnPauseMs(), run: () => g.nextTurn() };
+    if (g.turnDone) return { delayMs: g.pauseLeftMs(), run: () => g.nextTurn() };
     if (!g.bots.has(id)) return null;
     return {
       delayMs: g.botPaceMs,
@@ -80,9 +81,17 @@ export const dartsModule: GameModule<DartsGame> = {
     };
   },
   clock: () => null,
-  botMove: (g, botId, level, rand) => decide(g, botId, level, rand),
-  turnKey: (g) => `${g.stepSeq}|${g.turnId}`,
+  // marked: a dart the turn timer threw can't be thrown again
+  botMove: (g, botId, level, rand) => ({ ...decide(g, botId, level, rand), standIn: true }),
+  turnKey: (g) => `${g.stepSeq}|${g.turnId}${g.longPause() ? '|long' : ''}`,
   inPlay: (g, id) => g.inPlay(id),
+  // the last dart once more, once a game
+  extra: {
+    kind: 'rethrow',
+    setBuyers: (g, seats) => g.setBuyers(seats),
+    offer: (g, id) => g.againOffer(id),
+    buy: (g, id) => g.throwAgain(id),
+  },
   tallies: (g, id) => ({ ...((g.stats.get(id)?.tallies as DartsTally | undefined) ?? {}) }),
   missionCounts: () => ({}),
 };

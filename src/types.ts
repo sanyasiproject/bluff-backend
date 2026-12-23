@@ -1466,6 +1466,10 @@ export interface ThrowEvent {
   from: string;
   to: string;
   index: number;
+  /** one of several sent together: it takes off this many ms later (older apps start them all at once) */
+  delay?: number;
+  /** all: thrown at everyone; back: an answer to a throw */
+  pack?: 'all' | 'back';
 }
 
 /** game:peeked (Bluff, shared seats): a partner peeked for our seat; the card goes to the seat's other people only */
@@ -1833,6 +1837,8 @@ export interface RoomView {
   config: GameConfig;
   /** coins each player pays when a game starts in this room now, on top of any stake; missing: free (cup matches, older servers) */
   fee?: number;
+  /** an extra I can buy in this game right now (missing: none, or an older server) */
+  extra?: ExtraOffer;
   players: PublicPlayer[];
   /** people in the room without a seat in the current game */
   watchers: WatcherView[];
@@ -2529,6 +2535,8 @@ export interface LifetimeStats {
   cupsWon?: number;
   /** cups won by named cup (older accounts: missing) */
   cupKinds?: Partial<Record<CupKind, number>>;
+  /** hard missions finished, a mark on the profile (missing: none) */
+  hardMissions?: number;
 }
 
 /** XP from each finished game: playing it, winning, catching a liar, and each bluff nobody caught; missions add bonusXp */
@@ -2657,8 +2665,31 @@ export const MISSIONS: readonly MissionDef[] = [
 /** missions in each day's set and in each week's set */
 export const MISSIONS_PER_SET = 4;
 
-/** the catalogue entry for a mission id, or null */
-export const missionOf = (id: string | null | undefined) => MISSIONS.find((m) => m.id === id) ?? null;
+/** the hard missions: one is on offer each week, the same for everyone. Bought with coins (CoinPrices.hardMission), HARD_MISSION_DAYS to finish it, XP only */
+export const HARD_MISSIONS: readonly MissionDef[] = [
+  { id: 'h-wins30', period: 'weekly', emoji: '🏆', title: 'Win 30 games', counter: 'wins', goal: 30, coins: 0, xp: 3_000, social: false },
+  { id: 'h-games80', period: 'weekly', emoji: '🔥', title: 'Finish 80 games', counter: 'games', goal: 80, coins: 0, xp: 3_000, social: false },
+  { id: 'h-friendwins12', period: 'weekly', emoji: '🥳', title: 'Win 12 games with a friend at the table', counter: 'friendWins', goal: 12, coins: 0, xp: 3_000, social: true },
+  { id: 'h-friends30', period: 'weekly', emoji: '👯', title: 'Finish 30 games with friends', counter: 'friendGames', goal: 30, coins: 0, xp: 3_000, social: true },
+];
+/** a bought hard mission runs this many days; the next one can be bought after that */
+export const HARD_MISSION_DAYS = 7;
+
+/** the catalogue entry for a mission id, or null (a hard one too) */
+export const missionOf = (id: string | null | undefined) => MISSIONS.find((m) => m.id === id) ?? HARD_MISSIONS.find((m) => m.id === id) ?? null;
+
+/** MissionsResponse.hard: the hard mission I bought, else the one on offer this week */
+export interface HardMissionView {
+  /** a HARD_MISSIONS id */
+  id: string;
+  /** coins to start it (0: switched off, only a running one shows) */
+  price: number;
+  /** bought: it ends then, and the next can be bought (ISO); null: not bought */
+  endsAt: string | null;
+  progress: number;
+  /** reached the goal; its XP was added right then */
+  done: boolean;
+}
 
 /** one of a player's current missions */
 export interface MissionView {
@@ -2678,7 +2709,12 @@ export interface MissionsResponse {
   /** when today's set and this week's set start again (ISO time) */
   dailyResetAt: string;
   weeklyResetAt: string;
+  /** missing: switched off, or an older server */
+  hard?: HardMissionView;
 }
+
+/** POST /api/me/missions/hard, body { price } as the app showed it: buys this week's hard mission; coins: what I have left */
+export type HardMissionResponse = MissionsResponse & { coins: number };
 
 /** a secret mission card: one per person per game, dealt at random when the game starts, revealed at game over */
 export interface SecretMissionDef {
@@ -4018,6 +4054,8 @@ export interface RoomMessage {
   at: number;
   /** a Quick Chat line (also shown as the usual bubble) */
   quick: boolean;
+  /** a big message ('big' shows it across the screen): newer apps give it no bubble */
+  big?: boolean;
 }
 
 // ─── Game Baithak: the game catalog and registry games ───────────────────────────────
@@ -4044,7 +4082,8 @@ export interface GameOptionSpec {
   id: string;
   label: string;
   hint?: string;
-  choices: { value: string | number | boolean; label: string; hint?: string }[];
+  /** extra: this choice costs each player that extra's price on top of the game's, and is open on its days only (extraOpen). Only for rooms: never in a cup, offline or as an admin's default */
+  choices: { value: string | number | boolean; label: string; hint?: string; extra?: ExtraKind }[];
   default: string | number | boolean;
   /** shown only while another option has this value */
   when?: { id: string; value: string | number | boolean };
@@ -4282,6 +4321,7 @@ export const GAME_CATALOG: readonly GameInfo[] = [
       ] },
       { id: 'time', label: 'Time', default: 5, when: { id: 'mode', value: 'timed' }, choices: [{ value: 5, label: '5 min' }, { value: 10, label: '10 min' }] },
       { id: 'joda', label: 'Joda', default: false, choices: [{ value: false, label: 'Off', hint: 'Two gotis on one square can still be cut' }, { value: true, label: 'On', hint: "Two of one colour on a square can't be cut" }] },
+      { id: 'twoDice', label: 'Dice', default: false, choices: [{ value: false, label: 'One die' }, { value: true, label: 'Two dice', hint: 'Roll two, move two. A double rolls again', extra: 'twoDice' }] },
     ] },
   { kind: 'sikka', name: 'Sikka Line', emoji: '🪙', tagline: 'Drop coins, line them up before anyone else', category: 'board', minPlayers: 2, maxPlayers: 8, teams: true, bots: true, isNew: true, colors: ['#ffb300', '#1565c0'],
     options: [
@@ -4668,8 +4708,18 @@ export interface LudoSeat {
   unlocked: boolean;
 }
 
-/** what a player does on their turn: roll, or move a goti by the roll */
-export type LudoMoveInput = { type: 'roll' } | { type: 'move'; token: number };
+/** what a player does on their turn: roll, or move a goti by the roll (two dice: die says by which one, 0 or 1) */
+export type LudoMoveInput = { type: 'roll' } | { type: 'move'; token: number; die?: 0 | 1 };
+
+/** Ludo with two dice (opts.twoDice): both are rolled together and each one moves a goti, the same one or another, in any order */
+export interface LudoTwoDice {
+  /** this roll's two numbers; null before the first roll of a turn */
+  dice: [number, number] | null;
+  /** which of them have moved a goti already */
+  used: [boolean, boolean];
+  /** gotis the player on turn may move by each die now (empty: not rolled, used, or none can) */
+  movable: [number[], number[]];
+}
 
 /** one goti move, for animation and the announcer; seq goes up by one each move */
 export interface LudoLastMove {
@@ -4714,6 +4764,8 @@ export interface LudoView {
   kills: { by: string; victim: string; at: number }[];
   /** the joda house rule is on (missing from older servers) */
   joda?: boolean;
+  /** two dice; missing with one die. dice then shows the one used last, movable the gotis either die can move, sixes the doubles in a row */
+  two?: LudoTwoDice;
 }
 
 /** Ludo stats counters kept per account in stats.perGame.ludo */
@@ -5801,6 +5853,8 @@ export interface BombView {
   lastBoom: { playerId: string; at: number; out: boolean } | null;
   /** after a BOOM: when the next round starts (server time) */
   nextAt: number | null;
+  /** the player who just went out can pay to come back until then (server time); everyone sees it (missing: nobody) */
+  comeback?: { playerId: string; until: number };
   /** finishing order (out first = last place) */
   places: Record<string, number>;
   /** server time when this view was made */
@@ -6269,8 +6323,70 @@ export function byPopularity<T extends { kind: GameKind }>(games: T[], popular: 
 
 // ---- coin prices: games, messages and cup entries (the coins leave the account and go to nobody; only cup entries go to that cup's winners) ----
 
+/**
+ * what else coins buy, each with a price of its own in CoinRules and CoinPrices (0, or missing from an older server: switched off, so its button isn't shown).
+ * sound: a sound button; big: words across every screen; throwAll: an emoji at everyone, for each person hit; throwBack: three of what just hit me fly back;
+ * comeback: Bomb Pass, back with one heart; rethrow: Darts, that dart again; radar: Sea Battle; twoDice: Ludo with two dice, each player on top of the game's price;
+ * hardMission: the week's hard mission
+ */
+export const EXTRA_KINDS = ['sound', 'big', 'throwAll', 'throwBack', 'comeback', 'rethrow', 'radar', 'twoDice', 'hardMission'] as const;
+export type ExtraKind = (typeof EXTRA_KINDS)[number];
+/** bought at the table while that game is on: once per player per game, only without a stake, not ranked and not in a cup */
+export const GAME_EXTRAS = ['comeback', 'rethrow', 'radar'] as const;
+export type GameExtra = (typeof GAME_EXTRAS)[number];
+
+/** the days in India (0: Sunday) an extra is open; not in it: every day */
+export const EXTRA_DAYS: Partial<Record<ExtraKind, readonly number[]>> = { twoDice: [5, 6, 0] };
+/** the extra is open today in India */
+export function extraOpen(kind: ExtraKind, now = Date.now()): boolean {
+  const days = EXTRA_DAYS[kind];
+  return !days || days.includes(new Date(now + 330 * 60_000).getUTCDay());
+}
+
+/** the sound buttons, by index in 'room:sound' and SoundEvent. Each phone makes them in code, so a new one goes at the end and needs its sound in both apps */
+export const SOUNDS = [
+  { id: 'dhol', emoji: '🥁', name: 'Dhol' },
+  { id: 'drumroll', emoji: '🎪', name: 'Drum roll' },
+  { id: 'trombone', emoji: '🎺', name: 'Sad trombone' },
+  { id: 'horn', emoji: '🚲', name: 'Cycle horn' },
+  { id: 'crickets', emoji: '🦗', name: 'Crickets' },
+] as const;
+export type SoundId = (typeof SOUNDS)[number]['id'];
+/** one sound at a time in a room: the next one waits this long (ms) */
+export const SOUND_GAP_MS = 3_000;
+/** a big message: its longest text, how long it stays on every screen, and how long the next one waits (ms) */
+export const BIG_MAX = 40;
+export const BIG_MS = 2_000;
+export const BIG_GAP_MS = 5_000;
+/** a throw at me can be answered this long (ms), with this many of the same emoji */
+export const THROW_BACK_MS = 10_000;
+export const THROW_BACK_COUNT = 3;
+
+/** 'sound': someone tapped a sound button; every phone with its sound on plays SOUNDS[index] */
+export interface SoundEvent {
+  /** member id */
+  from: string;
+  name: string;
+  index: number;
+}
+
+/** 'big': someone's own words across every screen for BIG_MS (they are in the chat list too) */
+export interface BigEvent {
+  /** member id */
+  from: string;
+  name: string;
+  text: string;
+}
+
+/** RoomView.extra: what I can buy in this game right now; its price is PublicSettings.coins[kind] */
+export interface ExtraOffer {
+  kind: GameExtra;
+  /** ms left to decide when this view was made; null: for as long as the offer is there */
+  ms: number | null;
+}
+
 /** the admin's coin prices (AppSettings.coins); missing parts are COIN_RULES' */
-export interface CoinRules {
+export interface CoinRules extends Record<ExtraKind, number> {
   /** every game is free for now; messages and cup entries keep their prices */
   allFree: boolean;
   /** coins each player pays for one game of the most played game */
@@ -6294,14 +6410,18 @@ export interface CoinRules {
 }
 
 /** the prices until an admin changes them */
-export const COIN_RULES: CoinRules = { allFree: false, top: 500, low: 50, share: 50, fixed: {}, emoji: 10, ready: 20, typed: 50, cupEntryMax: 10_000, guestsFree: false };
-/** the most an admin can set: a game, a message, a cup's entry */
-export const COIN_RULES_MAX = { game: 100_000, message: 10_000, cupEntry: 1_000_000 } as const;
+export const COIN_RULES: CoinRules = {
+  allFree: false, top: 500, low: 50, share: 50, fixed: {}, emoji: 10, ready: 20, typed: 50, cupEntryMax: 10_000, guestsFree: false,
+  // dear on purpose: people should think before they tap (an active day earns about 2,000 to 3,500)
+  sound: 300, big: 1_500, throwAll: 100, throwBack: 400, comeback: 1_000, rethrow: 500, radar: 1_000, twoDice: 1_500, hardMission: 10_000,
+};
+/** the most an admin can set: a game, a message, a cup's entry, an extra */
+export const COIN_RULES_MAX = { game: 100_000, message: 10_000, cupEntry: 1_000_000, extra: 1_000_000 } as const;
 /** a game stopped in its first seconds gives its price back */
 export const FEE_BACK_SEC = 60;
 
-/** what things cost now (PublicSettings.coins) */
-export interface CoinPrices {
+/** what things cost now (PublicSettings.coins); extras are missing from older servers */
+export interface CoinPrices extends Partial<Record<ExtraKind, number>> {
   /** coins each player pays when a game of this kind starts; games not in it are free */
   games: Partial<Record<GameKind, number>>;
   emoji: number;
@@ -6330,6 +6450,17 @@ export function gamePrices(rules: CoinRules, popular: readonly GameKind[], on: (
   return out;
 }
 
+/** coins an extra costs now; 0: not on sale (switched off, an older server, or one without accounts) */
+export const extraPrice = (p: CoinPrices | null | undefined, kind: ExtraKind): number => p?.[kind] ?? 0;
+
+/** the paid choices picked in these settings (Ludo with two dice) */
+export const paidChoices = (config: Pick<GameConfig, 'game' | 'opts'>): ExtraKind[] =>
+  gameInfo(config.game).options.flatMap((o) => o.choices.find((c) => c.value === gameOpt(config, o.id))?.extra ?? []);
+
+/** coins each player pays when a game with these settings starts: the game's price and its paid choices */
+export const startPrice = (p: CoinPrices | null | undefined, config: Pick<GameConfig, 'game' | 'opts'>): number =>
+  (p?.games[config.game ?? 'bluff'] ?? 0) + paidChoices(config).reduce((sum, k) => sum + extraPrice(p, k), 0);
+
 const coinsIn = (n: number) => n.toLocaleString('en-IN');
 /** what people read when something costs coins (room notes and refusals; the apps add the Hindi) */
 export const COIN_TEXT = {
@@ -6347,6 +6478,37 @@ export const COIN_TEXT = {
   price: (game: string, fee: number) => (fee > 0 ? `🪙 ${game} now costs ${coinsIn(fee)} coins each` : `🪙 ${game} is free now`),
   talk: (price: number) => `You need ${coinsIn(price)} coins to send this`,
   talkGuest: (price: number) => `Log in to send this: it costs ${coinsIn(price)} coins`,
+  // ---- extras ----
+  extraOff: 'This is switched off right now',
+  /** it costs more than their app showed: a new price, or more people to throw at */
+  extraUp: (price: number) => `This costs ${coinsIn(price)} coins now. Tap again if that's fine`,
+  extraShort: (price: number) => `You need ${coinsIn(price)} coins for this`,
+  extraGuest: (price: number) => `Log in to buy this: it costs ${coinsIn(price)} coins`,
+  extraFriendly: 'Not in cups, ranked games or games with a stake',
+  /** the moment to buy it has passed (nothing was paid), or passed while it was paid */
+  extraNotNow: "You can't buy this right now",
+  extraLate: 'Too late. Your coins came back',
+  extraBusy: 'One moment, your last tap is still being paid',
+  soundWait: 'Wait until the last sound is over',
+  bigWait: 'Wait a few seconds after the last big message',
+  bigFast: 'Big messages have to wait until this fast game is over',
+  throwNobody: "There's nobody to throw at",
+  throwBackLate: 'Too late to throw back',
+  twoDiceDays: 'Two dice are open from Friday to Sunday. Pick one die',
+  twoDiceUpdate: (names: string) => `${names} must update the app (reload it) to play with two dice`,
+  /** two dice are picked but no longer on sale */
+  twoDiceOff: 'Two dice are switched off right now. Pick one die',
+} as const;
+
+/** room notes about paid extras, so everyone sees who bought what (the apps add the Hindi) */
+export const EXTRA_NOTES = {
+  throwAll: (name: string, emoji: string) => `${name} threw ${emoji} at everyone`,
+  throwBack: (name: string, to: string, emoji: string) => `${name} threw ${THROW_BACK_COUNT} ${emoji} back at ${to}`,
+  comeback: (name: string) => `❤️ ${name} is back with one heart`,
+  rethrow: (name: string) => `🎯 ${name} throws that dart again`,
+  radar: (name: string) => `📡 ${name} bought a radar`,
+  /** Ludo with two dice */
+  twoLost: (name: string) => `${name} rolled three doubles in a row and loses the turn`,
 } as const;
 
 /** the ranked season every app can see: the one on now and the next one once an admin booked it */
@@ -6457,7 +6619,7 @@ export interface GameAnalytics {
 }
 
 /** why coins entered or left an account (coin_daily ledger) */
-export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift' | 'cup_prize' | 'cup_finish' | 'invite' | 'game_fee' | 'chat' | 'cup_entry' | 'cup_pot';
+export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift' | 'cup_prize' | 'cup_finish' | 'invite' | 'game_fee' | 'chat' | 'cup_entry' | 'cup_pot' | 'extras';
 
 /** one IST day of the coin ledger */
 export interface CoinDay {

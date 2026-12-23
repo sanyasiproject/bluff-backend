@@ -49,7 +49,7 @@ describe('the price list', () => {
     sw.popular = ['ludo', 'chess'];
     expect([sw.priceOf('ludo'), sw.prices().emoji, sw.publicView().coins]).toEqual([0, 0, undefined]);
     sw.paid = true;
-    expect(sw.publicView().coins).toEqual({ games: { ludo: 500, chess: 50 }, emoji: 10, ready: 20, typed: 50, cupEntryMax: 10_000, guestsFree: false });
+    expect(sw.publicView().coins).toEqual({ games: { ludo: 500, chess: 50 }, emoji: 10, ready: 20, typed: 50, cupEntryMax: 10_000, guestsFree: false, sound: 300, big: 1_500, throwAll: 100, throwBack: 400, comeback: 1_000, rethrow: 500, radar: 1_000, twoDice: 1_500, hardMission: 10_000 });
     sw.popular = ['chess', 'ludo'];
     expect([sw.priceOf('chess'), sw.priceOf('ludo'), sw.priceOf('carrom')]).toEqual([500, 50, 0]);
   });

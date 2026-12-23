@@ -12,6 +12,7 @@ import {
   DEFAULT_TABLE_THEME,
   GAME_CATALOG,
   type GamePage,
+  type HardMissionResponse,
   type LeagueResponse,
   type MissionsResponse,
   type PassClaimResponse,
@@ -147,6 +148,15 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
       const id = asPayload(req.body).id;
       if (typeof id !== 'string' || id.length > 40) throw new ApiError(400, "That isn't one of your missions");
       const body: MissionsResponse = await store.missions.swap(currentUser(res)._id, id);
+      res.json(body);
+    }),
+  );
+
+  // buys this week's hard mission at the price the app showed: 7 days to finish it, XP only
+  r.post(
+    '/missions/hard',
+    ah(async (req, res) => {
+      const body: HardMissionResponse = await store.missions.buyHard(currentUser(res)._id, asPayload(req.body).price);
       res.json(body);
     }),
   );

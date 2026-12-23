@@ -13,13 +13,13 @@ import { decidedText, nameOf, playerName } from './view.js';
 /** a seated player counts as here this long after their connection dropped (a locked phone) */
 export const CUP_SEEN_MS = 60_000;
 
-/** a pick's options as the game's catalog has them (the cup keeps them as text) */
+/** a pick's options as the game's catalog has them (the cup keeps them as text); one that costs coins is left out */
 export function typedOpts(pick: CupGamePick): Record<string, string | number | boolean> {
   const specs = GAME_CATALOG.find((g) => g.kind === pick.game)?.options ?? [];
   const out: Record<string, string | number | boolean> = {};
   for (const [id, v] of Object.entries(pick.opts ?? {})) {
     const choice = specs.find((o) => o.id === id)?.choices.find((c) => String(c.value) === v);
-    if (choice) out[id] = choice.value;
+    if (choice && !choice.extra) out[id] = choice.value;
   }
   return out;
 }

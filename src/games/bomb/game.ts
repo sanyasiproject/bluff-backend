@@ -1,13 +1,18 @@
 import { secureRandom, type RandomInt } from '../../cards.js';
 import { GameError } from '../../game.js';
 import type { BetResult, BombEvent, GameEvent, PlayerStats, TableGame } from '../../models.js';
-import { BOMB_BREAK_MS, BOMB_FAST_MS, BOMB_SHAKE_MS, gameOpt, MAX_SEATS, type BombView, type BotLevel, type Card, type GameConfig } from '../../types.js';
+import { BOMB_BREAK_MS, BOMB_FAST_MS, BOMB_SHAKE_MS, COIN_TEXT, gameOpt, MAX_SEATS, type BombView, type BotLevel, type Card, type GameConfig } from '../../types.js';
 import { makeTask, nextKind, seeded, type BombTaskFull } from './tasks.js';
 
 /** Bomb Pass's per-account counters (stats.perGame.bomb) */
 export type BombTally = { passes: number; booms: number; fastest: number };
 
 export const BOMB_COUNTDOWN_MS = 3_000;
+/** the break after a BOOM while the player who went out can pay to come back, and what's left of it once they decided */
+export const BOMB_COMEBACK_MS = 6_000;
+export const BOMB_BACK_MS = 2_000;
+/** the offer's end is shown this much early, so a slow phone is never late */
+export const BOMB_OFFER_EARLY_MS = 700;
 /** the hidden fuse (ms), by speed */
 export const BOMB_FUSE = { normal: [12_000, 30_000], fast: [8_000, 20_000] } as const;
 /** share of the fuse gone when the heat goes to 1, 2 and 3 */
@@ -70,6 +75,10 @@ export class BombGame implements TableGame<Card> {
   /** a bot holder's planned answer */
   botPlan: { at: number; right: boolean } | null = null;
   stepSeq = 0;
+  /** coming back with one heart: who can pay now, who did already, who is asked in this break (all missing in games saved before it) */
+  buyers?: ReadonlySet<string>;
+  backUsed?: Set<string>;
+  backFor?: string | null;
   private readonly tr: () => number;
 
   constructor(
@@ -131,7 +140,7 @@ export class BombGame implements TableGame<Card> {
   /** the next timed step: the start, a hotter fuse, a new task after a shake, a bot's answer, the BOOM, the next round */
   nextStep(): { at: number; run: () => GameEvent[] } | null {
     if (this.over) return null;
-    if (this.phase === 'countdown') return { at: this.startsAt, run: () => this.startRound(this.order[this.rand(this.order.length)], true) };
+    if (this.phase === 'countdown') return { at: this.startsAt, run: () => this.startRound(this.firstHolder(), true) };
     if (this.phase === 'boom') return this.nextAt === null ? null : { at: this.nextAt, run: () => this.startRound(this.holderAfterBoom(), false) };
     const steps: { at: number; run: () => GameEvent[] }[] = [{ at: this.roundAt + this.fuseMs, run: () => this.boom() }];
     const heatAt = (BOMB_HEAT_AT as readonly number[])[this.heat];
@@ -145,6 +154,12 @@ export class BombGame implements TableGame<Card> {
     return steps.reduce((a, b) => (b.at < a.at ? b : a));
   }
 
+  /** anyone still in: not someone who left in the countdown */
+  private firstHolder(): string {
+    const here = this.order.filter((p) => this.alive(p));
+    return here[this.rand(here.length)];
+  }
+
   private holderAfterBoom(): string {
     const last = this.lastBoom?.playerId ?? this.order[0];
     return this.nextAlive(last) ?? this.order.find((p) => this.alive(p))!;
@@ -156,6 +171,7 @@ export class BombGame implements TableGame<Card> {
     this.round++;
     this.heat = 0;
     this.nextAt = null;
+    this.backFor = null;
     this.roundAt = this.now();
     const [lo, hi] = BOMB_FUSE[this.speed];
     this.fuseMs = lo + this.rand(hi - lo + 1);
@@ -238,10 +254,36 @@ export class BombGame implements TableGame<Card> {
     this.botPlan = null;
     this.newTaskAt = null;
     this.heat = 0;
-    this.nextAt = now + BOMB_BREAK_MS;
+    const others = this.order.filter((p) => this.alive(p)).length;
+    this.backFor = out && others >= 2 && this.buyers?.has(id) && !this.bots.has(id) && !this.backUsed?.has(id) ? id : null;
+    this.nextAt = now + (this.backFor ? BOMB_COMEBACK_MS : BOMB_BREAK_MS);
     const events = [ev({ type: 'boom', playerId: id, out, place: out ? this.placeOf(id) : null })];
     if (this.order.filter((p) => this.alive(p)).length <= 1) return [...events, ...this.end()];
     return events;
+  }
+
+  /** ms this player still has to pay and come back; null when they can't */
+  comebackMs(id: string): number | null {
+    if (this.over || this.phase !== 'boom' || this.backFor !== id || this.nextAt === null) return null;
+    const left = this.nextAt - this.now();
+    return left > 0 ? Math.max(0, left - BOMB_OFFER_EARLY_MS) : null;
+  }
+
+  /** paid: back in the game with one heart, once a game */
+  comeBack(id: string): GameEvent[] {
+    if (this.comebackMs(id) === null) throw new GameError(COIN_TEXT.extraLate);
+    this.hearts.set(id, 1);
+    this.outOrder.splice(this.outOrder.indexOf(id), 1);
+    (this.backUsed ??= new Set()).add(id);
+    this.endOffer();
+    return [ev({ type: 'back', playerId: id })];
+  }
+
+  /** decided or gone: the others don't wait for the rest of the long break */
+  private endOffer(): void {
+    this.backFor = null;
+    this.nextAt = Math.min(this.nextAt!, this.now() + BOMB_BACK_MS);
+    this.stepSeq++;
   }
 
   private end(): GameEvent[] {
@@ -251,6 +293,7 @@ export class BombGame implements TableGame<Card> {
     this.task = null;
     this.botPlan = null;
     this.nextAt = null;
+    this.backFor = null;
     this.stepSeq++;
     this.places = [...this.order.filter((p) => this.alive(p)), ...[...this.outOrder].reverse()].filter((p) => !this.isOut(p));
     return [{ kind: 'gameOver', loserId: null }];
@@ -262,6 +305,7 @@ export class BombGame implements TableGame<Card> {
       // already out: their place stands, they just stop watching
       this.gone.add(id);
       this.stepSeq++;
+      if (this.backFor === id) this.endOffer();
       return [];
     }
     if (this.over || !this.alive(id)) return [];
@@ -274,6 +318,7 @@ export class BombGame implements TableGame<Card> {
     if (this.over || !this.order.includes(id) || this.kicked.has(id)) return [];
     const wasAlive = this.alive(id);
     this.kicked.add(id);
+    if (this.backFor === id) this.endOffer();
     return wasAlive ? this.drop(id, true) : [];
   }
 
@@ -342,6 +387,7 @@ export class BombGame implements TableGame<Card> {
       lastPass: this.lastPass ? { ...this.lastPass } : null,
       lastBoom: this.lastBoom ? { ...this.lastBoom } : null,
       nextAt: this.nextAt,
+      ...(this.backFor && this.nextAt !== null ? { comeback: { playerId: this.backFor, until: this.nextAt - BOMB_OFFER_EARLY_MS } } : {}),
       places,
       now: this.now(),
     };

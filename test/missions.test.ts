@@ -5,9 +5,10 @@ import { istDay, istWeek, nextIstDay, nextIstWeek } from '../src/days.js';
 import type { MissionDoc, UserDoc } from '../src/db/documents.js';
 import type { GameRecord, GameRecordPlayer } from '../src/models.js';
 import { createBluffServer } from '../src/server.js';
-import { dealMissions, freshMissions } from '../src/services/missions.js';
+import { dealMissions, freshMissions, hardOffer } from '../src/services/missions.js';
 import { createStore, type Store } from '../src/services/store.js';
 import {
+  COIN_RULES,
   levelOf,
   MISSIONS,
   MISSIONS_PER_SET,
@@ -152,6 +153,7 @@ describe.skipIf(!MONGO)('missions (MongoDB)', () => {
       rerollLeft: true,
       dailyResetAt: '2026-11-19T18:30:00.000Z',
       weeklyResetAt: '2026-11-22T18:30:00.000Z',
+      hard: { id: hardOffer(THU).id, price: COIN_RULES.hardMission, endsAt: null, progress: 0, done: false },
     });
     // later that day: the same set, and nothing written
     const rev = (await doc(a.oid)).missions!.rev;

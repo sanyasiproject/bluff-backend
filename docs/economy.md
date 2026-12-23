@@ -32,6 +32,7 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 | `bet` (out) | `GameRecorder.settleBets` | a lost bet; lost to a bot it is gone |
 | `game_fee` | `GameFees.take` (at Start, beside any stake), back via `GameFees.settle` | the game's price from every person with an account, bots and cup matches free: the most played half of the games cost coins, 500 for the first down to 50 for the last, about 200 on average (`COIN_RULES`, `gamePrices`: the 30-day play order, worked out again every 15 minutes; an admin can change all of it, set one game's price, or make every game free). Nobody gets these coins. Back in full (`game_fee`, in) to everyone when the game ends in its first minute (`FEE_BACK_SEC`) because it was stopped or someone walked out, and always after a server error, an admin's stop or a chess game called off before both sides moved; to a removed player at once (`GameFees.giveBack`, their app hears `coins:back`). Otherwise it is spent, also when an idle table is cleaned up later (added 2026-12-23) |
 | `chat` | `UserService.payTalk` (before a message goes out) | an emoji 10 (also on the pile and thrown), a ready message 20, an own typed one 50; private messages are free. Nobody gets these coins (added 2026-12-23) |
+| `extras` | `UserService.payTalk` with `extras` (before it happens), `MissionService.buyHard` | sounds, big messages, throws, second chances in a game and the hard mission: see Extras below. Nobody gets these coins. Back in full (`extras`, in) when it was paid but came too late (added 2026-12-23) |
 | `cup_entry` | `CupStore.payEntry` (joining or making a cup whose host asks an entry) | the host's choice, 10 to 10,000 (admin's maximum), or free. Held for the cup: all of it goes to the winners (`cup_pot`), or back (`cup_entry`, in) when they leave before it starts, are taken out, or it ends without a champion (added 2026-12-23) |
 | `shop` | `ShopService.buy` | rentals 300–6,000 (looks 1,000–5,000 a week, XP boosts 500–6,000, Coin Magnet 2,000 a week, Rank Shield 300) |
 | `gift` (out) | `UserService.giftCoins` | the same coins the friend gets |
@@ -39,12 +40,35 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 
 Not coins: level-ups, ranked points, league, rivals and chess ratings pay none. Stopped games move nothing, except a staked game a player ended before anyone finished 1st: every player's held stake is lost.
 Balances never go below zero (a bet takes what is left; a stake is held in full at Start or the start is refused).
-While a staked game runs its players can't buy in the shop or gift coins (`Finish your staked game first`).
+While a staked game runs its players can't buy in the shop, buy a hard mission or gift coins (`Finish your staked game first`).
+
+## Extras (added 2026-12-23)
+
+The admin sets each price (`CoinRules`, 0 to 1,000,000). **0 switches it off**: its button goes away in every app and the server refuses it.
+"Every game is free" doesn't touch these prices. They are dear on purpose, so people think before they tap.
+
+| Extra | Price | What it buys | Ledger |
+|---|---|---|---|
+| `sound` | 300 | one of 5 sounds, everyone in the room hears it | `extras` |
+| `big` | 1,500 | my own words across every screen for 2 seconds | `extras` |
+| `throwAll` | 100 for each person hit | one emoji at everyone at the table | `extras` |
+| `throwBack` | 400 | three of the same emoji back at who threw at me, within 10 seconds | `extras` |
+| `comeback` | 1,000 | Bomb Pass: back with one heart, once a game | `extras` |
+| `rethrow` | 500 | Darts: that dart again, once a game | `extras` |
+| `radar` | 1,000 | Sea Battle: a radar, once a game | `extras` |
+| `twoDice` | 1,500 for each player | Ludo with two dice, Friday to Sunday in India | `game_fee` |
+| `hardMission` | 10,000 | one extra hard mission a week, 3,000 XP and no coins | `extras` |
+
+- Two dice are part of the game's own price: taken at Start with it, and given back by the same rules.
+- What is never sold where: `comeback`, `rethrow`, `radar` and big messages are refused at staked, ranked and cup tables, big messages also over a rated chess game. Two dice can't be picked in a cup, offline, in a saved preset or as an admin's default.
+- Only people with an account can buy; bots never do. A server without accounts sells nothing.
+- Coins are only spent here, never won back.
+- Coins already lost in a running game's bets buy neither extras nor messages, also after leaving that game: the winner gets them when it ends.
 
 ## Transfers and new money
 
 `stake`/`win`, `bet`, `gift` and `cup_entry`/`cup_pot` move coins between people and roughly cancel. New money is `start`, `login`,
-`spin`, `daily_games`, `missions`, `pass`, `cup_prize`, `cup_finish`, `invite`, and wins against bots. Steady sinks: game prices and messages (since 2026-12-23), the shop,
+`spin`, `daily_games`, `missions`, `pass`, `cup_prize`, `cup_finish`, `invite`, and wins against bots. Steady sinks: game prices, messages and extras (since 2026-12-23), the shop,
 and stakes and bets lost to bots.
 
 ## Findings (from the amounts above, no live data)

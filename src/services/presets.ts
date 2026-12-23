@@ -1,7 +1,7 @@
 import { ObjectId } from 'mongodb';
 import type { Collections, PresetDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
-import { GAME_CATALOG, PRESETS_PER_GAME, type GameConfig, type GameKind, type RoomPreset } from '../types.js';
+import { gameInfo, GAME_CATALOG, PRESETS_PER_GAME, type GameConfig, type GameKind, type RoomPreset } from '../types.js';
 
 export interface PresetInput {
   name: string;
@@ -9,7 +9,15 @@ export interface PresetInput {
   bots: number;
 }
 
-const toPreset = (d: PresetDoc): RoomPreset => ({ id: d._id.toHexString(), name: d.name, game: d.game, config: d.config, bots: d.bots, updatedAt: d.updatedAt.toISOString() });
+/** the same settings without choices that cost coins (Ludo's two dice): those go back to their setting's default */
+function freeConfig(config: GameConfig): GameConfig {
+  if (!config.opts) return config;
+  const specs = gameInfo(config.game).options;
+  const free = Object.entries(config.opts).filter(([id, v]) => !specs.find((o) => o.id === id)?.choices.find((c) => c.value === v)?.extra);
+  return { ...config, opts: Object.fromEntries(free) };
+}
+
+const toPreset = (d: PresetDoc): RoomPreset => ({ id: d._id.toHexString(), name: d.name, game: d.game, config: freeConfig(d.config), bots: d.bots, updatedAt: d.updatedAt.toISOString() });
 
 /** saved lobby settings per account: PRESETS_PER_GAME per game, saving an existing name replaces it */
 export class PresetService {
@@ -28,7 +36,7 @@ export class PresetService {
   async save(userId: ObjectId, input: PresetInput, now = new Date()): Promise<RoomPreset> {
     const game = input.config.game;
     const key = input.name.toLowerCase();
-    const set = { name: input.name, config: input.config, bots: input.bots, updatedAt: now };
+    const set = { name: input.name, config: freeConfig(input.config), bots: input.bots, updatedAt: now };
     const replaced = await this.cols.presets.findOneAndUpdate({ userId, game, key }, { $set: set }, { returnDocument: 'after' });
     if (replaced) return toPreset(replaced);
     if ((await this.cols.presets.countDocuments({ userId, game })) >= PRESETS_PER_GAME) {

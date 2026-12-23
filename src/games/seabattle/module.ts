@@ -1,7 +1,7 @@
 import { ordinal } from '../../cards.js';
 import { GameError } from '../../game.js';
 import type { GameEvent } from '../../models.js';
-import type { AnnounceKind, SeaMoveInput, SeaShip } from '../../types.js';
+import { EXTRA_NOTES, type AnnounceKind, type SeaMoveInput, type SeaShip } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { SEA_BIG_TABLE, SEA_BOT_READY_MS, SeaGame, type SeaTally } from './game.js';
@@ -62,6 +62,7 @@ function describe(g: SeaGame, e: GameEvent, n: (id: string | null) => string): [
   if (e.kind !== 'seabattle') return null;
   const x = e.ev;
   if (x.type === 'battle') return ['round', 'Fleets ready. Open fire! 🚢'];
+  if (x.type === 'bought') return ['play', EXTRA_NOTES.radar(n(x.playerId))];
   if (x.type === 'out') return ['play', `${n(x.playerId)}'s fleet is sunk 🌊${x.place > 1 ? ` (${ordinal(x.place)})` : ''}`];
   if (x.type === 'shot' && x.sunk.length > 0) return ['play', `${n(x.by)} sank ${n(x.target)}'s ${x.sunk.join(' and ')}-ship! 💥`];
   return null;
@@ -95,6 +96,13 @@ export const seabattleModule: GameModule<SeaGame> = {
   botMove: (g, botId, level, rand) => decide(g.view(botId, true), botId, level, rand),
   turnKey: (g) => `${g.stepSeq}|${g.turnId}`,
   inPlay: (g, id) => g.inPlay(id),
+  // a radar on your own turn: nothing to wait for, the turn's own clock is the limit
+  extra: {
+    kind: 'radar',
+    setBuyers: () => {},
+    offer: (g, id) => (g.canBuyRadar(id) ? { ms: null } : null),
+    buy: (g, id) => g.buyRadar(id),
+  },
   tallies: (g, id) => ({ ...((g.stats.get(id)?.tallies as SeaTally | undefined) ?? {}) }),
   missionCounts: () => ({}),
 };

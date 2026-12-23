@@ -256,7 +256,8 @@ export function cupSettingsProblems(s: CupSettings, sides: number | null, gameAl
       for (const [id, v] of Object.entries(pick.opts ?? {})) {
         const spec = info.options.find((o) => o.id === id);
         if (!spec) out.push(`Pick ${info.name}'s settings from the list`);
-        else if (!spec.choices.some((c) => String(c.value) === v)) out.push(`Pick a ${spec.label.toLowerCase()} for ${info.name} from the list`);
+        // a choice that costs coins (Ludo's two dice) is for rooms only: refused like one that isn't there
+        else if (!spec.choices.some((c) => !c.extra && String(c.value) === v)) out.push(`Pick a ${spec.label.toLowerCase()} for ${info.name} from the list`);
       }
     }
     if (!known) out.push('Pick games from the list');

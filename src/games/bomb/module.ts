@@ -1,7 +1,7 @@
 import { ordinal } from '../../cards.js';
 import { GameError } from '../../game.js';
 import type { GameEvent } from '../../models.js';
-import type { AnnounceKind, BombMoveInput } from '../../types.js';
+import { EXTRA_NOTES, type AnnounceKind, type BombMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { BombGame, type BombTally } from './game.js';
 
@@ -25,6 +25,7 @@ function describe(g: BombGame, e: GameEvent, n: (id: string | null) => string): 
   // only the big moments: no line per pass or task
   if (x.type === 'go') return ['round', 'The fuse is lit! 💣'];
   if (x.type === 'boom') return ['play', x.out ? `BOOM! ${n(x.playerId)} is out 💥${x.place && x.place > 1 ? ` (${ordinal(x.place)})` : ''}` : `BOOM! ${n(x.playerId)} loses a heart 💥`];
+  if (x.type === 'back') return ['play', EXTRA_NOTES.comeback(n(x.playerId))];
   return null;
 }
 
@@ -48,6 +49,17 @@ export const bombModule: GameModule<BombGame> = {
   turnKey: (g) => `${g.stepSeq}`,
   inPlay: (g, id) => g.inPlay(id),
   moveRate: 60,
+  extra: {
+    kind: 'comeback',
+    setBuyers(g, seats) {
+      g.buyers = new Set(seats);
+    },
+    offer(g, id) {
+      const ms = g.comebackMs(id);
+      return ms === null ? null : { ms };
+    },
+    buy: (g, id) => g.comeBack(id),
+  },
   tallies: (g, id) => ({ ...((g.stats.get(id)?.tallies as BombTally | undefined) ?? {}) }),
   missionCounts: () => ({}),
 };

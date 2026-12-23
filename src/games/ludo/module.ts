@@ -1,7 +1,7 @@
 import { ordinal } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { GameEvent } from '../../tableTypes.js';
-import { LUDO_TOKENS, type AnnounceKind, type LudoMoveInput } from '../../types.js';
+import { EXTRA_NOTES, LUDO_TOKENS, type AnnounceKind, type LudoMoveInput } from '../../types.js';
 import type { GameModule } from '../module.js';
 import { decide } from './brain.js';
 import { LudoGame, type LudoTally } from './game.js';
@@ -9,12 +9,16 @@ import { LudoGame, type LudoTally } from './game.js';
 /** pause before each automatic step (ms at speed 1): the dice is seen first */
 const PACE = { pass: 900, threeSixes: 1100, move: 700 } as const;
 
-/** a game:move payload's Ludo part: { type: 'roll' } or { type: 'move', token: 0..3 } */
-export function parseLudoMove(raw: unknown): LudoMoveInput {
+/** a game:move payload's Ludo part: { type: 'roll' } or { type: 'move', token: 0..3 }; two: with two dice, die: 0 | 1 too */
+export function parseLudoMove(raw: unknown, two = false): LudoMoveInput {
   const p = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   if (p.type === 'roll') return { type: 'roll' };
   if (p.type === 'move') {
     if (!Number.isInteger(p.token) || (p.token as number) < 0 || (p.token as number) >= LUDO_TOKENS) throw new GameError('Pick one of your gotis');
+    if (two && p.die !== undefined) {
+      if (p.die !== 0 && p.die !== 1) throw new GameError('Pick a die');
+      return { type: 'move', token: p.token as number, die: p.die };
+    }
     return { type: 'move', token: p.token as number };
   }
   throw new GameError('Invalid move');
@@ -57,6 +61,7 @@ function describe(g: LudoGame, e: GameEvent, n: (id: string | null) => string): 
       return null;
     }
     case 'pass':
+      if (g.twoDice && x.threeSixes) return ['pass', EXTRA_NOTES.twoLost(n(x.playerId))];
       return x.threeSixes ? ['pass', `Three 6s for ${n(x.playerId)}, turn lost 😵`] : null;
     case 'unlock':
       return ['round', 'Nobody could move, so the gates open: every goti may go home now 🔓'];
@@ -70,8 +75,8 @@ export const ludoModule: GameModule<LudoGame> = {
   create: (order, config, rand) => new LudoGame(order, config, rand),
   view: (g) => ({ kind: 'ludo', ludo: g.view() }),
   move(g, playerId, raw) {
-    const m = parseLudoMove(raw);
-    return m.type === 'roll' ? g.roll(playerId) : g.move(playerId, m.token);
+    const m = parseLudoMove(raw, g.twoDice);
+    return m.type === 'roll' ? g.roll(playerId) : g.move(playerId, m.token, m.die);
   },
   describe,
   auto(g) {

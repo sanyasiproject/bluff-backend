@@ -7,6 +7,7 @@ import {
   COIN_RULES,
   COIN_RULES_MAX,
   CUPS,
+  EXTRA_KINDS,
   GAME_CATALOG,
   gamePrices,
   type AppBanner,
@@ -14,6 +15,7 @@ import {
   type AppMaintenance,
   type CoinPrices,
   type CoinRules,
+  type ExtraKind,
   type GameConfig,
   type GameKind,
   type GameSwitch,
@@ -80,7 +82,8 @@ export class Switches {
     if (this.priced?.state !== this.state || this.priced.popular !== this.popular) {
       const r = this.coinRules();
       const games = gamePrices(r, this.popular, (k) => this.enabled(k));
-      this.priced = { state: this.state, popular: this.popular, prices: { games, emoji: r.emoji, ready: r.ready, typed: r.typed, cupEntryMax: r.cupEntryMax, guestsFree: r.guestsFree } };
+      const extras = Object.fromEntries(EXTRA_KINDS.map((k) => [k, r[k]])) as Record<ExtraKind, number>;
+      this.priced = { state: this.state, popular: this.popular, prices: { games, emoji: r.emoji, ready: r.ready, typed: r.typed, cupEntryMax: r.cupEntryMax, guestsFree: r.guestsFree, ...extras } };
     }
     return this.priced.prices;
   }
@@ -200,7 +203,20 @@ export class Switches {
 }
 
 /** the coin rules besides the games' own prices, in the order changes are listed */
-const COIN_KEYS = ['allFree', 'top', 'low', 'share', 'emoji', 'ready', 'typed', 'cupEntryMax', 'guestsFree'] as const;
+const COIN_KEYS = ['allFree', 'top', 'low', 'share', 'emoji', 'ready', 'typed', ...EXTRA_KINDS, 'cupEntryMax', 'guestsFree'] as const;
+
+/** an extra's name when its price is refused */
+const EXTRA_NAMES: Record<ExtraKind, string> = {
+  sound: 'The sound button price',
+  big: 'The big message price',
+  throwAll: 'The price to throw at everyone',
+  throwBack: 'The price to throw 3 back',
+  comeback: 'The Bomb Pass come back price',
+  rethrow: 'The Darts throw again price',
+  radar: 'The Sea Battle radar price',
+  twoDice: 'The two dice price',
+  hardMission: 'The hard mission price',
+};
 
 /** a whole number of coins (or percent) from min to max */
 const whole = (v: unknown, what: string, min: number, max: number): number => {
@@ -221,6 +237,7 @@ function parseCoinRules(v: unknown): NonNullable<SettingsPatch['coins']> {
     else if (f === 'emoji') out.emoji = whole(raw, 'The emoji price', 0, COIN_RULES_MAX.message);
     else if (f === 'ready') out.ready = whole(raw, 'The ready message price', 0, COIN_RULES_MAX.message);
     else if (f === 'typed') out.typed = whole(raw, 'The own message price', 0, COIN_RULES_MAX.message);
+    else if ((EXTRA_KINDS as readonly string[]).includes(f)) out[f as ExtraKind] = whole(raw, EXTRA_NAMES[f as ExtraKind], 0, COIN_RULES_MAX.extra);
     else if (f === 'cupEntryMax') {
       out.cupEntryMax = whole(raw, 'The highest cup entry', 0, COIN_RULES_MAX.cupEntry);
       if (out.cupEntryMax > 0 && out.cupEntryMax < CUPS.entryMin) throw new GameError(`The highest cup entry must be 0 (off) or at least ${CUPS.entryMin}`);
@@ -264,7 +281,10 @@ export function parseDefaults(kind: GameKind, v: unknown): GameConfig['opts'] {
   for (const [id, value] of Object.entries(v)) {
     const spec = specs.find((o) => o.id === id);
     if (!spec) throw new GameError(`${kind} has no setting "${id}"`);
-    if (!spec.choices.some((c) => c.value === value)) throw new GameError(`${kind}: "${String(value)}" is not a choice for ${id}`);
+    const choice = spec.choices.find((c) => c.value === value);
+    if (!choice) throw new GameError(`${kind}: "${String(value)}" is not a choice for ${id}`);
+    // nobody pays for a choice they didn't make themselves
+    if (choice.extra) throw new GameError(`${kind}: "${choice.label}" costs coins, so it can't be what every room starts with`);
     out[id] = value as string | number | boolean;
   }
   return out;

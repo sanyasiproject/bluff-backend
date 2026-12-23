@@ -64,7 +64,12 @@ import {
   type CupMatchLink,
   COIN_TEXT,
   FEE_BACK_SEC,
+  paidChoices,
+  THROW_BACK_MS,
 } from './types.js';
+
+/** a throw back may arrive this much later than the app's own countdown (a slow phone) */
+const THROW_BACK_GRACE_MS = 1_500;
 
 /** why a stake is too high for the bots at the table, for players to read */
 export function botStakeText(config: GameConfig): string {
@@ -184,6 +189,11 @@ export class Room {
   creatorIp = '';
   private announceSeq = 0;
   private lastChat = new Map<string, number>();
+  /** when the last paid sound and big message went out, so they never pile up (missing: none yet) */
+  soundAt?: number;
+  bigAt?: number;
+  /** the last emoji that hit each member, for throwing back (missing: none yet) */
+  private hits?: Map<string, { from: string; index: number; at: number }>;
   /** by account, kept after leaving, so leaving and joining again doesn't skip the wait */
   /** members who turned live voice on; they count only while isLive says so */
   private live = new Set<string>();
@@ -318,7 +328,7 @@ export class Room {
   /** what the table calls a seat: a shared seat's side ("Asha & Ravi", only those still in it), else the member's own name */
   nameOf(id: string | null): string {
     if (id && this.seatTeams.has(id)) return this.sideName(id);
-    return this.members.find((m) => m.id === id)?.name ?? 'Someone';
+    return (this.members.find((m) => m.id === id) ?? this.departed.get(id ?? ''))?.name ?? 'Someone';
   }
 
   private sideName(seat: string): string {
@@ -429,6 +439,7 @@ export class Room {
     }
     this.members = this.members.filter((m) => m.id !== id);
     this.lastChat.delete(id);
+    this.hits?.delete(id);
     this.forgetSwaps(id);
     if (this.phase === 'lobby') this.fillSeats();
     if (this.hostId === id) {
@@ -573,12 +584,13 @@ export class Room {
       this.departed.set(targetId, target);
       // a shared seat plays on with the rest; the removed person pays nothing and wins nothing
       if (this.playsOnWithout(targetId)) this.seatLeft.set(targetId, true);
-      // already finished: like leaving, they keep their place and what it wins
-      else if (this.phase === 'playing' && this.table.placeOf(seat) !== null) events = this.table.leave(seat);
+      // already finished: like leaving, they keep their place and what it wins; already given up: they stay a loser
+      else if (this.phase === 'playing' && (this.table.placeOf(seat) !== null || this.table.forfeited.has(seat))) events = this.table.leave(seat);
       else if (this.phase === 'playing') events = this.table.removePlayer(seat);
     }
     this.members = this.members.filter((m) => m.id !== targetId);
     this.lastChat.delete(targetId);
+    this.hits?.delete(targetId);
     this.forgetSwaps(targetId);
     if (this.phase === 'lobby') this.fillSeats();
     return { kicked: target, events };
@@ -717,6 +729,8 @@ export class Room {
       this.config.ranked !== before.ranked ||
       this.config.kismat !== before.kismat ||
       this.config.seedhi !== before.seedhi ||
+      // a paid choice (Ludo's two dice) changes what everyone pays
+      paidChoices(this.config).join() !== paidChoices(before).join() ||
       this.pairsOn !== this.pairsOnFor(before);
     const readyAgain = changed && this.resetReady();
     return { stakeLowered, readyAgain };
@@ -974,6 +988,11 @@ export class Room {
       const old = this.players().filter((m) => !m.bot && !m.games.includes(this.config.game));
       if (old.length > 0) throw new GameError(`${old.map((m) => m.name).join(', ')} must update the app (reload it) to play ${info.name}`);
     }
+    // two dice need an app that can roll them
+    if (paidChoices(this.config).includes('twoDice')) {
+      const old = this.players().filter((m) => !m.bot && !m.hasExtras);
+      if (old.length > 0) throw new GameError(COIN_TEXT.twoDiceUpdate(old.map((m) => m.name).join(', ')));
+    }
     // older apps can't show a shared seat
     if (sides?.some((ids) => ids.length > 1)) {
       const old = this.players().filter((m) => !m.bot && !m.hasPairs);
@@ -1050,14 +1069,34 @@ export class Room {
   private betRoom(member: Member): number {
     const g = this.game;
     if (!g || member.coins === null) return 0;
-    const net = g.bets.reduce((sum, b) => sum + (b.to === member.id ? b.amount : 0) - (b.from === member.id ? b.amount : 0), 0);
+    const net = this.countedBets().reduce((sum, b) => sum + (b.to === member.id ? b.amount : 0) - (b.from === member.id ? b.amount : 0), 0);
     return Math.max(0, member.coins - g.config.stake + net);
   }
 
   /** false when these coins are already lost in this game's bets: the winner gets them once it's saved, so they can't be spent before */
   canSpend(member: Member, coins: number): boolean {
     const g = this.game;
-    return !g?.config.bets || this.coinResults !== null || !g.order.includes(member.id) || coins <= this.betRoom(member);
+    if (!g?.config.bets || this.coinResults !== null || !g.order.includes(member.id)) return true;
+    // bets are paid in the order they were made: coins won back later can't cover an earlier loss
+    let left = (member.coins ?? 0) - g.config.stake;
+    let least = left;
+    for (const b of this.countedBets()) {
+      left += (b.to === member.id ? b.amount : 0) - (b.from === member.id ? b.amount : 0);
+      least = Math.min(least, left);
+    }
+    return coins <= least;
+  }
+
+  /** coins an account lost in this game's bets before it left: the winners get them when it ends */
+  owedBy(userId: string): number {
+    if (this.phase !== 'playing') return 0;
+    return this.countedBets().reduce((sum, b) => sum + (this.departed.get(b.from)?.userId === userId ? b.amount : 0), 0);
+  }
+
+  /** this game's bets that will be paid: one with a removed player doesn't count */
+  private countedBets() {
+    const g = this.game;
+    return g ? g.bets.filter((b) => !g.kicked.has(b.from) && !g.kicked.has(b.to)) : [];
   }
 
   /** heldStakes: stakes already taken from each account (escrow), by user id; fees: the game's price they paid, the same way */
@@ -1353,10 +1392,10 @@ export class Room {
 
   /** on 'pile': an emoji dropped on the last play, only while a game is on */
   /** a line for the room's chat list; the oldest drop off past ROOM_CHAT_MAX. tapped: the speed limit was checked when they tapped Send */
-  addMessage(by: string, text: string, quick: boolean, tapped = quick): RoomMessage {
+  addMessage(by: string, text: string, quick: boolean, tapped = quick, big = false): RoomMessage {
     const m = this.member(by);
     if (!tapped) this.tapChat(by);
-    const msg: RoomMessage = { id: ++this.messageSeq, from: m.id, name: m.name, username: m.username, text, at: Date.now(), quick };
+    const msg: RoomMessage = { id: ++this.messageSeq, from: m.id, name: m.name, username: m.username, text, at: Date.now(), quick, ...(big && { big }) };
     this.messages.push(msg);
     if (this.messages.length > ROOM_CHAT_MAX) this.messages.splice(0, this.messages.length - ROOM_CHAT_MAX);
     return msg;
@@ -1383,6 +1422,28 @@ export class Room {
     if (!this.members.some((m) => m.id === to)) throw new GameError('That player has left');
     this.tapChat(by);
     return { from: by, to, index };
+  }
+
+  /** everyone an emoji thrown at the whole table hits: each person and bot with a seat, but not the thrower (nor someone who came in after the game) */
+  tableMates(by: string): Member[] {
+    return this.members.filter((m) => m.id !== by && this.seatedNow(m));
+  }
+
+  /** remembers a throw that went out, so the one it hit can throw back */
+  noteHit(t: ThrowEvent): void {
+    (this.hits ??= new Map()).set(t.to, { from: t.from, index: t.index, at: Date.now() });
+  }
+
+  /** the throw this member can still answer: not too long ago, and the thrower is still here */
+  hitOn(id: string): { from: Member; index: number; at: number } | null {
+    const hit = this.hits?.get(id);
+    const from = hit && this.members.find((m) => m.id === hit.from);
+    return hit && from && Date.now() - hit.at <= THROW_BACK_MS + THROW_BACK_GRACE_MS ? { from, index: hit.index, at: hit.at } : null;
+  }
+
+  /** answered: one throw can't be thrown back twice (a newer one, by when it hit, still can) */
+  forgetHit(id: string, at: number): void {
+    if (this.hits?.get(id)?.at === at) this.hits.delete(id);
   }
 
   /** seated right now: in the game's order once it's on, otherwise not watching */
@@ -2131,8 +2192,30 @@ export class RoomManager {
     return room && room.phase === 'playing' && room.gameId ? room.gameId : null;
   }
 
-  /** seated in a running staked game: shop buys and friend gifts wait until it ends */
+  /** lost bets of games just over, by account, until they are paid */
+  private readonly unpaid = new Set<Map<string, number>>();
+
+  /** a finished game's bets are about to be paid: what was lost in them stays owed until the returned function is called */
+  paying(record: GameRecord): () => void {
+    const user = new Map(record.players.map((p) => [p.memberId, p.kicked ? null : p.userId]));
+    const lost = new Map<string, number>();
+    for (const b of record.bets) {
+      const id = user.get(b.from);
+      if (id) lost.set(id, (lost.get(id) ?? 0) + b.amount);
+    }
+    this.unpaid.add(lost);
+    return () => void this.unpaid.delete(lost);
+  }
+
+  /** coins an account lost in the bets of games it left that are still on, or of games still being paid */
+  owed(userId: string): number {
+    const over = [...this.unpaid].reduce((sum, lost) => sum + (lost.get(userId) ?? 0), 0);
+    return this.all().reduce((sum, r) => sum + r.owedBy(userId), over);
+  }
+
+  /** seated in a running staked game, or left one after losing bets: shop buys and friend gifts wait until it ends */
   inStakedGame(userId: string): boolean {
+    if (this.owed(userId) > 0) return true;
     const room = this.roomOfUser(userId);
     const g = room?.table;
     if (!room || !g || room.phase !== 'playing' || g.config.stake <= 0) return false;

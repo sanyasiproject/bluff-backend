@@ -1,6 +1,6 @@
 import type { RandomInt } from '../rand.js';
 import type { GameEvent, MissionCounts, TableGame } from '../tableTypes.js';
-import type { AnnounceKind, BotLevel, Card, GameConfig, PluggedKind, PluggedView } from '../types.js';
+import type { AnnounceKind, BotLevel, Card, ExtraOffer, GameConfig, GameExtra, PluggedKind, PluggedView } from '../types.js';
 
 /** a registry game's table: a TableGame with no cards (hands empty, pile []) */
 export type PluggedGame = TableGame<Card>;
@@ -11,6 +11,17 @@ export interface AutoStep {
   run(): GameEvent[];
   /** real-time games: a run with no events changed nothing anyone sees, so no views go out (the next step is still planned) */
   quiet?: boolean;
+}
+
+/** something a player can pay for in this game, once per seat per game. The socket layer takes the coins and never offers it at a staked, ranked or cup table */
+export interface GameExtraSale<G extends PluggedGame = PluggedGame> {
+  kind: GameExtra;
+  /** the seats with someone who can pay now, set before every view: the game waits a little longer only for them when there's something to decide */
+  setBuyers(game: G, seats: ReadonlySet<string>): void;
+  /** this seat can buy it right now, with the ms left to decide (null: no limit); null: it can't */
+  offer(game: G, id: string): Pick<ExtraOffer, 'ms'> | null;
+  /** paid: does it. Called only while offer() says yes */
+  buy(game: G, id: string): GameEvent[];
 }
 
 /** everything the room, sockets, bots and stats need from one registry game; every new game adds one of these */
@@ -46,6 +57,8 @@ export interface GameModule<G extends PluggedGame = PluggedGame> {
   inPlay(game: G, id: string): boolean;
   /** game:move events one connection may send per 10 s (real-time games); unset: the socket's usual limit for every event */
   moveRate?: number;
+  /** what a player can pay for in this game; unset: nothing */
+  extra?: GameExtraSale<G>;
   /** real-time movement: events `is` marks live (positions) skip the replay and announcer and go out with the next view, at most every `ms` */
   live?: { ms: number; is(e: GameEvent): boolean };
   /** this player's counters for stats.perGame[kind] (best* counters keep the highest, the rest add up) */

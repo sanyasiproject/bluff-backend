@@ -65,6 +65,8 @@ export interface Member {
   hasPairs?: boolean;
   /** their app shows what games and messages cost (handshake auth.coins); people on older apps pay nothing (missing: no) */
   hasCoins?: boolean;
+  /** their app has the paid extras and two dice (handshake auth.extras; missing: no) */
+  hasExtras?: boolean;
   /** Ludo looks they picked on their phone (ludo:look); their gotis and dice show like this for everyone */
   ludoLook: LudoLookChoice;
   /** their picks for every other game with looks (game:looks, sanitised); resolved against their level when a view is made */
@@ -220,10 +222,10 @@ export interface SocketHooks {
   takeFees?: (fee: StakeHold) => Promise<string[]>;
   /** gives back the price of a game that didn't start, or a removed player's; resolves with the coins given back */
   returnFees?: (fee: StakeHold) => Promise<number | void>;
-  /** takes a message's price; resolves with the coins left, or null when there aren't enough */
-  payTalk?: (userId: string, coins: number) => Promise<number | null>;
-  /** gives back the price of a message that wasn't sent */
-  returnTalk?: (userId: string, coins: number) => Promise<void>;
+  /** takes the price of a message or an extra (the ledger's reason); resolves with the coins left, or null when there aren't enough */
+  payTalk?: (userId: string, coins: number, why?: 'chat' | 'extras') => Promise<number | null>;
+  /** gives back the price of a message that wasn't sent, or an extra that came too late */
+  returnTalk?: (userId: string, coins: number, why?: 'chat' | 'extras') => Promise<void>;
   /** the login token is an admin's right now (admin Rooms' Watch); missing: nobody is */
   isAdmin?: (token: string) => Promise<boolean>;
   /** cups (src/cups): the runner and its match-room hooks; missing on a server without accounts */
