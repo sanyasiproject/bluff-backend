@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AccountInfo, GameRecord } from '../src/models.js';
 import { RoomManager, DEFAULT_ROOM_LIMITS, Room } from '../src/rooms.js';
 import { safe } from '../src/safe.js';
+import { rankedSeats } from '../src/services/ranked.js';
 import { registerHandlers } from '../src/socket.js';
 import { TurnClock } from '../src/turnClock.js';
 import type { Announcement, CoinResult, RoomView } from '../src/types.js';
@@ -150,21 +151,21 @@ describe('fair play', () => {
     b.socket.disconnect();
   });
 
-  it('a ranked staked table keeps Stop as the rated forfeit: the other player wins and the stake settles', async () => {
+  it('every game is ranked: a stopped staked game names who stopped it, and they are last while the other can only gain', async () => {
     const [a, b] = [await client({ token: 'ta' }), await client({ token: 'tb' })];
-    await dealt([a, b], { stake: 100, ranked: true });
-    expect(a.state!.strict).toBe(true);
-    expect(a.state!.stopEndsAll).toBe(false);
+    await dealt([a, b], { stake: 100 });
+    expect([a.state!.ranked, b.state!.ranked]).toEqual([true, true]);
+    expect([a.state!.stopCostsRank, b.state!.stopCostsRank]).toEqual([true, true]);
+    const [aId, bId] = [a.state!.meId, b.state!.meId];
     const before = saved.length;
+    expect(await send(b, 'room:lobby')).toEqual({ ok: false, error: 'Only the host can end the game' });
     expect(await send(a, 'room:lobby')).toEqual({ ok: true });
-    await until(() => b.notes.some((n) => n.forfeit?.reason === 'stopped'));
     await until(() => saved.length > before);
     const record = saved.at(-1)!;
-    expect(record.status).toBe('finished');
-    expect(record.stakesLost).toBeUndefined();
-    expect(record.players.find((p) => p.userId === 'u-a')).toMatchObject({ loser: true });
-    expect(record.players.find((p) => p.userId === 'u-b')).toMatchObject({ won: true });
-    expect(b.state!.phase).toBe('over');
+    expect(record).toMatchObject({ status: 'ended_early', stakesLost: true, stoppedBy: aId });
+    const seats = rankedSeats(record);
+    expect(seats.find((s) => s.memberId === bId)).toMatchObject({ userId: 'u-b', won: false, safe: true });
+    expect(seats.find((s) => s.memberId === aId)!.rank).toBeGreaterThan(seats.find((s) => s.memberId === bId)!.rank);
     a.socket.disconnect();
     b.socket.disconnect();
   });

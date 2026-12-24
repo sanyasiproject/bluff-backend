@@ -1,6 +1,7 @@
 import { ObjectId, type Filter, type UpdateFilter, type WithId } from 'mongodb';
 import { istDay } from '../days.js';
 import type { Actor, Collections, RankedDoc, UserDoc } from '../db/documents.js';
+import type { GameRecord } from '../models.js';
 import { DEFAULT_RATING, rate, type Rating } from '../rating.js';
 import {
   divisionOf,
@@ -22,13 +23,25 @@ const POINTS_PER_MU = 40;
 /** a write that lost to another one is tried again, up to this many tries in all */
 const MAX_TRIES = 5;
 
-/** one player of a finished ranked game */
+/** still playing when somebody stopped the game: behind everyone who had finished, ahead of whoever gave up */
+const OPEN = 90;
+/** walked out, stopped the game, or got no place */
+const LAST = 99;
+
+/** one logged-in person a game rates */
 export interface RankedSeat {
   memberId: string;
-  userId: ObjectId;
+  /** their account */
+  userId: string;
   won: boolean;
-  /** final place (still-in players ranked by fewest cards left), or null for a walk-out or removed player */
-  place: number | null;
+  /** finishing rank (1 is best, equal ranks tie) */
+  rank: number;
+  /** who they play for: themselves, a shared seat or a 2v2 team. They are only compared with the other sides */
+  side: string;
+  /** 2v2: rated together with their partner */
+  team?: boolean;
+  /** somebody else stopped the game while they played on: they can win points but never lose any */
+  safe?: boolean;
 }
 
 /** one player's result from a rated game */
@@ -143,10 +156,58 @@ export function rankBadgeOf(doc: RankedDoc | undefined, season = rankedSeasonNow
   return { division: shownDivision(r?.points ?? 0, r?.floor ?? 0).id, points: r?.points ?? 0 };
 }
 
-/** finishing order as ranks (1 is best): winners 1, then 1 + place (still-in players are placed by cards left), and walk-outs tied last */
-export function ranksOf(seats: Pick<RankedSeat, 'won' | 'place'>[]): number[] {
-  const last = Math.max(0, ...seats.map((s) => s.place ?? 0)) + 2;
-  return seats.map((s) => (s.won ? 1 : s.place !== null ? 1 + s.place : last));
+/**
+ * the people a game rates and their finishing ranks: winners 1, then by place, walk-outs tied last (2v2: by team). A game somebody
+ * stopped puts them last, keeps the places of everyone who had finished, and ranks those still playing in between. Never bots, guests
+ * or removed players; empty with fewer than 2 sides, or for a game an admin, an error or an empty room ended
+ */
+export function rankedSeats(record: Pick<GameRecord, 'status' | 'stoppedBy' | 'players'>): RankedSeat[] {
+  const stopped = record.status !== 'finished';
+  if (stopped && !record.stoppedBy) return [];
+  type Person = GameRecord['players'][number] & { userId: string };
+  const people = record.players.filter((p): p is Person => !!p.userId && !p.bot && !p.kicked);
+  const sideOf = (p: Person) => (p.team !== undefined ? `team${p.team}` : p.side !== undefined ? `seat${p.side}` : p.memberId);
+  // a 2v2 seat's own place says nothing about its team
+  const placed = (p: Person) => !p.left && p.team === undefined && p.place !== null;
+  const stopper = stopped ? people.find((p) => p.memberId === record.stoppedBy && !p.left && !placed(p)) : undefined;
+  // stopping costs the last place only while somebody on another side is really there to finish against
+  const gaveUp = !!stopper && people.some((p) => sideOf(p) !== sideOf(stopper) && !p.left && (placed(p) || !p.offline));
+  const seats = people.flatMap((p): RankedSeat[] => {
+    const seat = { memberId: p.memberId, userId: p.userId, won: p.won && !p.left, side: sideOf(p), ...(p.team !== undefined && { team: true }) };
+    if (p.left) return [{ ...seat, rank: LAST }];
+    if (placed(p) && !p.won) return [{ ...seat, rank: 1 + p.place! }];
+    if (!stopped) return [{ ...seat, rank: p.won ? 1 : p.team !== undefined ? 2 : LAST }];
+    if (p === stopper && gaveUp) return [{ ...seat, rank: LAST }];
+    // no result for someone whose partner stopped the game, or who was offline just then
+    if ((gaveUp && sideOf(p) === sideOf(stopper!)) || (p.offline && p !== stopper)) return [];
+    return [{ ...seat, rank: OPEN, safe: true }];
+  });
+  return new Set(seats.map((s) => s.side)).size < 2 ? [] : seats;
+}
+
+/** the average of the people sharing a seat: a seat counts as one player, however many play it */
+const average = (list: Rating[]): Rating => ({
+  mu: list.reduce((sum, r) => sum + r.mu, 0) / list.length,
+  sigma: Math.sqrt(list.reduce((sum, r) => sum + r.sigma * r.sigma, 0) / list.length),
+});
+
+/** a 2v2 team as two ratings; a bot or a guest in it counts as a new player */
+const pairOf = (list: Rating[]): Rating[] => (list.length < 2 ? [...list, { ...DEFAULT_RATING }] : list);
+
+/** one person's skill after a game: their side against every other side; null when nothing was decided for them */
+export function ratingAfter(seat: RankedSeat, seats: RankedSeat[], before: Map<string, Rating>, mine: Rating): Rating | null {
+  const skill = (s: RankedSeat) => before.get(s.memberId)!;
+  const rivals = [...new Set(seats.map((s) => s.side))].filter((side) => side !== seat.side).map((side) => {
+    const all = seats.filter((s) => s.side === side);
+    // a shared seat somebody left counts as the people who played on
+    const rank = Math.min(...all.map((s) => s.rank));
+    return { rank, ratings: seat.team ? pairOf(all.map(skill)) : [average(all.filter((s) => s.rank === rank).map(skill))] };
+  });
+  // stopped by somebody else: only those who gave up are behind them for certain
+  if (seat.safe && !rivals.some((r) => r.rank === LAST)) return null;
+  const own = seat.team ? pairOf([mine, ...seats.filter((s) => s !== seat && s.side === seat.side).map(skill)]) : [mine];
+  const after = rate([own, ...rivals.map((r) => r.ratings)], [seat.rank, ...rivals.map((r) => r.rank)])[0][0];
+  return seat.safe && after.mu <= mine.mu ? null : after;
 }
 
 /** a standing after one rated game: hidden skill moves freely; points move within the daily cap and never below 0; the division shown has a RANK_PROTECTION buffer */
@@ -193,33 +254,27 @@ export function nextStanding(
   return { doc, result: { before: points0, after: points, division: shownDivision(points, doc.floor).id, held }, shielded };
 }
 
-/** ranked play: a hidden skill rating per season, shown as rank points with divisions and their 50-point protection */
+/** rank: every game moves it by finishing place. A hidden skill rating per season, shown as rank points with divisions and their 50-point protection */
 export class RankedService {
   constructor(
     private readonly cols: Collections,
     private readonly settings: SettingsService,
   ) {}
 
-  /** rates one finished ranked game; each rated player's result by member id */
-  async rate(seats: RankedSeat[], now = new Date(), teams = false): Promise<Map<string, RankResult>> {
+  /** rates one game's people (rankedSeats); each rated player's result by member id */
+  async rate(seats: RankedSeat[], now = new Date()): Promise<Map<string, RankResult>> {
     const out = new Map<string, RankResult>();
     if (seats.length < 2) return out;
-    // 2v2: the winning pair against the losing pair; otherwise everyone on their own, in finishing order
-    const won = seats.flatMap((s, i) => (s.won ? [i] : []));
-    const lost = seats.flatMap((s, i) => (s.won ? [] : [i]));
-    const groups = teams && won.length > 0 && lost.length > 0 ? [won, lost] : seats.map((_, i) => [i]);
-    const ranks = groups.length === 2 && teams ? [1, 2] : ranksOf(seats);
     const day = istDay(now);
     const season = this.settings.rankedSeason;
-    const users = await this.cols.users.find({ _id: { $in: seats.map((s) => s.userId) } }, { projection: { ranked: 1, 'shop.shields': 1 } }).toArray();
+    const users = await this.cols.users.find({ _id: { $in: seats.map((s) => new ObjectId(s.userId)) } }, { projection: { ranked: 1, 'shop.shields': 1 } }).toArray();
     const stored = new Map(users.map((u) => [u._id.toHexString(), u.ranked]));
     const shieldsOf = new Map(users.map((u) => [u._id.toHexString(), u.shop?.shields ?? 0]));
     // everyone's skill going into the game
-    const before = seats.map((s) => ratingOf(standingIn(stored.get(s.userId.toHexString()), season)));
-    for (const [i, seat] of seats.entries()) {
-      const key = seat.userId.toHexString();
-      if (!stored.has(key)) continue;
-      const result = await this.save(seat, i, before, groups, ranks, stored.get(key), shieldsOf.get(key) ?? 0, day, season);
+    const before = new Map(seats.map((s) => [s.memberId, ratingOf(standingIn(stored.get(s.userId), season))]));
+    for (const seat of seats) {
+      if (!stored.has(seat.userId)) continue;
+      const result = await this.save(seat, (mine) => ratingAfter(seat, seats, before, mine), stored.get(seat.userId), shieldsOf.get(seat.userId) ?? 0, day, season);
       if (result) out.set(seat.memberId, result);
     }
     return out;
@@ -279,13 +334,11 @@ export class RankedService {
     });
   }
 
-  /** saves one player's new standing, guarded by what was read, so another game or a new season in between is never overwritten; null if the account is gone */
+  /** saves one player's new standing, guarded by what was read, so another game or a new season in between is never overwritten; null if the account is gone or nothing moved */
   private async save(
     seat: RankedSeat,
-    i: number,
-    before: Rating[],
-    groups: number[][],
-    ranks: number[],
+    /** their skill after this game, from what it is right now */
+    afterFrom: (mine: Rating) => Rating | null,
     first: RankedDoc | undefined,
     firstShields: number,
     day: string,
@@ -293,25 +346,26 @@ export class RankedService {
   ): Promise<RankResult | null> {
     let stored = first;
     let shields = firstShields;
-    const g = groups.findIndex((group) => group.includes(i));
+    const _id = new ObjectId(seat.userId);
     for (let tries = 0; tries < MAX_TRIES; tries++) {
       // a new season started since this game was read: it belongs to the old one, which is over
       if (stored && stored.season > season) return null;
       const prev = standingIn(stored, season);
       // my rating as it is now; everyone else's as it was going into this game
       const mine = ratingOf(prev);
-      const after = rate(groups.map((group) => group.map((j) => (j === i ? mine : before[j]))), ranks)[g][groups[g].indexOf(i)];
+      const after = afterFrom(mine);
+      if (!after) return null;
       const { doc, result, shielded } = nextStanding(prev, season, mine, after, seat.won, day, shields > 0);
       const guard: Filter<UserDoc> = stored
-        ? { _id: seat.userId, 'ranked.season': stored.season, 'ranked.games': stored.games }
-        : { _id: seat.userId, ranked: { $exists: false } };
+        ? { _id, 'ranked.season': stored.season, 'ranked.games': stored.games }
+        : { _id, ranked: { $exists: false } };
       // a shield is used up in the same write, and only if it's still there
       if (shielded) guard['shop.shields'] = { $gte: 1 };
       const update: UpdateFilter<UserDoc> = shielded ? { $set: { ranked: doc }, $inc: { 'shop.shields': -1, 'shop.rev': 1 } } : { $set: { ranked: doc } };
       // a standing from an earlier season moves into this one: that season goes into the history
       if (stored && stored.season < season && stored.games > 0) update.$push = { rankHistory: resultOf(stored) };
       if ((await this.cols.users.updateOne(guard, update)).matchedCount === 1) return result;
-      const user = await this.cols.users.findOne({ _id: seat.userId }, { projection: { ranked: 1, 'shop.shields': 1 } });
+      const user = await this.cols.users.findOne({ _id }, { projection: { ranked: 1, 'shop.shields': 1 } });
       if (!user) return null;
       stored = user.ranked;
       shields = user.shop?.shields ?? 0;

@@ -224,7 +224,7 @@ export interface GameConfig {
   bets: boolean;
   /** 2 vs 2: exactly 4 players, partners sit opposite */
   teams: boolean;
-  /** shared seats: people pair up, up to 2 per side, and either partner makes the side's moves (turn-based games only; not with 2v2 teams, ranked tables or cup matches). Default off */
+  /** shared seats: people pair up, up to 2 per side, and either partner makes the side's moves (turn-based games only; not with 2v2 teams or cup matches). Default off */
   pairs: boolean;
   /** Crazy 7: cards dealt to each player */
   handSize: 5 | 7;
@@ -238,8 +238,6 @@ export interface GameConfig {
   saza: boolean;
   /** Bluff: no lie reveal when the game ends (older apps don't send it: off, so the lies are shown) */
   secretLies: boolean;
-  /** Bluff: a rated table, logged-in people only and no bots (older apps don't send it: off) */
-  ranked: boolean;
   /** both games: live voice for logged-in seated players (older apps don't send it: on) */
   voice: boolean;
   /** Bluff: a random rank is drawn at the deal and its cards are wild, backing up any claim (older apps don't send it: off) */
@@ -1847,9 +1845,13 @@ export interface RoomView {
   turnMsLeft?: number | null;
   /** the server's Date.now() when this view was built, so apps can correct the phone's clock (missing from older servers) */
   now?: number;
-  /** a staked or ranked table: dropping out or stopping a game counts as a forfeit and the turn timer is always on (missing from older servers) */
+  /** every game is ranked: its result moves rank points once 2 or more logged-in people play it, not all on one side (lobby: would they now?). False: only bots or guests to beat (missing from older servers) */
+  ranked?: boolean;
+  /** Stop would place me last in rank: I'm still playing, and someone else has finished or still plays too (missing: no) */
+  stopCostsRank?: true;
+  /** a staked table or a cup match: dropping out or stopping a game counts as a forfeit and the turn timer is always on (missing from older servers) */
   strict?: boolean;
-  /** a staked table before anyone finished 1st (not ranked or rated): Stop ends the game for everyone and every player loses the stake (missing from older servers) */
+  /** a staked table before anyone finished 1st (not rated chess): Stop ends the game for everyone and every player loses the stake (missing from older servers) */
   stopEndsAll?: boolean;
   /** the rank the next play follows: the round's rank, or with Seedhi the last claim; null when a round is about to open */
   roundRank: Rank | null;
@@ -2576,7 +2578,7 @@ export type MissionCounter =
   | 'bluffWins'
   /** Bluff: lies told (plays with a fake in them), caught or not */
   | 'bluffs'
-  /** ranked Bluff games finished, and won */
+  /** games whose result moved rank points finished, and won */
   | 'rankedGames'
   | 'rankedWins'
   /** 2 vs 2 games won */
@@ -3411,6 +3413,7 @@ export interface AdminRoomRow {
   game: GameKind;
   phase: Phase;
   stake: number;
+  /** 2 or more logged-in people play: the result moves rank points */
   ranked: boolean;
   /** locked with a PIN (the PIN itself is never sent) */
   locked: boolean;
@@ -3455,7 +3458,7 @@ export interface RoomKickedEvent {
   vote?: boolean;
   /** vote: minutes before they may join this room again (REMOVE_VOTE.banMs) */
   banMin?: number;
-  /** vote mid-game on a casual table: counted as their forfeit (staked and ranked tables: a plain kick, nothing paid) */
+  /** vote mid-game when nothing is at stake: counted as their forfeit (with a stake, in a cup or when rank points move: a plain kick, nothing paid) */
   forfeit?: boolean;
   admin?: 'closed' | 'removed';
   /** a cup closed this match room: what to tell the player ("The host ended the cup") */
@@ -3605,13 +3608,13 @@ export interface Announcement {
 
 // ---------- fair play and server restarts ----------
 
-/** a seat whose phone dropped mid-game is held this long (ms), then it forfeits; staked and ranked tables use strictMs */
+/** a seat whose phone dropped mid-game is held this long (ms), then it forfeits; staked tables and cup matches use strictMs */
 export const SEAT_GRACE = { ms: 90_000, strictMs: 60_000 } as const;
 
-/** staked and ranked tables run a turn timer of this many seconds even when the host turned it off */
+/** staked tables and cup matches run a turn timer of this many seconds even when the host turned it off */
 export const STRICT_TURN_SEC = 30;
 
-/** why a player forfeited: left the table, stayed offline past the held seat, or stopped a staked or ranked game */
+/** why a player forfeited: left the table, stayed offline past the held seat, or stopped a staked game */
 export type ForfeitReason = 'left' | 'offline' | 'stopped' | 'removed';
 
 export interface ForfeitNote {
@@ -3689,6 +3692,9 @@ export const VOTE_TEXT: Record<VoteOutcome, { en: (target: string, by: string) =
   declined: { en: (t) => `The host kept ${t} in the room`, hi: (t) => `Host ne ${t} ko room mein rakha` },
 };
 
+/** a ranked game nobody has moved in for this long: the host may remove the player holding it up */
+export const RANK_KICK_WAIT_MS = 2 * 60_000;
+
 /** remove vote and host kick refusals (GameError texts) */
 export const VOTE_ERROR_TEXT = {
   hostStarts: "You're the host. Use Remove instead",
@@ -3696,7 +3702,9 @@ export const VOTE_ERROR_TEXT = {
   watcherVote: 'Only players can vote',
   hostTwo: 'The host can be voted out only when 3 or more people are playing',
   notWaiting: 'No vote is waiting for you',
-  strictKick: "On staked and ranked tables the host can't remove a player mid-game",
+  strictKick: "The host can't remove a player from this game while it runs",
+  /** a ranked game (Room.ranked): only someone holding it up (RANK_KICK_WAIT_MS) */
+  rankedKick: 'This game counts for rank. You can remove a player only when nobody has moved for 2 minutes. Someone offline is out after 90 seconds',
   lastCards: 'Their last cards are still in play. Call them or let them stand first',
 } as const;
 
@@ -3739,8 +3747,8 @@ export const GAME_ERROR_TEXT = {
   hi: 'Is game mein kuch gadbad hui, isliye game roka gaya. Coins nahi kate',
 } as const;
 
-/** refused Stop on a staked or ranked table for someone not playing in it any more */
-export const STRICT_STOP_TEXT = 'On staked and ranked tables the game plays to the end';
+/** refused Stop with a stake, in a cup or in rated chess, for someone not playing in it any more */
+export const STRICT_STOP_TEXT = 'This game plays to the end';
 
 /** sent to every connection just before the server restarts (a deploy); apps rejoin their room once it's back */
 export interface ServerRestarting {
@@ -4249,10 +4257,6 @@ export const CHESS_CATALOG: GameInfo = {
       { value: 'racingKings', label: 'Racing Kings', hint: 'Race your king to the 8th rank' },
     ] },
     { id: 'time', label: 'Time', default: '10+0', choices: CHESS_TIMES.map((t) => ({ value: t, label: t === 'none' ? 'Untimed' : t, hint: CHESS_TIME_HINT[chessSpeedOf(t)] })) },
-    { id: 'rated', label: 'Rated', default: 'no', choices: [
-      { value: 'no', label: 'Casual', hint: 'Ratings stay as they are' },
-      { value: 'yes', label: 'Rated', hint: 'Two logged-in players on a clock' },
-    ] },
     { id: 'color', label: 'Host plays', default: 'random', choices: [
       { value: 'random', label: 'Random' },
       { value: 'white', label: 'White' },
@@ -4484,20 +4488,18 @@ export const GAME_CATALOG: readonly GameInfo[] = [
 
 export const gameInfo = (k: GameKind | undefined | null): GameInfo => GAME_CATALOG.find((g) => g.kind === (k ?? 'bluff')) ?? GAME_CATALOG.find((g) => g.kind === 'bluff')!;
 
-// ─── Seats at a table: casual rooms up to 8, strict tables up to 5 ──────────────────────
+// ─── Seats at a table: rooms up to 8, strict tables (stake, cup) up to 5 ──────────────────────
 
-/** most game seats at a casual online table (a game whose catalog allows that many) */
+/** most game seats at an online table without a stake or a cup (a game whose catalog allows that many) */
 export const MAX_SEATS = 8;
-/** most game seats at a ranked table, a cup match, a Pair up table (sides) and one-phone play */
+/** most game seats at a cup match, a Pair up table (sides) and one-phone play */
 export const MAX_SEATS_STRICT = 5;
 
-/** what can lower a table's seats below the game's own maxPlayers; ranked and teams are the raw config switches */
+/** what can lower a table's seats below the game's own maxPlayers; teams is the raw config switch */
 export interface SeatRules {
-  /** Ranked on (counts for Bluff only) */
-  ranked?: boolean;
   /** 2v2 on (counts for games with teams) */
   teams?: boolean;
-  /** Pair up on (counts for turn-based games, not with 2v2 or ranked) */
+  /** Pair up on (counts for turn-based games, not with 2v2) */
   pairs?: boolean;
   /** a cup match room */
   cup?: boolean;
@@ -4506,19 +4508,18 @@ export interface SeatRules {
 }
 
 /** the switches a room's config sets; cup: the room is a cup match */
-export const seatRulesOf = (config: Pick<GameConfig, 'ranked' | 'teams' | 'pairs'>, cup = false): SeatRules => ({ ranked: !!config.ranked, teams: !!config.teams, pairs: !!config.pairs, cup });
+export const seatRulesOf = (config: Pick<GameConfig, 'teams' | 'pairs'>, cup = false): SeatRules => ({ teams: !!config.teams, pairs: !!config.pairs, cup });
 
-/** whether Pair up really shares seats under these rules (turn-based games, not with 2v2 or ranked) */
+/** whether Pair up really shares seats under these rules (turn-based games, not with 2v2) */
 export function seatPairsOn(game: GameKind | undefined | null, rules: SeatRules = {}): boolean {
   const info = gameInfo(game);
   const teams = !!rules.teams && info.teams;
-  const ranked = !!rules.ranked && (game ?? 'bluff') === 'bluff';
-  return !!rules.pairs && !rules.offline && pairsAllowed(info) && !teams && !ranked;
+  return !!rules.pairs && !rules.offline && pairsAllowed(info) && !teams;
 }
 
-/** whether the table is strict about seats: ranked Bluff, a cup match, Pair up or one-phone play seat at most MAX_SEATS_STRICT */
+/** whether the table is strict about seats: a cup match, Pair up or one-phone play seat at most MAX_SEATS_STRICT */
 export function seatStrict(game: GameKind | undefined | null, rules: SeatRules = {}): boolean {
-  return (!!rules.ranked && (game ?? 'bluff') === 'bluff') || !!rules.cup || !!rules.offline || seatPairsOn(game, rules);
+  return !!rules.cup || !!rules.offline || seatPairsOn(game, rules);
 }
 
 /** game seats at a table: 2v2 exactly 4; else the game's maxPlayers, at most MAX_SEATS_STRICT on strict tables and MAX_SEATS otherwise. With Pair up these are sides */
@@ -5641,9 +5642,9 @@ export interface ChessView {
   result?: { winner: ChessColor | null; reason: ChessEndReason };
   /** a standing draw offer from this side */
   drawOffer?: ChessColor;
-  /** a standing takeback request from this side (casual games only) */
+  /** a standing takeback request from this side (unrated games only) */
   takebackOffer?: ChessColor;
-  /** counts for ratings: host chose Rated, both are logged-in people and the game is timed */
+  /** counts for chess ratings: two logged-in people on a clock, not in a cup */
   rated: boolean;
   perf: ChessPerf;
   /** each person's rating in this perf (filled a moment after the start; none for bots and guests) */
@@ -5660,7 +5661,7 @@ export interface ChessView {
 /**
  * game:move for chess. ply must equal moves.length (stale moves are refused).
  * draw: offer true offers or accepts a standing offer, false declines (or withdraws your own).
- * takeback: no accept asks; accept true/false answers the other side's request (casual games only).
+ * takeback: no accept asks; accept true/false answers the other side's request (unrated games only).
  * abort: only before both sides have moved.
  */
 export type ChessMoveInput =
@@ -5725,7 +5726,7 @@ export interface ChessGamePlayer {
   name: string;
   /** bot level, for bots */
   bot: number | null;
-  /** rated games: rating before and after (casual: before only, when known) */
+  /** rated games: rating before and after (unrated: before only, when known) */
   before: number | null;
   after: number | null;
   prov: boolean;
@@ -6377,7 +6378,7 @@ export function byPopularity<T extends { kind: GameKind }>(games: T[], popular: 
  */
 export const EXTRA_KINDS = ['sound', 'big', 'throwAll', 'throwBack', 'comeback', 'rethrow', 'radar', 'twoDice', 'hardMission'] as const;
 export type ExtraKind = (typeof EXTRA_KINDS)[number];
-/** bought at the table while that game is on: once per player per game, only without a stake, not ranked and not in a cup */
+/** bought at the table while that game is on: once per player per game, only without a stake and not in a cup */
 export const GAME_EXTRAS = ['comeback', 'rethrow', 'radar'] as const;
 export type GameExtra = (typeof GAME_EXTRAS)[number];
 
@@ -6542,7 +6543,7 @@ export const COIN_TEXT = {
   extraUp: (price: number) => `This costs ${coinsIn(price)} coins now. Tap again if that's fine`,
   extraShort: (price: number) => `You need ${coinsIn(price)} coins for this`,
   extraGuest: (price: number) => `Log in to buy this: it costs ${coinsIn(price)} coins`,
-  extraFriendly: 'Not in cups, ranked games or games with a stake',
+  extraFriendly: 'Not in cups or games with a stake',
   /** the moment to buy it has passed (nothing was paid), or passed while it was paid */
   extraNotNow: "You can't buy this right now",
   extraLate: 'Too late. Your coins came back',

@@ -224,18 +224,19 @@ describe.skipIf(!MONGO)('extras bought at a table', () => {
       expect(await books()).toEqual(less(before, 1_500));
     });
 
-    it('not at a staked table, nor in ranked Bluff', async () => {
+    it('not at a staked table; a ranked one without a stake is fine', async () => {
       const [a, b] = [await fan('Asha'), await fan('Ravi')];
       await s.room([a, b], { stake: 100 });
-      const [c, d] = [await fan('Chitra'), await fan('Dev')];
-      const ranked = await s.room([c, d], { ranked: true }, 'bluff');
-      expect(roomOf(ranked).isRanked).toBe(true);
       const before = await books();
-      for (const p of [a, c]) expect(await send(p, 'room:big', BIG)).toEqual({ ok: false, error: COIN_TEXT.extraFriendly });
-      await silence(a, b, c, d);
+      expect(await send(a, 'room:big', BIG)).toEqual({ ok: false, error: COIN_TEXT.extraFriendly });
+      await silence(a, b);
       expect(await books()).toEqual(before);
       // a sound may still be bought there
       expect((await send(a, 'room:sound', SOUND)).ok).toBe(true);
+      const [c, d] = [await fan('Chitra'), await fan('Dev')];
+      const ranked = await s.room([c, d], {}, 'bluff');
+      expect(roomOf(ranked).ranked).toBe(true);
+      expect((await send(c, 'room:big', BIG)).ok).toBe(true);
     });
 
     it('not while a real-time game is on, also when it starts while the message is paid', async () => {

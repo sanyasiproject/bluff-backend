@@ -68,7 +68,7 @@ export function adminRoomRowOf(room: Room): AdminRoomRow {
     game: room.config.game ?? 'bluff',
     phase: room.phase,
     stake: room.config.stake,
-    ranked: room.isRanked,
+    ranked: room.ranked,
     locked: !!room.pin,
     openedAt: iso(room.openedAt),
     startedAt: room.startedAt ? room.startedAt.toISOString() : null,

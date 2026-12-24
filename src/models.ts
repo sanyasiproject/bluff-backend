@@ -157,6 +157,12 @@ export interface GameRecordPlayer {
   secret: { id: string; done: boolean } | null;
   /** shared seats: the seat's index in the game's order, so partners aren't counted as rivals; missing when nobody shared it */
   side?: number;
+  /** 2v2: which team they were on (0 or 1) */
+  team?: number;
+  /** walked out: left, offline too long, or gave up (last in rank) */
+  left?: boolean;
+  /** their phone was offline when the record was made */
+  offline?: boolean;
 }
 
 /** a finished (or stopped) game, ready to be saved */
@@ -180,6 +186,8 @@ export interface GameRecord {
   held?: Record<string, number>;
   /** a staked game a player ended before anyone finished 1st: every held stake is lost (removed players still get theirs back) */
   stakesLost?: boolean;
+  /** the player (member id) who stopped the game for everyone: last in rank; missing when it finished, or an admin, an error or an empty room ended it */
+  stoppedBy?: string;
   /** the game's price each account paid at the start, by user id; missing: it was free */
   fees?: Record<string, number>;
   /** the price goes back to everyone who paid it: the game was stopped in its first FEE_BACK_SEC seconds, or by a server error */

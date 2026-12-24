@@ -268,9 +268,10 @@ describe('local runner: refused moves', () => {
     expect(() => createLocalGame('carrom', { mode: 'classic' }, seatsOf(2, 1))).toThrow(/Pick Points/);
     expect(() => createLocalGame('dots', {}, [{ id: 'a', name: 'A' }, { id: 'a', name: 'B' }])).toThrow(GameError);
     expect(() => createLocalGame('fruit' as LocalKind, {}, seatsOf(2, 0))).toThrow(/offline/);
-    // unknown options fall back to the defaults; chess is never rated
+    // unknown options fall back to the defaults, the old rated switch too; offline chess is never rated
     const r = createLocalGame('chess', { variant: 'nope', rated: 'yes', time: '5+0' }, seatsOf(2, 0));
-    expect(r.config.opts).toEqual({ rated: 'no', time: '5+0' });
+    expect(r.config.opts).toEqual({ time: '5+0' });
+    expect((r.view('p1') as { kind: 'chess'; chess: { rated: boolean } }).chess.rated).toBe(false);
   });
 });
 

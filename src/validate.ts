@@ -89,7 +89,6 @@ export function parseConfig(p: Payload): GameConfig {
   const botLevel = p.botLevel === undefined ? 'expert' : (BOT_LEVELS as readonly unknown[]).includes(p.botLevel) ? (p.botLevel as BotLevel) : null;
   const saza = p.saza === undefined ? false : typeof p.saza === 'boolean' ? p.saza : null;
   const secretLies = p.secretLies === undefined ? false : typeof p.secretLies === 'boolean' ? p.secretLies : null;
-  const ranked = p.ranked === undefined ? false : typeof p.ranked === 'boolean' ? p.ranked : null;
   // voice is on unless the host turns it off
   const voice = p.voice === undefined ? true : typeof p.voice === 'boolean' ? p.voice : null;
   const kismat = p.kismat === undefined ? false : typeof p.kismat === 'boolean' ? p.kismat : null;
@@ -110,12 +109,12 @@ export function parseConfig(p: Payload): GameConfig {
   const rangMissed = p.rangMissed === undefined ? 2 : (RANG_MISSED_PENALTIES as readonly unknown[]).includes(p.rangMissed) ? (p.rangMissed as 1 | 2 | 4) : null;
   const turnSec = p.turnSec === undefined ? TURN_TIMER.turnSec : (TURN_SECONDS as readonly unknown[]).includes(p.turnSec) ? (p.turnSec as TurnSeconds) : null;
   if (!decks || !bluffRule || stake === null || peeks === null || bets === null || teams === null || pairs === null) throw new GameError('Invalid settings');
-  if (!game || handSize === null || maxPicks === null || stack7 === null || botLevel === null || saza === null || secretLies === null || ranked === null || voice === null || kismat === null || seedhi === null || turnTimer === null || turnSec === null || shields === null || c7Power === null || rangPicks === null || rangStack === null || rangChallenge === null || rangSwap === null || rangForce === null || rangDoubles === null || rangHand === null || rangMissed === null || rangTime === null) {
+  if (!game || handSize === null || maxPicks === null || stack7 === null || botLevel === null || saza === null || secretLies === null || voice === null || kismat === null || seedhi === null || turnTimer === null || turnSec === null || shields === null || c7Power === null || rangPicks === null || rangStack === null || rangChallenge === null || rangSwap === null || rangForce === null || rangDoubles === null || rangHand === null || rangMissed === null || rangTime === null) {
     throw new GameError('Invalid settings');
   }
   const opts = parseOpts(p.opts);
   // Bluff's extras are kept while Crazy 7 is picked (it ignores them), so switching back keeps them; bets need coins at stake
-  return { ...(opts ? { opts } : {}), game, decks, bluffRule, stake, peeks, bets: bets && stake > 0, teams, pairs, handSize, maxPicks, stack7, botLevel, saza, secretLies, ranked, voice, kismat, seedhi, turnTimer, turnSec, shields, c7Power, rangPicks, rangStack, rangChallenge, rangSwap, rangForce, rangHand, rangMissed, rangDoubles, rangTime };
+  return { ...(opts ? { opts } : {}), game, decks, bluffRule, stake, peeks, bets: bets && stake > 0, teams, pairs, handSize, maxPicks, stack7, botLevel, saza, secretLies, voice, kismat, seedhi, turnTimer, turnSec, shields, c7Power, rangPicks, rangStack, rangChallenge, rangSwap, rangForce, rangHand, rangMissed, rangDoubles, rangTime };
 }
 
 /** registry games' settings: only option ids in GAME_CATALOG with one of their choices; anything else is dropped (missing: defaults) */

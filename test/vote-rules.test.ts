@@ -2,12 +2,15 @@ import type { AddressInfo } from 'node:net';
 import { io as connect, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { moduleOf } from '../src/games/registry.js';
+import type { MemberAccount } from '../src/models.js';
 import { Room } from '../src/rooms.js';
 import { createBluffServer } from '../src/server.js';
-import { REMOVE_VOTE, VOTE_ERROR_TEXT, type Announcement, type GameKind, type RoomView } from '../src/types.js';
+import { DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, REMOVE_VOTE, VOTE_ERROR_TEXT, type Announcement, type GameKind, type RoomView } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
 
-/** a lobby of connected people */
+const account = (n: string): MemberAccount => ({ userId: `u-${n}`, username: n.toLowerCase(), coins: 1000, level: 1, stats: null, avatar: null, back: DEFAULT_CARD_BACK, table: DEFAULT_TABLE_THEME, habits: null });
+
+/** a lobby of connected people, all guests: nothing here moves rank points (test/ranked.test.ts has the ranked rules) */
 function room(names: string[]) {
   const r = new Room('VOTE');
   const ms = names.map((n, i) => {
@@ -208,15 +211,20 @@ describe('vote rules (room)', () => {
   });
 
   it('rated chess counts as locked: no kick of the opponent mid-game', () => {
-    const { r, ms } = room(['Host', 'Asha']);
-    const [h, a] = ms;
-    r.setConfig(h.id, parseConfig({ decks: 1, bluffRule: 'one', game: 'chess' }));
-    r.start(h.id);
-    expect(r.fairLocked).toBe(false);
-    // a rated game needs two accounts; set the flag as the table would
-    (r.plugged as unknown as { rated: boolean }).rated = true;
-    expect(r.fairLocked).toBe(true);
-    expect(() => r.hostKick(h.id, a.id)).toThrow(VOTE_ERROR_TEXT.strictKick);
+    for (const time of ['5+0', 'none']) {
+      const r = new Room('VOTE');
+      const [h, a] = ['Host', 'Asha'].map((n) => {
+        const m = r.addMember(n, account(n));
+        m.socketId = `s-${n}`;
+        m.games = ['chess'];
+        return m;
+      });
+      r.setConfig(h.id, parseConfig({ decks: 1, bluffRule: 'one', game: 'chess', opts: { time } }));
+      r.start(h.id);
+      // two accounts on a clock are rated; untimed the game still counts for rank points
+      expect(r.fairLocked).toBe(time !== 'none');
+      expect(() => r.hostKick(h.id, a.id)).toThrow(time !== 'none' ? VOTE_ERROR_TEXT.strictKick : VOTE_ERROR_TEXT.rankedKick);
+    }
   });
 
   it('Play again: each seat gets its place in the last finished game of the same kind', () => {

@@ -13,7 +13,7 @@ export interface AutoStep {
   quiet?: boolean;
 }
 
-/** something a player can pay for in this game, once per seat per game. The socket layer takes the coins and never offers it at a staked, ranked or cup table */
+/** something a player can pay for in this game, once per seat per game. The socket layer takes the coins and never offers it at a staked or cup table */
 export interface GameExtraSale<G extends PluggedGame = PluggedGame> {
   kind: GameExtra;
   /** the seats with someone who can pay now, set before every view: the game waits a little longer only for them when there's something to decide */
@@ -31,7 +31,7 @@ export interface GameModule<G extends PluggedGame = PluggedGame> {
   create(order: string[], config: GameConfig, rand: RandomInt, botIds: string[]): G;
   /** the table as one member sees it; seated false for watchers */
   view(game: G, meId: string, seated: boolean): PluggedView;
-  /** staked and ranked tables while the game runs: what watchers see (nothing hidden from players); unset: the game hides nothing, view() is used */
+  /** staked tables and cup matches while the game runs: what watchers see (nothing hidden from players); unset: the game hides nothing, view() is used */
   watchView?(game: G): PluggedView;
   /** parses and checks a game:move payload, then plays it; throws GameError with a message players can read */
   move(game: G, playerId: string, raw: unknown): GameEvent[];
@@ -43,8 +43,8 @@ export interface GameModule<G extends PluggedGame = PluggedGame> {
   clock(game: G): { endsAt: number; run(): GameEvent[]; key?: string } | null;
   /** a bot's (or a timed-out person's) move, as a game:move payload */
   botMove(game: G, botId: string, level: BotLevel, rand: () => number): unknown;
-  /** right after create, with the seats as the room knows them (accounts, host; lastPlace: their place in this room's previous game of this kind, null when none or not in it; shared: two people play this seat) */
-  onStart?(game: G, seats: { id: string; userId: string | null; name: string; bot: boolean; host: boolean; lastPlace?: number | null; shared?: boolean }[]): void;
+  /** right after create, with the seats as the room knows them (accounts, host; lastPlace: their place in this room's previous game of this kind, null when none or not in it; shared: two people play this seat; cup: a cup match) */
+  onStart?(game: G, seats: { id: string; userId: string | null; name: string; bot: boolean; host: boolean; lastPlace?: number | null; shared?: boolean; cup?: boolean }[]): void;
   /** refuses a start this game can't play (Classic carrom with 3); throws GameError */
   checkStart?(config: GameConfig, players: number): void;
   /** bots that think off the event loop (chess: a worker pool); the driver plays the move it resolves with if the turn is still the same */

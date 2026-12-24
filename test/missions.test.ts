@@ -283,10 +283,10 @@ describe.skipIf(!MONGO)('missions (MongoDB)', () => {
   const zero = { bluffs: 0, caught: 0, goodCalls: 0, wrongCalls: 0, pickedUp: 0, plays: 0, chances: 0 };
   type Seat = Partial<GameRecordPlayer> & { memberId: string };
   /** a saved game's coin results by member id */
-  async function play(seats: Seat[], opts: { seconds?: number; status?: GameRecord['status']; game?: GameKind; ranked?: boolean; teams?: boolean } = {}) {
+  async function play(seats: Seat[], opts: { seconds?: number; status?: GameRecord['status']; game?: GameKind; teams?: boolean } = {}) {
     const record: GameRecord = {
       roomCode: 'MISN',
-      config: { ...CONFIG, game: opts.game ?? 'bluff', ranked: opts.ranked ?? false, teams: opts.teams ?? false },
+      config: { ...CONFIG, game: opts.game ?? 'bluff', teams: opts.teams ?? false },
       status: opts.status ?? 'finished',
       startedAt: new Date(Date.now() - (opts.seconds ?? 90) * 1000),
       endedAt: new Date(),
@@ -412,26 +412,26 @@ describe.skipIf(!MONGO)('missions (MongoDB)', () => {
     const [gus, hal] = [await account('mis_gus'), await account('mis_hal')];
     await befriend(gus, hal);
     await setMissions(gus.oid, ['d-bluffwin1', 'd-lies6', 'd-ranked2', 'd-friendwin1'], ['w-rankedwins5', 'w-teamwins3', 'w-stacks5', 'w-friendwins5']);
-    // a ranked Bluff game against a friend: won, with 4 lies told
-    const ranked = await play(
-      [
-        { memberId: 'gus', userId: gus.id, won: true, place: 1, stats: { ...zero, bluffs: 4, caught: 1 } },
-        { memberId: 'hal', userId: hal.id, loser: true },
-      ],
-      { ranked: true },
-    );
+    // a Bluff game against a friend: won, with 4 lies told
+    const ranked = await play([
+      { memberId: 'gus', userId: gus.id, won: true, place: 1, stats: { ...zero, bluffs: 4, caught: 1 } },
+      { memberId: 'hal', userId: hal.id, loser: true },
+    ]);
     expect(ranked.get('gus')!.missionsDone.map((d) => d.id)).toEqual(['d-bluffwin1', 'd-friendwin1']);
     expect(await missionsOf(gus.oid)).toEqual([
       'd-bluffwin1 1 done', 'd-lies6 4', 'd-ranked2 1', 'd-friendwin1 1 done',
       'w-rankedwins5 1', 'w-teamwins3 0', 'w-stacks5 0', 'w-friendwins5 1',
     ]);
-    // a 2 vs 2 win that isn't ranked, with bots; then a Crazy 7 game with two 7s answered
+    // against bots only no rank points move: a 2 vs 2 win, then a Crazy 7 game with two 7s answered
     await play([{ memberId: 'gus', userId: gus.id, won: true, place: 1, stats: { ...zero, bluffs: 2 } }, { memberId: 'bot', bot: true }], { teams: true });
     await play([{ memberId: 'gus', userId: gus.id, place: 2, stats: { ...zero, stacks: 2, lastCalls: 1, bluffs: 3 } }, { memberId: 'bot', bot: true, won: true }], { game: 'crazy7' });
     expect(await missionsOf(gus.oid)).toEqual([
       'd-bluffwin1 1 done', 'd-lies6 6 done', 'd-ranked2 1', 'd-friendwin1 1 done',
       'w-rankedwins5 1', 'w-teamwins3 1', 'w-stacks5 2', 'w-friendwins5 1',
     ]);
+    // any game with another logged-in person counts as ranked, a lost one too; the win count stays
+    await play([{ memberId: 'gus', userId: gus.id, loser: true, place: 2 }, { memberId: 'hal', userId: hal.id, won: true, place: 1 }], { game: 'ludo' });
+    expect((await missionsOf(gus.oid)).filter((m) => m.includes('ranked'))).toEqual(['d-ranked2 2 done', 'w-rankedwins5 1']);
   });
 
   it('adds a done secret card to bonus XP, so the level counts it', async () => {

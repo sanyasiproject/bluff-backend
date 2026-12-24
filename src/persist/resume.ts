@@ -40,6 +40,8 @@ export function prepareRestored(room: Room, now = Date.now()): void {
   // rooms saved before shared seats: nobody shares a seat
   room.seatTeams ??= new Map();
   room.seatLeft ??= new Map();
+  // the wait for a move starts again with this server
+  room.movedAt = new Date(now);
 }
 
 

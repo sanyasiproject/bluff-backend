@@ -8,7 +8,7 @@ import { DEFAULT_ROOM_LIMITS, RoomManager } from '../src/rooms.js';
 import { safe } from '../src/safe.js';
 import { registerHandlers } from '../src/socket.js';
 import { Switches } from '../src/switches.js';
-import { COIN_TEXT, FEE_BACK_SEC, GAME_CATALOG, GAME_ERROR_TEXT, type CoinResult, type CoinsBackEvent, type GameKind } from '../src/types.js';
+import { COIN_TEXT, FEE_BACK_SEC, GAME_CATALOG, GAME_ERROR_TEXT, RANK_KICK_WAIT_MS, type CoinResult, type CoinsBackEvent, type GameKind } from '../src/types.js';
 import { coinServer, MONGO, open, playOut, send, texts, until, type CoinServer, type Person } from './coins-helpers.js';
 import { playing } from './persist/movers.js';
 
@@ -164,6 +164,13 @@ describe.skipIf(!MONGO)('how a game ends decides what happens to its price', () 
     return got;
   };
 
+  /** it is this person's turn and nobody has moved for 2 minutes, so the host may remove them from a ranked game */
+  const stalledBy = (code: string, p: Person) => {
+    const room = s.server.rooms.get(code);
+    (room.plugged as unknown as { turnId: string }).turnId = p.state!.meId;
+    room.movedAt = new Date(Date.now() - RANK_KICK_WAIT_MS);
+  };
+
   /** these people in a game they paid 200 each for, started `sec` seconds ago (short ones pay no daily reward, so only the price moves coins) */
   async function game(names: string[], sec: number, config: object = {}) {
     const people: Person[] = [];
@@ -308,10 +315,11 @@ describe.skipIf(!MONGO)('how a game ends decides what happens to its price', () 
   });
 
   it('someone the host removed gets theirs back at once, however long it ran; the others paid for the game that went on', async () => {
-    const { people } = await game(['Asha', 'Ravi', 'Chitra'], 900);
+    const { people, code } = await game(['Asha', 'Ravi', 'Chitra'], 900);
     const [a, b, c] = people;
     const heard = people.map(hears);
     const before = (await s.ledger()).game_fee;
+    stalledBy(code, c);
     expect(await send(a, 'room:kick', { memberId: c.state!.meId })).toEqual({ ok: true });
     await until(() => heard[2].length > 0, 'their own line');
     expect(a.state!.phase).toBe('playing');
@@ -340,12 +348,14 @@ describe.skipIf(!MONGO)('how a game ends decides what happens to its price', () 
 
   it('a removal that ends the game: late, only the removed person gets it back; early, everyone', async () => {
     const late = await game(['Asha', 'Ravi'], FEE_BACK_SEC + 1);
+    stalledBy(late.code, late.people[1]);
     expect(await send(late.people[0], 'room:kick', { memberId: late.people[1].state!.meId })).toEqual({ ok: true });
     await said(late.people[0], 'Game stopped, not enough players left');
     await settled(...late.people);
     expect(await coins(...late.people)).toEqual([800, 1000]);
 
     const early = await game(['Chitra', 'Dev'], 20);
+    stalledBy(early.code, early.people[1]);
     expect(await send(early.people[0], 'room:kick', { memberId: early.people[1].state!.meId })).toEqual({ ok: true });
     await said(early.people[0], `Game stopped, not enough players left. ${BACK}`);
     await settled(...early.people);

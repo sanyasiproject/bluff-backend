@@ -65,7 +65,7 @@ describe.skipIf(!MONGO)('Chess ratings, leaderboard and saved games (MongoDB)', 
     ...over,
   });
 
-  it('a rated socket game moves both ratings from 800 and shows the change at the end', async () => {
+  it('two accounts on a clock are always rated: a socket game moves both ratings from 800 and shows the change at the end', async () => {
     const a = await account();
     const b = await account();
     const client = async (token: string) => {
@@ -80,7 +80,7 @@ describe.skipIf(!MONGO)('Chess ratings, leaderboard and saved games (MongoDB)', 
     const cb = await client(b.token);
     const created = (await ca.s.timeout(3000).emitWithAck('room:create', { name: 'A' })) as { code: string };
     expect(await cb.s.timeout(3000).emitWithAck('room:join', { code: created.code, name: 'B' })).toMatchObject({ ok: true });
-    expect(await ca.s.timeout(3000).emitWithAck('room:config', { game: 'chess', decks: 1, bluffRule: 'one', stake: 0, opts: { rated: 'yes', time: '3+2', color: 'white' } })).toEqual({ ok: true });
+    expect(await ca.s.timeout(3000).emitWithAck('room:config', { game: 'chess', decks: 1, bluffRule: 'one', stake: 0, opts: { time: '3+2', color: 'white' } })).toEqual({ ok: true });
     expect(await ca.s.timeout(3000).emitWithAck('room:start', {})).toEqual({ ok: true });
     const view = (c: { state: RoomView | null }) => (c.state?.plugged as { chess?: ChessView } | undefined)?.chess;
     const until = async (f: () => boolean) => {
@@ -118,7 +118,7 @@ describe.skipIf(!MONGO)('Chess ratings, leaderboard and saved games (MongoDB)', 
     expect((await request(server.app).get('/api/chess/games/zzz').set('Authorization', `Bearer ${a.token}`)).status).toBe(404);
   }, 30_000);
 
-  it('casual, guest and bot games never move ratings; aborts are not kept', async () => {
+  it('unrated, guest and bot games never move ratings; aborts are not kept', async () => {
     const a = await account();
     const b = await account();
     const casual = await store.chess.settle(finish({ rated: false, players: { w: { userId: a.id, name: 'A', bot: null }, b: { userId: b.id, name: 'B', bot: null } } }));

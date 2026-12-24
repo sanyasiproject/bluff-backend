@@ -161,6 +161,8 @@ type Reply = (res: object) => void;
 type Seat = { room: Room; member: Member };
 
 const formatCoins = (n: number) => n.toLocaleString('en-IN');
+/** the note after a stopped game: whose rank points moved */
+const rankMovedText = (moves: { name: string; change: number }[]) => `🏅 Rank points: ${moves.map((m) => `${m.name} ${m.change > 0 ? '+' : '−'}${Math.abs(m.change)}`).join(' · ')}`;
 /** the room's note when a player ends a staked game before anyone finished 1st */
 const stakesLostText = (name: string, stake: number) => `${name} ended the game before anyone won. Everyone lost their ${formatCoins(stake)} coin stake`;
 const listNames = (members: Member[]) => members.map((m) => m.name).join(', ');
@@ -268,7 +270,7 @@ export function registerHandlers(
     vote: { outcome, target: target.id, targetName: target.name, byName },
   });
 
-  /** removes a voted-out player: kept out a while; strict tables mid-game a kick (nothing paid), casual a forfeit; a removed host's role moves on */
+  /** removes a voted-out player: kept out a while; mid-game a kick (nothing paid) at strict tables and in ranked games, else a forfeit; a removed host's role moves on */
   const voteOut = (room: Room, target: Member, byName: string) => {
     const sock = target.socketId ? io.sockets.sockets.get(target.socketId) : undefined;
     room.banFor(banKeys(target.userId, (sock?.data.ip as string | undefined) ?? '', target.name));
@@ -329,7 +331,7 @@ export function registerHandlers(
   const kindOf = (room: Room): GameKind => room.config.game ?? 'bluff';
   /** coins each person pays when this room's game starts now: 0 in a cup match room, or on a server without accounts */
   const priceFor = (room: Room): number => (room.cupMatch || !hooks.takeFees ? 0 : startPrice(switches.prices(), room.config));
-  /** what the game on sells, while it's on sale here: friendly tables only (no stake, not ranked, no cup) */
+  /** what the game on sells, while it's on sale here: friendly tables only (no stake, no cup) */
   const saleOf = (room: Room): { g: PluggedGame; sale: GameExtraSale; price: number; turn: string } | null => {
     const g = room.plugged;
     if (!g || g.over || room.strict || !hooks.payTalk || !isPlugged(g.config.game)) return null;
@@ -438,7 +440,10 @@ export function registerHandlers(
           if (m && typeof r.winStreak === 'number') m.streak = r.winStreak;
         }
         if (room.table === game) room.coinResults = results;
-        broadcast(room);
+        // a stopped game has no result page: the table hears whose rank points moved
+        const moved = record.status === 'finished' ? [] : results.filter((r) => r.rank && r.rank.after !== r.rank.before);
+        if (moved.length > 0) publish(room, [room.note('room', rankMovedText(moved.map((r) => ({ name: record.players.find((p) => p.memberId === r.playerId)?.name ?? 'Someone', change: r.rank!.after - r.rank!.before }))))]);
+        else broadcast(room);
         // not at the table any more: their own app hears that the price came back
         for (const r of results) {
           const userId = r.feeBack && !room.members.some((m) => m.id === r.playerId) ? record.players.find((p) => p.memberId === r.playerId)?.userId : null;
@@ -501,6 +506,7 @@ export function registerHandlers(
 
   /** exit: these events come from someone leaving or giving up their seat */
   const afterMove = (room: Room, events: GameEvent[], notes: Announcement[] = [], exit = notes.some((n) => n.forfeit)) => {
+    if (events.length > 0) room.movedAt = new Date();
     const live = liveOf(room);
     // only moves: no replay step, no announcer, a coalesced view push
     if (live && notes.length === 0 && events.length > 0 && events.every((e) => live.is(e))) return pushSoon(room, live.ms);
@@ -1391,7 +1397,6 @@ export function registerHandlers(
 
     on('room:config', (p) => {
       const { room, member } = current();
-      const wasRanked = room.isRanked;
       const parsed = parseConfig(p);
       const switching = (parsed.game ?? 'bluff') !== kindOf(room);
       // switching to a game an admin turned off is refused; staying on it is not
@@ -1403,8 +1408,6 @@ export function registerHandlers(
       const { stakeLowered, readyAgain } = room.setConfig(member.id, config);
       if (room.config.game === 'wordhunt') warmDictionary();
       const notes = stakeLowered ? [room.note('room', stakeLoweredText(room))] : [];
-      // everyone hears when the table turns ranked or casual
-      if (room.isRanked !== wasRanked) notes.push(room.note('room', room.isRanked ? `🏅 ${member.name} made this a ranked game` : `🎮 ${member.name} made this a casual game`));
       if (readyAgain) notes.push(room.note('room', 'Settings changed: tap Ready again'));
       publish(room, notes);
     });
@@ -1462,7 +1465,7 @@ export function registerHandlers(
       const wasPlaying = room.phase === 'playing';
       // a staked table before anyone is 1st: Stop ends the game for everyone and every player's stake is lost
       const stakesLost = wasPlaying && room.stopEndsAll;
-      // staked and ranked tables: Stop from someone still playing is their forfeit, and the rest play on
+      // staked tables, cups and rated chess: Stop from someone still playing is their forfeit, and the rest play on
       if (wasPlaying && room.fairLocked) {
         // a shared seat's Stop gives up the seat, like any move for it
         const seat = room.seatOf(member.id);
@@ -1481,6 +1484,8 @@ export function registerHandlers(
       const notes = wasPlaying ? [room.note('room', room.stopLine(endedText))] : [];
       const record = wasPlaying ? room.snapshot('ended_early') : null;
       if (record && stakesLost) record.stakesLost = true;
+      // whoever stops a game comes last in rank
+      if (record) record.stoppedBy = member.id;
       saveGame(room, record);
       room.backToLobby(member.id);
       publish(room, notes);
@@ -1862,7 +1867,7 @@ export function registerHandlers(
       });
     });
 
-    // their own words across every screen, and in the room's chat list; not where a game counts, nor over a fast one
+    // their own words across every screen, and in the room's chat list; not in cups or with a stake, nor over a fast game
     on('room:big', (p) => {
       const { room, member } = current();
       if (!switches.chat().room) throw new GameError(SWITCH_TEXT.roomChat);
@@ -1870,8 +1875,7 @@ export function registerHandlers(
       const text = switches.words.mask(parseBig(p.text));
       const price = extraCost(room, member, 'big', p.price);
       const refused = () => {
-        // rated chess too, while it runs
-        if (room.fairLocked) return COIN_TEXT.extraFriendly;
+        if (room.strict) return COIN_TEXT.extraFriendly;
         if (room.phase === 'playing' && gameInfo(kindOf(room)).realtime) return COIN_TEXT.bigFast;
         return Date.now() - (room.bigAt ?? 0) < BIG_GAP_MS ? COIN_TEXT.bigWait : null;
       };

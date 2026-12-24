@@ -17,7 +17,7 @@ const LATE_MS = 1_500;
 function dueTurn(room: Room): { key: string; playerId: string } | null {
   const g = room.table;
   if (!g || g.over || !g.turnId || room.isBot(g.turnId)) return null;
-  // staked and ranked tables always run it, and so does a seat whose bot partner waits to play it
+  // staked tables and cup matches always run it, and so does a seat whose bot partner waits to play it
   if (!room.config.turnTimer && !room.strict && !room.botPartnerOf(g.turnId)) return null;
   if (!room.members.some((m) => !m.bot && m.socketId !== null)) return null;
   const mod = room.plugged ? maybeModule(room.plugged.config.game) : null;

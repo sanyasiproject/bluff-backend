@@ -31,7 +31,7 @@ export const isDuo = (doc: CupDoc, m: CupMatchView, t: CupTable): boolean =>
 /** a Pair up table: one game for 2 in one room, team A sharing seat 0 and team B seat 1 (players A0, B0, A1, B1) */
 export const isPairs = (doc: CupDoc, m: CupMatchView, t: CupTable): boolean => t.board === 0 && playsPairs(doc, m);
 
-/** a match room's settings: free, unranked, turn timer on, the cup's options over the admin's defaults */
+/** a match room's settings: free, turn timer on, the cup's options over the admin's defaults */
 export function matchConfig(doc: CupDoc, m: CupMatchView, t: CupTable, switches: Switches): GameConfig {
   const pick = m.game!;
   const duo = isDuo(doc, m, t);
@@ -39,12 +39,11 @@ export function matchConfig(doc: CupDoc, m: CupMatchView, t: CupTable, switches:
   const opts = {
     ...switches.defaultsOf(pick.game),
     ...typedOpts(pick),
-    ...(pick.game === 'chess' ? { rated: 'no' } : {}),
     ...(pick.game === 'carrom' && duo ? { mode: 'classic' } : {}),
   };
   // Classic carrom with 4 is always partners; a solo table of 4 needs 4 places, so it plays Points (freestyle); Pair up has 2 seats
   if (pick.game === 'carrom' && !duo && !pairs && t.players.length > 2 && opts.mode !== 'freestyle') opts.mode = 'freestyle';
-  return parseConfig({ decks: 1, bluffRule: 'one', game: pick.game, stake: 0, ranked: false, teams: duo, pairs, turnTimer: true, opts });
+  return parseConfig({ decks: 1, bluffRule: 'one', game: pick.game, stake: 0, teams: duo, pairs, turnTimer: true, opts });
 }
 
 /** board points so far in this round of a boards match (a win 1, a draw ½) */

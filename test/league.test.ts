@@ -302,7 +302,7 @@ describe.skipIf(!MONGO)('weekly friends league (MongoDB)', () => {
 
   const CONFIG: GameConfig = parseConfig({
     game: 'bluff', decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false,
-    handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert', saza: false, secretLies: false, ranked: false,
+    handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert', saza: false, secretLies: false,
   });
   const zero = { bluffs: 0, caught: 0, goodCalls: 0, wrongCalls: 0, pickedUp: 0, plays: 0, chances: 0 };
   type Seat = Partial<GameRecordPlayer> & { memberId: string };

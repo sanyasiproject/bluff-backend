@@ -137,7 +137,7 @@ describe.skipIf(!MONGO)('admin live rooms', () => {
 
     const playing = body.rooms.find((r) => r.code === code)!;
     expect(Object.keys(playing).sort()).toEqual(['code', 'game', 'locked', 'openedAt', 'phase', 'ranked', 'seats', 'stake', 'startedAt', 'watcherList', 'watchers']);
-    expect(playing).toMatchObject({ game: 'bluff', phase: 'playing', stake: 100, ranked: false, locked: false, watchers: 0 });
+    expect(playing).toMatchObject({ game: 'bluff', phase: 'playing', stake: 100, ranked: true, locked: false, watchers: 0 });
     expect(Date.parse(playing.startedAt!)).toBeGreaterThanOrEqual(Date.parse(playing.openedAt!));
     expect(playing.seats.map((s) => [s.name, s.bot, s.host, s.connected, s.away])).toEqual([
       ['list_a', false, true, true, false],

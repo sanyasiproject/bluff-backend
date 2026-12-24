@@ -45,13 +45,13 @@ const bluffRecord = (roomCode: string, players: GameRecordPlayer[], replay: Game
 const ASHA = 'a'.repeat(24);
 const BILAL = 'b'.repeat(24);
 
-/** a chess game played at a table (p1 white), and the fields chess_games keeps of it */
-function played(opts: Partial<Record<string, string>>, ucis: string, end?: (g: ChessTable) => void) {
+/** a chess game played at a table (p1 white; two accounts on a clock are rated, a guest is not), and the fields chess_games keeps of it */
+function played(opts: Partial<Record<string, string>>, ucis: string, end?: (g: ChessTable) => void, black: string | null = BILAL) {
   forgetRematches();
   const g = new ChessTable(['p1', 'p2'], parseConfig({ decks: 1, bluffRule: 'one', game: 'chess', opts: { color: 'white', ...opts } }), (n) => n - 1);
   g.seat([
     { id: 'p1', userId: ASHA, name: 'Asha', bot: false, host: true },
-    { id: 'p2', userId: BILAL, name: 'Bilal', bot: false, host: false },
+    { id: 'p2', userId: black, name: 'Bilal', bot: false, host: false },
   ]);
   for (const uci of ucis.split(' ')) chessModule.move(g, g.turnId!, { type: 'move', uci, ply: g.uci.length });
   end?.(g);
@@ -73,19 +73,20 @@ function played(opts: Partial<Record<string, string>>, ucis: string, end?: (g: C
 
 describe('chess PGN rebuilt from the saved moves', () => {
   it.each([
-    { name: 'rated blitz checkmate with an opening', opts: { time: '3+2', rated: 'yes' }, ucis: 'f2f3 e7e5 g2g4 d8h4' },
+    { name: 'rated blitz checkmate with an opening', opts: { time: '3+2' }, ucis: 'f2f3 e7e5 g2g4 d8h4' },
     { name: 'untimed Chess960 resign', opts: { variant: 'chess960', time: 'none' }, ucis: 'e2e4 e7e5 g2g3', end: (g: ChessTable) => g.resign('p2') },
-    { name: 'casual draw by agreement', opts: { time: '5+0' }, ucis: 'e2e4 c7c5 g1f3 d7d6', end: (g: ChessTable) => (g.draw('p1', true), g.draw('p2', true)) },
-    { name: 'rated atomic resign', opts: { variant: 'atomic', time: '10+5', rated: 'yes' }, ucis: 'e2e4 e7e5 g1f3', end: (g: ChessTable) => g.resign('p1') },
+    { name: 'casual draw by agreement with a guest', opts: { time: '5+0' }, ucis: 'e2e4 c7c5 g1f3 d7d6', end: (g: ChessTable) => (g.draw('p1', true), g.draw('p2', true)), black: null },
+    { name: 'rated atomic resign', opts: { variant: 'atomic', time: '10+5' }, ucis: 'e2e4 e7e5 g1f3', end: (g: ChessTable) => g.resign('p1') },
     { name: 'crazyhouse with a drop', opts: { variant: 'crazyhouse', time: '3+0' }, ucis: 'e2e4 d7d5 e4d5 d8d5 b1c3 d5a5 P@d4', end: (g: ChessTable) => g.resign('p2') },
-  ])('$name: the same text the table wrote', ({ opts, ucis, end }) => {
-    const { g, doc } = played(opts, ucis, end);
+  ])('$name: the same text the table wrote', ({ name, opts, ucis, end, black }) => {
+    const { g, doc } = played(opts, ucis, end, black);
     expect(g.over).toBe(true);
+    expect(g.rated, name).toBe(opts.time !== 'none' && black !== null);
     expect(pgnOf(doc)).toBe(g.pgn({ w: 'Asha', b: 'Bilal' }));
   });
 
   it('covers the opening, variant and clock headers, keeps an older stored PGN and never breaks on bad moves', () => {
-    const mate = played({ time: '3+2', rated: 'yes' }, 'f2f3 e7e5 g2g4 d8h4').doc;
+    const mate = played({ time: '3+2' }, 'f2f3 e7e5 g2g4 d8h4').doc;
     expect(mate.opening).not.toBeNull();
     expect(pgnOf(mate)).toContain('[Event "Rated blitz game"]');
     expect(pgnOf(mate)).toContain('[TimeControl "180+2"]');
@@ -174,7 +175,8 @@ describe.skipIf(!MONGO)('lighter saved games (MongoDB)', () => {
 
   it('stores a chess game without its PGN and rebuilds the same one; an older game keeps its own', async () => {
     const asha = await account('lean_chess');
-    const { g } = played({ time: '3+2' }, 'f2f3 e7e5 g2g4 d8h4');
+    // against a bot, so never rated
+    const { g } = played({ time: '3+2' }, 'f2f3 e7e5 g2g4 d8h4', undefined, null);
     const res = await store.chess.settle({
       roomCode: 'LEAN1',
       variant: g.variant,

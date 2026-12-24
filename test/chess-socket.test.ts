@@ -62,7 +62,7 @@ async function room(people: number, bots: number, opts: object) {
 
 describe('Chess over sockets', () => {
   it("two people play fool's mate with game:move; stale and out-of-turn moves are refused", async () => {
-    const people = await room(2, 0, { color: 'black', time: '5+0', rated: 'yes' });
+    const people = await room(2, 0, { color: 'black', time: '5+0' });
     const v = chessOf(people[0]);
     // the host chose black
     expect(v.players.b).toBe(people[0].state!.meId);

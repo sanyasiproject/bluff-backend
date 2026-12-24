@@ -291,10 +291,10 @@ describe.skipIf(!MONGO)('games that cost coins', () => {
     expect(await waiting(...people)).toBe(0);
   });
 
-  it('ranked, 2v2 with a stake, and chess: everyone seated pays the price once, and the result says where it went', async () => {
+  it('Bluff, 2v2 with a stake, and chess: everyone seated pays the price once, and the result says where it went', async () => {
     await s.settings({ coins: { fixed: { chess: 200 } } });
     const tables = [
-      { game: 'bluff', config: { ranked: true }, n: 2, stake: 0 },
+      { game: 'bluff', config: {}, n: 2, stake: 0 },
       { game: 'bluff', config: { teams: true, stake: 100 }, n: 4, stake: 100 },
       { game: 'chess', config: {}, n: 2, stake: 0 },
     ];

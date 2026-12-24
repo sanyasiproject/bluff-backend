@@ -7,7 +7,7 @@ import type { GameRecord, MemberAccount } from '../src/models.js';
 import { Room } from '../src/rooms.js';
 import { createBluffServer } from '../src/server.js';
 import { createStore, type Store } from '../src/services/store.js';
-import { DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, type GameKind } from '../src/types.js';
+import { DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, VOTE_ERROR_TEXT, type GameKind } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (a throwaway database is created and dropped)
@@ -124,7 +124,7 @@ describe.skipIf(!MONGO)('shared seats: stakes, records and stats', () => {
     const { r, people, ids } = await staked(['Asha', 'Ravi', 'Meena', 'Kabir']);
     const [a, b, c, d] = people.map((m) => m.id);
     // a staked table refuses the host's kick mid-game; an admin's remove is the same kick
-    expect(() => r.hostKick(a, c)).toThrow("On staked and ranked tables the host can't remove a player mid-game");
+    expect(() => r.hostKick(a, c)).toThrow(VOTE_ERROR_TEXT.strictKick);
     r.adminRemove(c);
     r.removeMember(b);
     r.removeMember(d);
@@ -164,7 +164,7 @@ describe.skipIf(!MONGO)('shared seats: stakes, records and stats', () => {
         const m = r.addMember(names[i], acc);
         m.games = ['chess'];
         m.hasPairs = true;
-        if (i === 0) r.setConfig(m.id, parseConfig({ decks: 1, bluffRule: 'one', game: 'chess', pairs: true, opts: { rated: 'yes', time: '5+0' } }));
+        if (i === 0) r.setConfig(m.id, parseConfig({ decks: 1, bluffRule: 'one', game: 'chess', pairs: true, opts: { time: '5+0' } }));
         return m;
       });
       r.start(people[0].id);

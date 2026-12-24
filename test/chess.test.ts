@@ -7,15 +7,17 @@ import { parseConfig } from '../src/validate.js';
 const cfg = (opts: Record<string, string | number>): GameConfig => parseConfig({ decks: 1, bluffRule: 'one', game: 'chess', opts });
 const W = 'p1';
 const B = 'p2';
+const ASHA = 'a'.repeat(24);
+const BILAL = 'b'.repeat(24);
 
-/** a table with p1 white (host picks white) and a hand-moved clock */
-function table(opts: Record<string, string | number> = {}, fen?: string, bots: string[] = []) {
+/** a table with p1 white (host picks white) and a hand-moved clock; p2 is a guest unless they are to play for ratings */
+function table(opts: Record<string, string | number> = {}, fen?: string, bots: string[] = [], p2: { userId: string | null; shared?: boolean; cup?: boolean } = { userId: null }) {
   const g = new ChessTable([W, B], cfg({ color: 'white', ...opts }), (n) => n - 1, bots, fen);
   let t = 1_000_000;
   g.now = () => t;
   g.seat([
-    { id: W, userId: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'Asha', bot: bots.includes(W), host: true },
-    { id: B, userId: 'bbbbbbbbbbbbbbbbbbbbbbbb', name: 'Bilal', bot: bots.includes(B), host: false },
+    { id: W, userId: ASHA, name: 'Asha', bot: bots.includes(W), host: true },
+    { id: B, name: 'Bilal', bot: bots.includes(B), host: false, ...p2 },
   ]);
   return { g, tick: (ms: number) => (t += ms) };
 }
@@ -176,10 +178,23 @@ describe('chess offers', () => {
     // white asked on white's turn: two plies, back to the start
     expect(g.uci).toEqual([]);
     expect(g.view().fen).toBe(g.initialFen);
-    const r = table({ rated: 'yes', time: '5+0' }).g;
+    const r = table({ time: '5+0' }, undefined, [], { userId: BILAL }).g;
     expect(r.rated).toBe(true);
     mv(r, 'e2e4');
     expect(() => chessModule.move(r, W, { type: 'takeback' })).toThrow('No takebacks in rated games');
+  });
+
+  it('is rated on a clock between two different accounts, always: never untimed, with a guest or a bot, against yourself, with a shared seat or in a cup', () => {
+    const rated = (opts: Record<string, string | number>, p2: { userId: string | null; shared?: boolean; cup?: boolean }, bots: string[] = []) => table(opts, undefined, bots, p2).g.rated;
+    for (const time of ['1+0', '3+2', '10+0', '15+10']) expect(rated({ time }, { userId: BILAL }), time).toBe(true);
+    // the old switch from older apps says nothing any more
+    expect(rated({ time: '5+0', rated: 'no' }, { userId: BILAL })).toBe(true);
+    expect(rated({ time: 'none', rated: 'yes' }, { userId: BILAL })).toBe(false);
+    expect(rated({ time: '5+0' }, { userId: null })).toBe(false);
+    expect(rated({ time: '5+0' }, { userId: ASHA })).toBe(false);
+    expect(rated({ time: '5+0' }, { userId: BILAL }, [B])).toBe(false);
+    expect(rated({ time: '5+0' }, { userId: BILAL, shared: true })).toBe(false);
+    expect(rated({ time: '5+0' }, { userId: BILAL, cup: true })).toBe(false);
   });
 
   it('a bot answers: takebacks yes, draws no', () => {

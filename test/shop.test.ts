@@ -249,8 +249,8 @@ describe.skipIf(!MONGO)('coin shop (MongoDB)', () => {
     const season = store.settings.rankedSeason;
     await users.updateOne({ _id: a.oid }, { $set: { ranked: { season, mu: 25, sigma: 6, points: 500, floor: 300, games: 4, wins: 2, day: istDay(), today: 0 } } });
     const res = await store.ranked.rate([
-      { memberId: 'b', userId: b.oid, won: true, place: 1 },
-      { memberId: 'a', userId: a.oid, won: false, place: null },
+      { memberId: 'b', userId: b.id, won: true, rank: 1, side: 'b' },
+      { memberId: 'a', userId: a.id, won: false, rank: 2, side: 'a' },
     ]);
     expect(res.get('a')).toMatchObject({ before: 500, after: 500, held: 'shield' });
     const after = await doc(a.oid);

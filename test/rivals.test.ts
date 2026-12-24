@@ -55,7 +55,7 @@ describe('rival tags', () => {
 
 const CONFIG: GameConfig = parseConfig({
   game: 'bluff', decks: 1, bluffRule: 'all', stake: 0, peeks: 0, bets: false, teams: false,
-  handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert', saza: false, secretLies: false, ranked: false,
+  handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert', saza: false, secretLies: false,
 });
 
 let seq = 0;

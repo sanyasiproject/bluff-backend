@@ -57,15 +57,13 @@ describe('seat limits: the shared helper', () => {
     expect(MAX_PLAYERS).toBe(MAX_SEATS_STRICT);
   });
 
-  it('casual 8; ranked Bluff, cup matches and one phone 5; Pair up 5 sides of 2; 2v2 exactly 4', () => {
+  it('8 online; cup matches and one phone 5; Pair up 5 sides of 2; 2v2 exactly 4', () => {
     expect(seatLimitOf('bluff')).toBe(8);
     expect(seatCapOf('bluff')).toBe(8);
     expect(seatLimitOf('ludo')).toBe(4);
     expect(seatLimitOf('uttt')).toBe(2);
     expect(seatLimitOf('barsaat')).toBe(5);
-    // ranked counts for Bluff only
-    expect(seatLimitOf('bluff', { ranked: true })).toBe(5);
-    expect(seatLimitOf('crazy7', { ranked: true })).toBe(8);
+    expect(seatLimitOf('bluff', { cup: true })).toBe(5);
     expect(seatLimitOf('snakes', { cup: true })).toBe(5);
     expect(seatLimitOf('ludo', { cup: true })).toBe(4);
     expect(seatLimitOf('darts', { offline: true })).toBe(5);
@@ -78,14 +76,14 @@ describe('seat limits: the shared helper', () => {
     // real-time games can't share seats: Pair up changes nothing
     expect(seatPairsOn('bomb', { pairs: true })).toBe(false);
     expect(seatCapOf('bomb', { pairs: true })).toBe(8);
-    // Pair up is off with 2v2 or ranked Bluff
-    expect(seatCapOf('bluff', { pairs: true, ranked: true })).toBe(5);
+    // Pair up works in Bluff too; it is off with 2v2
+    expect(seatCapOf('bluff', { pairs: true })).toBe(10);
     expect(seatCapOf('bluff', { pairs: true, teams: true })).toBe(4);
     expect(seatLimitOf('bluff', { teams: true })).toBe(4);
     expect(seatLimitOf('rang', { teams: true })).toBe(4);
     // Crazy 7 has no teams: the switch changes nothing
     expect(seatLimitOf('crazy7', { teams: true })).toBe(8);
-    expect(seatRulesOf(config('bluff', { ranked: true }), true)).toEqual({ ranked: true, teams: false, pairs: false, cup: true });
+    expect(seatRulesOf(config('bluff'), true)).toEqual({ teams: false, pairs: false, cup: true });
     expect(playersRangeText(2, 8)).toBe('2–8 players');
     expect(playersRangeText(4, 4)).toBe('4 players');
   });
@@ -123,24 +121,24 @@ describe('seat limits in a room', () => {
     expect(() => r.setConfig(people[0].id, config('ludo'))).toThrow('Ludo is for 2 to 4 players. Move 4 to watching first');
   });
 
-  it('ranked Bluff seats 5: turning it on with 6 seated is refused, and turning it off seats the one waiting', () => {
+  it('a game for 5 with 6 seated is refused, and going back to one for 8 seats the one waiting', () => {
     const { r, people, add } = lobby(6);
-    expect(() => r.setConfig(people[0].id, config('bluff', { ranked: true }))).toThrow('Ranked tables are for 2 to 5 players. Move 1 to watching first');
+    expect(() => r.setConfig(people[0].id, config('barsaat'))).toThrow('is for 2 to 5 players. Move 1 to watching first');
     r.setWatching(people[0].id, people[5].id, true);
-    r.setConfig(people[0].id, config('bluff', { ranked: true }));
+    r.setConfig(people[0].id, config('barsaat'));
     expect(r.seatLimit).toBe(5);
     const late = add('P7');
     expect(late.watching).toBe(true);
     expect(() => r.setWatching(late.id, late.id, false)).toThrow('All 5 seats are taken');
-    // casual again: the newcomer waiting for a seat sits down (P6 chose to watch and stays put)
+    // Bluff again: the newcomer waiting for a seat sits down (P6 chose to watch and stays put)
     r.setConfig(people[0].id, config('bluff'));
     expect(late.watching).toBe(false);
     expect(people[5].watching).toBe(true);
     expect(seated(r)).toBe(6);
   });
 
-  it('ranked counts for Bluff only: ranked Crazy 7 still seats 8', () => {
-    const { r } = lobby(8, 'crazy7', { ranked: true });
+  it('being ranked takes no seats away: 8 at a Bluff table, also from an app that still sends the old switch', () => {
+    const { r } = lobby(8, 'bluff', { ranked: true });
     expect(r.seatLimit).toBe(8);
     expect(seated(r)).toBe(8);
   });

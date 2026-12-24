@@ -123,7 +123,7 @@ describe.skipIf(!MONGO)('season pass (MongoDB)', () => {
   async function play(seats: Seat[], opts: { seconds?: number; status?: GameRecord['status']; game?: GameKind } = {}) {
     const record = {
       roomCode: 'PASS',
-      config: { ...CONFIG, game: opts.game ?? 'bluff', ranked: false },
+      config: { ...CONFIG, game: opts.game ?? 'bluff' },
       status: opts.status ?? 'finished',
       startedAt: new Date(Date.now() - (opts.seconds ?? 90) * 1000),
       endedAt: new Date(),

@@ -116,12 +116,13 @@ export class ChessTable implements TableGame<Card> {
     for (const id of order) this.stats.set(id, emptyStats());
     // the host (first seat until onStart says otherwise) gets the colour they chose
     this.colors = this.pickColors(order[0], rand);
-    this.rated = gameOpt<string>(config, 'rated') === 'yes' && clock !== null && botIds.length === 0;
+    // seat() decides it, once the accounts are known
+    this.rated = false;
     this.armAbort();
   }
 
-  /** the room's seats: the host's colour choice (a rematch swaps), accounts and names; a rated game needs two different accounts */
-  seat(seats: { id: string; userId: string | null; name: string; bot: boolean; host: boolean; shared?: boolean }[]): void {
+  /** the room's seats: the host's colour choice (a rematch swaps), accounts and names; decides whether it is rated */
+  seat(seats: { id: string; userId: string | null; name: string; bot: boolean; host: boolean; shared?: boolean; cup?: boolean }[]): void {
     const host = seats.find((s) => s.host)?.id ?? this.order[0];
     if (this.uci.length === 0) {
       this.colors = this.pickColors(host, secureRandom);
@@ -130,9 +131,8 @@ export class ChessTable implements TableGame<Card> {
     for (const s of seats) this.names[s.id] = s.name;
     const acc = (c: ChessColor) => seats.find((s) => s.id === this.colors[c] && !s.bot)?.userId ?? null;
     this.accounts = { w: acc('w'), b: acc('b') };
-    if (!this.accounts.w || !this.accounts.b || this.accounts.w === this.accounts.b) this.rated = false;
-    // a shared seat (two people on one side) never moves ratings
-    if (seats.some((s) => s.shared)) this.rated = false;
+    // two different accounts on a clock always play for their chess ratings; a shared seat (two people on one side) or a cup match never does
+    this.rated = this.left !== null && !!this.accounts.w && !!this.accounts.b && this.accounts.w !== this.accounts.b && !seats.some((s) => s.shared || s.cup);
     lastColors.set(pairKey(this.order[0], this.order[1]), { white: this.colors.w, at: Date.now() });
     if (lastColors.size > 2000) for (const [k, v] of lastColors) if (Date.now() - v.at > REMATCH_MS) lastColors.delete(k);
   }
@@ -259,7 +259,7 @@ export class ChessTable implements TableGame<Card> {
     return theirs ? [ev({ type: 'offer', playerId: id, offer: 'draw', answer: 'no' })] : [];
   }
 
-  /** no accept: ask to take your last move back; accept: answer the other side (casual games only) */
+  /** no accept: ask to take your last move back; accept: answer the other side (unrated games only) */
   takeback(id: string, accept?: boolean): GameEvent[] {
     const c = this.mustPlay(id);
     if (this.rated) throw new GameError('No takebacks in rated games');

@@ -104,11 +104,11 @@ describe('shared seats: the lobby', () => {
     // a real-time game can't share seats: it seats 4 at most
     const six = lobby(['Asha', 'Ravi', 'Meena', 'Kabir', 'Esha', 'Dev'], 'gomoku');
     expect(() => six.r.setConfig(six.people[0].id, config('fruit'))).toThrow('Fruit Slice Duel is for 2 to 4 players. Move 2 to watching first');
-    // ranked Bluff keeps the setting but plays without it
-    const ranked = lobby(['Asha', 'Ravi', 'Meena'], 'bluff', { ranked: true });
-    expect(ranked.r.config.pairs).toBe(true);
-    expect(ranked.r.pairsOn).toBe(false);
-    expect(ranked.r.view(ranked.people[0].id).sides).toBeNull();
+    // Bluff shares seats too, though every game is ranked
+    const bluff = lobby(['Asha', 'Ravi', 'Meena'], 'bluff', {}, true);
+    expect(bluff.r.pairsOn).toBe(true);
+    expect(bluff.r.ranked).toBe(true);
+    expect(bluff.r.view(bluff.people[0].id).sides).toHaveLength(2);
   });
 });
 
@@ -332,8 +332,8 @@ describe('shared seats: bots', () => {
 });
 
 describe('shared seats: chess', () => {
-  it('a rated chess game with a shared seat is played unrated', () => {
-    const rated = { opts: { rated: 'yes', time: '5+0' } };
+  it('two accounts on a clock play for their chess ratings; with a shared seat nobody does', () => {
+    const rated = { opts: { time: '5+0' } };
     const solo = lobby(['Asha', 'Ravi'], 'chess', rated, true);
     solo.r.start(solo.people[0].id);
     expect((solo.r.plugged as unknown as { rated: boolean }).rated).toBe(true);

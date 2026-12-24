@@ -25,7 +25,7 @@ import {
 import type { InviteService } from './invites.js';
 import type { LeagueService } from './league.js';
 import type { MissionCounts, MissionDone, MissionService } from './missions.js';
-import type { RankedService } from './ranked.js';
+import { rankedSeats, type RankedService } from './ranked.js';
 import type { RivalService } from './rivals.js';
 import type { SeasonPassService } from './seasonPass.js';
 import { coinLedger } from './coinLedger.js';
@@ -127,6 +127,8 @@ export class GameRecorder {
     const durationSec = Math.round((record.endedAt.getTime() - record.startedAt.getTime()) / 1000);
     // only real games count towards the daily rewards: finished and long enough
     const counts = finished && durationSec >= MIN_REWARD_GAME_SEC;
+    // who this game moves rank points for: a game somebody stopped too (they come last)
+    const rated = durationSec >= MIN_REWARD_GAME_SEC ? rankedSeats(record) : [];
     const nameOf = new Map(record.players.map((p) => [p.memberId, p.name]));
     const players: (GamePlayerDoc & { memberId: string })[] = record.players.map((p) => ({
       memberId: p.memberId,
@@ -206,7 +208,7 @@ export class GameRecorder {
     if ((record.config.game ?? 'bluff') === 'bluff') await this.addHabits(players);
     // missions move only with games that count, like the daily ladder; finished ones are paid as they're saved
     const missionsDone = counts
-      ? await this.countMissions(players, record.config, secretDone, (p) => boostOfP(p).coins, addBoostCoins)
+      ? await this.countMissions(players, record.config, new Set(rated.map((s) => s.memberId)), secretDone, (p) => boostOfP(p).coins, addBoostCoins)
       : new Map<string, MissionDone[]>();
     // the weekly friends league counts games of 2+ logged-in people that count; never coins
     const people = players.filter((p) => p.userId && !p.kicked);
@@ -224,16 +226,11 @@ export class GameRecorder {
             return new Map<string, NonNullable<CoinResult['welcome']>>();
           })
         : new Map<string, NonNullable<CoinResult['welcome']>>();
-    // a ranked Bluff table that finished and counts moves each player's rank points (Crazy 7 is never ranked)
-    const ranks =
-      counts && record.config.ranked && (record.config.game ?? 'bluff') === 'bluff' && people.length >= 2
-        ? await this.ranked
-            .rate(people.map((p) => ({ memberId: p.memberId, userId: p.userId!, won: p.won, place: p.place })), new Date(), record.config.teams)
-            .catch((err: Error) => {
-              console.error('[ranked] could not rate a game:', err.message);
-              return new Map<string, NonNullable<CoinResult['rank']>>();
-            })
-        : new Map<string, NonNullable<CoinResult['rank']>>();
+    // every game is ranked: each person's rank points move by where they finished
+    const ranks = await this.ranked.rate(rated).catch((err: Error) => {
+      console.error('[ranked] could not rate a game:', err.message);
+      return new Map<string, NonNullable<CoinResult['rank']>>();
+    });
 
     // season pass XP: games that count, wins and missions finished, for logged-in people who weren't removed
     const passXp = new Map<string, number>();
@@ -479,15 +476,15 @@ export class GameRecorder {
   private async countMissions(
     players: (GamePlayerDoc & { memberId: string })[],
     config: GameRecord['config'],
+    /** whose rank points this game moves */
+    rated: Set<string>,
     secretDone: Set<string>,
     coinBoostOf: (p: GamePlayerDoc & { memberId: string }) => number,
     onBoost: (memberId: string, extra: number) => void,
   ): Promise<Map<string, MissionDone[]>> {
     const crazy7 = config.game === 'crazy7';
     const bluff = (config.game ?? 'bluff') === 'bluff';
-    // ranked counts only where it rates: Bluff with 2+ logged-in people (bots can't sit at a ranked table)
     const counted = players.filter((p) => p.userId && !p.kicked);
-    const ranked = !!config.ranked && bluff && counted.length >= 2;
     // a failed friends lookup only loses this game's friends missions
     const friends = await this.friendPairs(counted.map((p) => p.userId!.toHexString())).catch((err: Error) => {
       console.error('[missions] could not read friends:', err.message);
@@ -512,8 +509,8 @@ export class GameRecorder {
         secrets: secretDone.has(p.memberId) ? 1 : 0,
         bluffWins: bluff && p.won ? 1 : 0,
         bluffs: bluff ? p.stats.bluffs : 0,
-        rankedGames: ranked ? 1 : 0,
-        rankedWins: ranked && p.won ? 1 : 0,
+        rankedGames: rated.has(p.memberId) ? 1 : 0,
+        rankedWins: rated.has(p.memberId) && p.won ? 1 : 0,
         teamWins: config.teams && bluff && p.won ? 1 : 0,
         friendWins: withFriend && p.won ? 1 : 0,
         lastCalls: crazy7 ? (p.stats.lastCalls ?? 0) : 0,

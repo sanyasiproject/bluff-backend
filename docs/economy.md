@@ -38,7 +38,7 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 | `gift` (out) | `UserService.giftCoins` | the same coins the friend gets |
 | `admin` (out) | `UserService.adjustCoins` | any amount, audited |
 
-Not coins: level-ups, ranked points, league, rivals and chess ratings pay none. Stopped games move nothing, except a staked game a player ended before anyone finished 1st: every player's held stake is lost.
+Not coins: level-ups, ranked points, league, rivals and chess ratings pay none. Stopped games move no coins, except a staked game a player ended before anyone finished 1st: every player's held stake is lost.
 Balances never go below zero (a bet takes what is left; a stake is held in full at Start or the start is refused).
 While a staked game runs its players can't buy in the shop, buy a hard mission or gift coins (`Finish your staked game first`).
 
@@ -60,7 +60,7 @@ The admin sets each price (`CoinRules`, 0 to 1,000,000). **0 switches it off**: 
 | `hardMission` | 10,000 | one extra hard mission a week, 3,000 XP and no coins | `extras` |
 
 - Two dice are part of the game's own price: taken at Start with it, and given back by the same rules.
-- What is never sold where: `comeback`, `rethrow`, `radar` and big messages are refused at staked, ranked and cup tables, big messages also over a rated chess game. Two dice can't be picked in a cup, offline, in a saved preset or as an admin's default.
+- What is never sold where: `comeback`, `rethrow`, `radar` and big messages are refused at staked and cup tables. Rank is no reason to refuse them: every game is ranked. Two dice can't be picked in a cup, offline, in a saved preset or as an admin's default.
 - Only people with an account can buy; bots never do. A server without accounts sells nothing.
 - Coins are only spent here, never won back.
 - Coins already lost in a running game's bets buy neither extras nor messages, also after leaving that game: the winner gets them when it ends.

@@ -14,7 +14,7 @@ function parsePresetName(value: unknown): string {
   return name;
 }
 
-/** bots seated with the preset: none for games without bots, never every seat (the table's seats: up to 8 casual, 5 ranked or Pair up) */
+/** bots seated with the preset: none for games without bots, never every seat (the table's seats: up to 8, 5 with Pair up) */
 function parsePresetBots(value: unknown, config: GameConfig): number {
   const game = config.game;
   const info = GAME_CATALOG.find((g) => g.kind === game);

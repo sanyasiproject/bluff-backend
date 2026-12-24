@@ -12,7 +12,7 @@ export interface SeatGrace {
 }
 
 /**
- * Holds the seat of a player whose phone dropped mid-game: once the grace runs out (shorter on staked and ranked tables)
+ * Holds the seat of a player whose phone dropped mid-game: once the grace runs out (shorter on staked tables and in cups)
  * they forfeit as if they had left. Seats are held only while another person is connected to the table; a shared seat is offline
  * only when every person playing it is.
  */

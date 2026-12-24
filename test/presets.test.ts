@@ -91,13 +91,15 @@ describe.skipIf(!MONGO)('presets and PIN invites (MongoDB)', () => {
     expect((await api().post('/api/me/presets').set(auth).send({ name: 'One more', config: LUDO })).status).toBe(200);
   });
 
-  it('preset bots follow the table: up to 7 at a casual 8-seat table, 4 when ranked or with Pair up', async () => {
+  it('preset bots follow the table: up to 7 at an 8-seat table, 4 with Pair up; the old Ranked switch is dropped', async () => {
     const me = await register('preset_c', 'Pc');
     const auth = bearer(me.token);
     const bluff = { game: 'bluff', decks: 1, bluffRule: 'one', stake: 0 };
     expect((await api().post('/api/me/presets').set(auth).send({ name: 'Eight', config: bluff, bots: 7 })).status).toBe(200);
     expect((await api().post('/api/me/presets').set(auth).send({ name: 'Nine', config: bluff, bots: 8 })).body.error).toBe('Bots must be 0 to 7');
-    expect((await api().post('/api/me/presets').set(auth).send({ name: 'Ranked', config: { ...bluff, ranked: true }, bots: 5 })).body.error).toBe('Bots must be 0 to 4');
+    const old = await api().post('/api/me/presets').set(auth).send({ name: 'Ranked', config: { ...bluff, ranked: true }, bots: 5 });
+    expect(old.status).toBe(200);
+    expect(old.body.preset.config).not.toHaveProperty('ranked');
     const snakes = { ...bluff, game: 'snakes', pairs: true };
     expect((await api().post('/api/me/presets').set(auth).send({ name: 'Pairs', config: snakes, bots: 5 })).body.error).toBe('Bots must be 0 to 4');
   });

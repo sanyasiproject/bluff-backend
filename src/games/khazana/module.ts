@@ -72,7 +72,7 @@ export const khazanaModule: GameModule<KhazanaGame> = {
   kind: 'khazana',
   create: (order, config, rand, botIds) => new KhazanaGame(order, config, rand, botIds),
   view: (g, meId, seated) => ({ kind: 'khazana', khazana: g.view(meId, seated) }),
-  // staked and ranked tables: watchers see no tips until the game is over
+  // staked tables and cup matches: watchers see no tips until the game is over
   watchView: (g) => ({ kind: 'khazana', khazana: g.view('', false, true) }),
   move(g, playerId, raw) {
     const m = parseKhazanaMove(raw);

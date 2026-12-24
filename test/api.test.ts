@@ -8,6 +8,7 @@ import { istDay, istWeek } from '../src/days.js';
 import { emptyHabits, mergeHabits } from '../src/habits.js';
 import type { GameRecord } from '../src/models.js';
 import { createStore, type Store } from '../src/services/store.js';
+import { RANK_KICK_WAIT_MS, VOTE_ERROR_TEXT } from '../src/types.js';
 import type {
   AuditEntry,
   FriendOnlineEvent,
@@ -688,10 +689,14 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
 
     let kicked = false;
     other.socket.on('room:kicked', () => (kicked = true));
-    // a casual table: on staked ones the host can't remove a player mid-game (test/vote-rules.test.ts)
+    // no stake, but it counts for rank: the host can remove a player mid-game only when they hold it up (test/ranked.test.ts)
     await send(host, 'room:config', { decks: 1, bluffRule: 'all', stake: 0 });
     await send(host, 'room:start');
     await until(() => other.state?.phase === 'playing');
+    expect(await send(host, 'room:kick', { memberId: otherId })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.rankedKick });
+    const room = server.rooms.get(host.state!.code);
+    room.movedAt = new Date(Date.now() - RANK_KICK_WAIT_MS);
+    room.game!.turnId = otherId;
     expect(await send(host, 'room:kick', { memberId: otherId })).toEqual({ ok: true });
     await until(() => kicked && host.state?.phase === 'over');
     expect(host.state!.players.map((p) => p.id)).not.toContain(otherId);

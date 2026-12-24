@@ -103,19 +103,20 @@ describe.skipIf(!MONGO)('paid extras, the odd moments', () => {
     await until(() => heard(c, 'throw') === 3, 'three throws');
   });
 
-  it('no big message over a rated chess game; a casual one is fine', async () => {
+  it('a big message over a chess game: fine while it is only rated, refused with a stake', async () => {
     const [a, b] = [await fan('Asha'), await fan('Ravi')];
-    const code = await s.room([a, b], { opts: { rated: 'yes', time: '3+2' } }, 'chess');
+    const code = await s.room([a, b], { opts: { time: '3+2' } }, 'chess');
     expect(await send(a, 'room:start')).toEqual({ ok: true });
     await until(() => a.state?.phase === 'playing', 'the game');
     expect((a.state!.plugged as { chess: { rated: boolean } }).chess.rated).toBe(true);
-    expect(await send(b, 'room:big', BIG)).toEqual({ ok: false, error: COIN_TEXT.extraFriendly });
-    expect(heard(a, 'room:msg')).toBe(0);
-    const [c, d] = [await fan('Chitra'), await fan('Dev')];
-    await s.room([c, d], { opts: { rated: 'no', time: '3+2' } }, 'chess');
-    expect(await send(c, 'room:start')).toEqual({ ok: true });
-    expect((await send(d, 'room:big', BIG)).ok).toBe(true);
+    expect((await send(b, 'room:big', BIG)).ok).toBe(true);
     expect(roomOf(code).phase).toBe('playing');
+    const [c, d] = [await fan('Chitra'), await fan('Dev')];
+    await s.room([c, d], { stake: 100, opts: { time: '3+2' } }, 'chess');
+    expect(await send(c, 'room:start')).toEqual({ ok: true });
+    await until(() => c.state?.phase === 'playing', 'the staked game');
+    expect(await send(d, 'room:big', BIG)).toEqual({ ok: false, error: COIN_TEXT.extraFriendly });
+    expect(heard(c, 'room:msg')).toBe(0);
   });
 
   it('coins on their way out are off the table at once, and back when it was too late', async () => {
