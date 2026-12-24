@@ -15,6 +15,7 @@ import {
   type HardMissionResponse,
   type LeagueResponse,
   type MissionsResponse,
+  type PassClaimAllResponse,
   type PassClaimResponse,
   type PassResponse,
   type ProfileOverview,
@@ -177,6 +178,15 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
       const tier = asPayload(req.body).tier;
       if (typeof tier !== 'number' || !Number.isInteger(tier)) throw new ApiError(400, 'That tier is not on the pass');
       const body: PassClaimResponse = await store.pass.claim(currentUser(res)._id, tier);
+      res.json(body);
+    }),
+  );
+
+  // claim every reached tier's reward at once
+  r.post(
+    '/pass/claim-all',
+    ah(async (_req, res) => {
+      const body: PassClaimAllResponse = await store.pass.claimAll(currentUser(res)._id);
       res.json(body);
     }),
   );

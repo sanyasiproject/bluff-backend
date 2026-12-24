@@ -6,6 +6,7 @@ import type { UserDoc } from '../src/db/documents.js';
 import type { GameRecord, GameRecordPlayer } from '../src/models.js';
 import { createBluffServer } from '../src/server.js';
 import { passViewOf } from '../src/services/seasonPass.js';
+import { coinLedger } from '../src/services/coinLedger.js';
 import { createStore, type Store } from '../src/services/store.js';
 import {
   MAX_SHIELDS,
@@ -19,6 +20,7 @@ import {
   type CoinResult,
   type GameConfig,
   type GameKind,
+  type PassClaimAllResponse,
   type PassClaimResponse,
   type PassResponse,
   type PublicUser,
@@ -232,6 +234,96 @@ describe.skipIf(!MONGO)('season pass (MongoDB)', () => {
     expect(swapped.pass.tiers[14].claimed).toBe(true);
   });
 
+  /** what these tiers hold together, shields counted apart */
+  const holds = (tiers: number[]) => {
+    const sum = (kind: string) => tiers.reduce((n, t) => n + (PASS_TIERS[t - 1].kind === kind ? PASS_TIERS[t - 1].amount : 0), 0);
+    return { coins: sum('coins'), xp: sum('xp'), shields: sum('shield') };
+  };
+  const upTo = (n: number, not: number[] = []) => Array.from({ length: n }, (_, i) => i + 1).filter((t) => !not.includes(t));
+  const paidToday = () => coinLedger.unflushed().get(istDay())?.in.pass ?? 0;
+
+  it('claims every reached tier at once, and only those', async () => {
+    const a = await account();
+    await expect(store.pass.claimAll(a.oid)).rejects.toMatchObject({ status: 409, message: 'Nothing to claim right now' });
+    // 12 tiers reached, 2 and 7 taken before
+    await setPass(a.oid, 12 * PASS_TIER_XP + 40, [2, 7]);
+    const before = await doc(a.oid);
+    const counted = paidToday();
+    const tiers = upTo(12, [2, 7]);
+    const all = await store.pass.claimAll(a.oid);
+    expect(all).toMatchObject({ tiers, ...holds(tiers), shieldsSwapped: 0 });
+    expect(all.pass).toMatchObject({ tier: 12, claimable: 0, xp: 12 * PASS_TIER_XP + 40 });
+    expect(all.pass.tiers.filter((t) => t.claimed).map((t) => t.tier)).toEqual(upTo(12));
+
+    const after = await doc(a.oid);
+    expect(after.coins - before.coins).toBe(all.coins);
+    expect(after.stats.bonusXp - before.stats.bonusXp).toBe(all.xp);
+    expect(after.shop?.shields).toBe(1);
+    expect(after.pass!.claimed.slice().sort((x, y) => x - y)).toEqual(upTo(12));
+    expect(all.user.coins).toBe(after.coins);
+    expect(paidToday() - counted).toBe(all.coins);
+
+    // nothing is left, by either way
+    await expect(store.pass.claimAll(a.oid)).rejects.toMatchObject({ status: 409 });
+    await expect(store.pass.claim(a.oid, 3)).rejects.toMatchObject({ status: 409, message: 'You already claimed that tier' });
+    expect((await doc(a.oid)).coins).toBe(after.coins);
+    // the shop still works on top of it
+    expect((await store.shop.get(a.oid)).shields).toBe(1);
+    // the next tier is one more to claim
+    await store.pass.addXp(a.oid, PASS_TIER_XP);
+    expect(await store.pass.claimAll(a.oid)).toMatchObject({ tiers: [13], ...holds([13]) });
+  });
+
+  it('pays every tier once when taps come at the same time', async () => {
+    for (let round = 0; round < 6; round++) {
+      const a = await account();
+      await setPass(a.oid, 30 * PASS_TIER_XP);
+      const before = await doc(a.oid);
+      const taps = await Promise.allSettled([
+        store.pass.claimAll(a.oid),
+        store.pass.claim(a.oid, 5),
+        store.pass.claimAll(a.oid),
+        store.pass.claim(a.oid, 30),
+        store.pass.claim(a.oid, 3),
+        store.pass.claimAll(a.oid),
+      ]);
+      for (const t of taps) if (t.status === 'rejected') expect((t.reason as { status: number }).status).toBe(409);
+      const after = await doc(a.oid);
+      const want = holds(upTo(30));
+      expect(after.pass!.claimed.slice().sort((x, y) => x - y)).toEqual(upTo(30));
+      expect(after.coins - before.coins).toBe(want.coins);
+      expect(after.stats.bonusXp - before.stats.bonusXp).toBe(want.xp);
+      expect(after.shop?.shields).toBe(want.shields);
+    }
+  });
+
+  it('gives only the shields that fit and coins for the rest', async () => {
+    const a = await account();
+    await setPass(a.oid, 30 * PASS_TIER_XP);
+    await users.updateOne({ _id: a.oid }, { $set: { 'shop.shields': MAX_SHIELDS - 1 } });
+    const before = await doc(a.oid);
+    const all = await store.pass.claimAll(a.oid);
+    expect(all).toMatchObject({ shields: 1, shieldsSwapped: 2, coins: holds(upTo(30)).coins + 2 * PASS_SHIELD_COINS });
+    const after = await doc(a.oid);
+    expect(after.shop?.shields).toBe(MAX_SHIELDS);
+    expect(after.coins - before.coins).toBe(all.coins);
+  });
+
+  it('claims all over the API', async () => {
+    const a = await account();
+    expect((await api().post('/api/me/pass/claim-all')).status).toBe(401);
+    const none = await api().post('/api/me/pass/claim-all').set(bearer(a.token));
+    expect(none.status).toBe(409);
+    expect(none.body.error).toBe('Nothing to claim right now');
+    await setPass(a.oid, 410);
+    const res = await api().post('/api/me/pass/claim-all').set(bearer(a.token));
+    expect(res.status).toBe(200);
+    const body = res.body as PassClaimAllResponse;
+    expect(body).toMatchObject({ tiers: [1, 2, 3, 4], ...holds([1, 2, 3, 4]) });
+    expect(body.user.coins).toBe((await doc(a.oid)).coins);
+    expect((await api().get('/api/me/pass').set(bearer(a.token))).body).toMatchObject({ tier: 4, claimable: 0 });
+  });
+
   it('serves the pass and claims over the API', async () => {
     const a = await account();
     const empty = await api().get('/api/me/pass').set(bearer(a.token));
@@ -264,6 +356,7 @@ describe.skipIf(!MONGO)('season pass (MongoDB)', () => {
     expect(fresh).toMatchObject({ season: season + 1, xp: 0, tier: 0, claimable: 0 });
     expect(fresh.tiers.every((t) => !t.claimed)).toBe(true);
     await expect(store.pass.claim(a.oid, 3)).rejects.toMatchObject({ status: 400, message: 'Reach tier 3 first' });
+    await expect(store.pass.claimAll(a.oid)).rejects.toMatchObject({ status: 409, message: 'Nothing to claim right now' });
 
     // the first game of the new season starts the count from its own XP
     await store.pass.addXp(a.oid, 60);

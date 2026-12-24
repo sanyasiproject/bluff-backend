@@ -13,7 +13,7 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 | `spin` | `SpinService.spin` | one spin a day: 100 / 250 / 500 / 1,000 / 2,500 / 10,000 coins or XP; no prize twice in a row, 500+ after three small ones; expected about 514 coins a day (was 443 before 2026-11-29) |
 | `daily_games` | `GameRecorder.payDailyGameRewards` | at 1, 3, 5, 10, 20, 50 counted games: 100, 300, 500, 1,000, 2,000, 5,000 (8,900 a day at 50 games); Coin Magnet +25% |
 | `missions` | `MissionService.change` | 4 daily (150–350 each, about 810 a set) and 4 weekly (1,000–3,000, about 6,450 a set); Coin Magnet +25% |
-| `pass` | `SeasonPassService.claim` | 30 tiers, 13,740 coins in all (+750 when a shield tier is swapped for coins) |
+| `pass` | `SeasonPassService.claim`, `SeasonPassService.claimAll` | 30 tiers, 13,740 coins in all (+750 when a shield tier is swapped for coins) |
 | `win` | `GameRecorder.settleStake` | the pot: every seat's stake; a bot's seat stake is new coins |
 | `bet` (in) | `GameRecorder.settleBets` | a won bet; won from a bot it is new coins |
 | `gift` (in) | `UserService.giftCoins` | up to `DAILY_GIFT_LIMIT` (100) a day from a friend |

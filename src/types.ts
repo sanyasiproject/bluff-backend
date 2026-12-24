@@ -3976,7 +3976,7 @@ export interface DmClearedEvent {
   other: string;
 }
 
-// ---------- season pass: a free reward track for the ranked season now on (its own cycles while none is booked), claimed tier by tier ----------
+// ---------- season pass: a free reward track for the ranked season now on (its own cycles while none is booked), claimed tier by tier or all at once ----------
 
 /** pass XP from one game that counts (both games), a win on top, and each daily or weekly mission it finished */
 export const PASS_XP = { game: 20, win: 20, mission: 30 } as const;
@@ -4063,6 +4063,19 @@ export interface PassClaimResponse {
   got: PassReward;
   /** a shield tier paid coins because they already held MAX_SHIELDS */
   shieldSwapped: boolean;
+  user: PublicUser;
+}
+
+/** POST /api/me/pass/claim-all: the pass after it, the tiers it paid, what they gave together, and the account */
+export interface PassClaimAllResponse {
+  pass: PassResponse;
+  /** the tiers just paid, lowest first */
+  tiers: number[];
+  coins: number;
+  xp: number;
+  shields: number;
+  /** shield tiers that paid coins (already in `coins`) because they held MAX_SHIELDS */
+  shieldsSwapped: number;
   user: PublicUser;
 }
 

@@ -9,6 +9,7 @@ import {
   PASS_TIER_XP,
   PASS_TIERS,
   passTierOf,
+  type PassClaimAllResponse,
   type PassClaimResponse,
   type PassResponse,
   type PassReward,
@@ -17,6 +18,8 @@ import { rankedSeasonDates, type SettingsService } from './settings.js';
 import { toPublicUser } from './users.js';
 
 const DAY_MS = 86_400_000;
+/** how often Claim all works the rewards out again when the account changed in between */
+const CLAIM_ALL_TRIES = 5;
 
 /** the pass on at some moment: its ranked season, its cycle in that season, and when it started and ends */
 export interface PassCycle {
@@ -133,6 +136,52 @@ export class SeasonPassService {
     if (got.kind === 'coins') coinLedger.add('pass', got.amount);
 
     return { pass: passViewOf(saved.pass, on), got, shieldSwapped, user: toPublicUser(saved) };
+  }
+
+  /** pays every reached, unclaimed tier in one write, all or none; if a tap or a shield change came in between, it's worked out again */
+  async claimAll(userId: ObjectId, now = new Date()): Promise<PassClaimAllResponse> {
+    const on = this.on(now);
+    for (let tries = 0; tries < CLAIM_ALL_TRIES; tries++) {
+      const user = await this.cols.users.findOne({ _id: userId }, { projection: { pass: 1, 'shop.shields': 1 } });
+      if (!user) throw new ApiError(404, 'User not found');
+      const tiers = passViewOf(user.pass, on).tiers.flatMap((t) => (t.reached && !t.claimed ? [t.tier] : []));
+      if (tiers.length === 0) throw new ApiError(409, 'Nothing to claim right now');
+
+      const held = user.shop?.shields ?? 0;
+      const got = { coins: 0, xp: 0, shields: 0, shieldsSwapped: 0 };
+      for (const tier of tiers) {
+        const { kind, amount } = PASS_TIERS[tier - 1];
+        if (kind === 'coins') got.coins += amount;
+        else if (kind === 'xp') got.xp += amount;
+        else if (held + got.shields < MAX_SHIELDS) got.shields += 1;
+        else {
+          got.shieldsSwapped += 1;
+          got.coins += PASS_SHIELD_COINS;
+        }
+      }
+
+      const saved = await this.cols.users.findOneAndUpdate(
+        {
+          _id: userId,
+          'pass.season': on.season,
+          // cycle 0 is stored without one
+          'pass.cycle': on.cycle > 0 ? on.cycle : { $in: [0, null] },
+          'pass.xp': { $gte: tiers[tiers.length - 1] * PASS_TIER_XP },
+          'pass.claimed': { $nin: tiers },
+          'shop.shields': held > 0 ? held : { $in: [0, null] },
+        } as Filter<UserDoc>,
+        {
+          $push: { 'pass.claimed': { $each: tiers } },
+          // rev goes up with the shields so a shop buy read before this retries
+          $inc: { coins: got.coins, 'stats.bonusXp': got.xp, ...(got.shields > 0 && { 'shop.shields': got.shields, 'shop.rev': 1 }) },
+        } as UpdateFilter<UserDoc>,
+        { returnDocument: 'after' },
+      );
+      if (!saved) continue;
+      coinLedger.add('pass', got.coins);
+      return { pass: passViewOf(saved.pass, on), tiers, ...got, user: toPublicUser(saved) };
+    }
+    throw new ApiError(409, 'The pass is busy right now, try again');
   }
 
   /** the pass on at `now` */
