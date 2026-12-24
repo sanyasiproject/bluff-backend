@@ -1,3 +1,4 @@
+import { adminUsageRoutes, newBuildRoutes } from './routes/usage.js';
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express';
 import { isAllowedOrigin } from '../config.js';
 import { GameError } from '../game.js';
@@ -104,6 +105,8 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
     app.use('/api/players', playerRoutes(store, opts.presence, social));
     app.use('/api/push', pushRoutes(store, social));
     app.use('/api/chess', chessRoutes(store));
+    app.use('/api/admin/usage', adminUsageRoutes(store));
+    app.use('/api/usage', newBuildRoutes(store));
     app.use('/api/admin', adminRoutes(store, opts.adminApiKey, limited, opts.onSettingsChanged ?? (() => {}), signOut, opts.adminLive, opts.onSwitchesChanged ?? (() => {}), { notify: opts.notifyFriends ?? (() => {}), onDmCleared: opts.onDmCleared ?? (() => {}) }, opts.onLookChanged ?? (() => {}), (id) => opts.presence.isOnline(id), () => opts.presence.ids()));
     app.use('/api/admin/rooms', adminRoomRoutes(store, opts.adminRooms ?? (() => null)));
   } else {

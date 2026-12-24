@@ -9469,3 +9469,73 @@ export interface MelaView extends ContestTable {
   last: (MindLast & { type: 'place' | 'pass' | 'swap'; plot: number | null }) | null;
 }
 export type MelaMoveInput = { type: 'place'; plot: number } | { type: 'swap' };
+
+// ---------- admin usage: how close hosting is to its limits ----------
+/** what the plans allow; an admin changes them when a plan changes */
+export interface UsageLimits {
+  /** Render: data sent out a month (GB) */
+  renderGb: number;
+  /** Render: hours awake a month */
+  renderHours: number;
+  /** Render: memory (MB) */
+  memoryMb: number;
+  /** Render: share of one processor (%) */
+  cpuPct: number;
+  /** MongoDB: data + indexes (MB) */
+  dbMb: number;
+  /** MongoDB: reads and writes a second */
+  dbOps: number;
+  /** Vercel: data a month (GB) */
+  vercelGb: number;
+  /** Vercel: files asked for a month */
+  vercelFiles: number;
+}
+/** the free plans, December 2026 */
+export const USAGE_LIMITS: UsageLimits = { renderGb: 5, renderHours: 750, memoryMb: 512, cpuPct: 10, dbMb: DB_SPACE_LIMIT_MB, dbOps: 100, vercelGb: 100, vercelFiles: 1_000_000 };
+/** a bar turns yellow, then red, from these shares of its limit (%) */
+export const USAGE_WARN = { soon: 70, near: 90 };
+/** what one phone downloads from Vercel for a new version (measured December 2026) */
+export const USAGE_BUILD = { wide: { files: 115, kb: 1830 }, upright: { files: 170, kb: 1516 } } as const;
+export type UsageApp = keyof typeof USAGE_BUILD;
+
+export interface UsageBar {
+  id: keyof UsageLimits;
+  /** null: not known */
+  used: number | null;
+  limit: number;
+  /** month: adds up and starts again on the 1st; peak: the highest of the last 7 days; now: right now */
+  kind: 'month' | 'peak' | 'now';
+  /** worked out, not read from the host */
+  estimate: boolean;
+  /** month bars: the total by the end of the month at this speed; null: too early to say */
+  expect: number | null;
+  /** month bars: the day (YYYY-MM-DD, India) the limit is reached at this speed; null: not this month */
+  fullOn: string | null;
+}
+export interface UsageDay {
+  /** UTC day, YYYY-MM-DD */
+  day: string;
+  /** bytes sent: to phones by the API, to phones by live games, and to the database and other sites */
+  api: number;
+  live: number;
+  db: number;
+  /** Render's own number (bytes); null: not read */
+  render: number | null;
+  dbOps: number;
+}
+/** GET /api/admin/usage */
+export interface AdminUsage {
+  at: string;
+  /** when counting began (ISO); null: nothing counted yet */
+  since: string | null;
+  limits: UsageLimits;
+  bars: UsageBar[];
+  /** Render's numbers: no key yet, working, refused or not answering */
+  render: 'missing' | 'ok' | 'refused' | 'failed';
+  /** this month's bytes by what sent them */
+  split: { api: number; live: number; db: number };
+  /** this month's bytes by hour of the day in India, 0..23 */
+  hours: number[];
+  /** the last 14 days with numbers, oldest first */
+  days: UsageDay[];
+}

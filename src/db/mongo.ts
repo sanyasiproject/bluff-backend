@@ -7,8 +7,9 @@ export interface MongoConnection {
   cols: Collections;
 }
 
-export async function connectMongo(uri: string, names: DbNames): Promise<MongoConnection> {
-  const client = new MongoClient(uri, { maxPoolSize: 10, serverSelectionTimeoutMS: 10_000, appName: 'bluff-backend' });
+export async function connectMongo(uri: string, names: DbNames, onCommand?: () => void): Promise<MongoConnection> {
+  const client = new MongoClient(uri, { maxPoolSize: 10, serverSelectionTimeoutMS: 10_000, appName: 'bluff-backend', monitorCommands: true });
+  if (onCommand) client.on('commandStarted', onCommand);
   await client.connect();
   const db = client.db(names.db);
   const cols: Collections = {

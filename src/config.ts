@@ -30,6 +30,9 @@ export const SESSION_TTL_DAYS = intEnv('SESSION_TTL_DAYS', 30) || 30;
 /** secret for making the first admin (header X-Admin-Key); empty disables that route */
 export const ADMIN_API_KEY = process.env.ADMIN_API_KEY?.trim() ?? '';
 
+/** Render's API, for the admin Usage page: a read-only key, and the service's own id (Render sets it) */
+export const RENDER_KEY = { apiKey: process.env.RENDER_API_KEY?.trim() ?? '', serviceId: process.env.RENDER_SERVICE_ID?.trim() ?? '' };
+
 /** live voice: how phones find a path to each other. Public STUN needs no key; a TURN relay is optional (RTC_TURN_URLS, comma-separated, with its username and credential) */
 const turnUrls = (process.env.RTC_TURN_URLS ?? '').split(',').map((u) => u.trim()).filter(Boolean);
 export const RTC_ICE_SERVERS: { urls: string | string[]; username?: string; credential?: string }[] = [

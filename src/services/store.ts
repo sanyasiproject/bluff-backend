@@ -24,6 +24,10 @@ import { StakeEscrow } from './escrow.js';
 import { GameFees } from './gameFees.js';
 import { SpinService } from './spin.js';
 import { UserService, type UserServiceOptions } from './users.js';
+import { readDbSpace } from './dbSpace.js';
+import type { RenderKey } from './renderUsage.js';
+import { UsageService, type UsageDailyDoc } from './usage.js';
+import { UsageMeter } from './usageMeter.js';
 import type { LiveRoomsCollection } from '../persist/types.js';
 import { CupStore } from '../cups/store.js';
 
@@ -56,6 +60,8 @@ export interface Store {
   adminStats: AdminStatsService;
   /** game analytics counters (game_daily) */
   gameStats: GameStatsService;
+  /** how close hosting is to its limits (usage_daily) */
+  usage: UsageService;
   /** the coin ledger report and balances (coin_daily) */
   economy: EconomyService;
   /** admin gifts to many accounts, claimed on GET /api/me (gifts) */
@@ -70,8 +76,14 @@ export interface Store {
 }
 
 /** push: keys for friend-invite notifications; leave out to run without them */
-export async function createStore(uri: string, names: DbNames, opts: UserServiceOptions & { push?: PushOptions | null }): Promise<Store> {
-  const { client, cols } = await connectMongo(uri, names);
+export async function createStore(uri: string, names: DbNames, opts: UserServiceOptions & { push?: PushOptions | null; renderKey?: RenderKey | null }): Promise<Store> {
+  // started before the first connection, so none is missed
+  const meter = new UsageMeter();
+  meter.start();
+  const { client, cols } = await connectMongo(uri, names, () => meter.op()).catch((err: unknown) => {
+    meter.stop();
+    throw err;
+  });
   const settings = new SettingsService(cols);
   await settings.load();
   // saving a game counts it for each player's missions, weekly league, rank and season pass
@@ -91,6 +103,8 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
   const gameStats = new GameStatsService(cols.gameDaily);
   gameStats.start();
   coinLedger.attach(cols.coinDaily);
+  const usage = new UsageService(client.db(names.db).collection<UsageDailyDoc>('usage_daily'), meter, opts.renderKey ?? null, () => readDbSpace(client.db(names.db)));
+  usage.start();
   const liveRooms = client.db(names.db).collection('live_rooms') as unknown as LiveRoomsCollection;
   const gifts = new GiftService(cols, client.db(names.db).collection<GiftDoc>('gifts'));
   const alerts = new CoinAlertService(cols);
@@ -117,13 +131,14 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     liveRooms,
     adminStats: new AdminStatsService(cols, liveRooms, Date.now, client.db(names.db)),
     gameStats,
+    usage,
     economy: new EconomyService(cols),
     gifts,
     invites,
     alerts,
     cups: new CupStore(cols),
     close: async () => {
-      await Promise.allSettled([gameStats.stop(), coinLedger.stop()]);
+      await Promise.allSettled([gameStats.stop(), coinLedger.stop(), usage.stop()]);
       await client.close();
     },
   };

@@ -5,6 +5,7 @@ import {
   DEFAULT_COINS,
   MONGODB_URI,
   PORT,
+  RENDER_KEY,
   SESSION_TTL_DAYS,
   VAPID_PRIVATE_KEY,
   VAPID_PUBLIC_KEY,
@@ -21,6 +22,7 @@ if (MONGODB_URI) {
       defaultCoins: DEFAULT_COINS,
       sessionTtlDays: SESSION_TTL_DAYS,
       push: { publicKey: VAPID_PUBLIC_KEY, privateKey: VAPID_PRIVATE_KEY, subject: VAPID_SUBJECT },
+      renderKey: RENDER_KEY,
     });
     console.log(`MongoDB connected: database "${DB_NAMES.db}"`);
     console.log(store.push.ready ? 'Invite notifications: ready' : 'Invite notifications: off (VAPID keys not set)');

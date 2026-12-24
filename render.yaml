@@ -21,3 +21,5 @@ services:
         sync: false
       - key: VAPID_SUBJECT
         sync: false
+      - key: RENDER_API_KEY
+        sync: false

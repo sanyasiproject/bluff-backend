@@ -118,6 +118,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
     },
   });
   const httpServer = createServer(app);
+  // live game connections are counted apart from the API (admin Usage)
+  httpServer.on('upgrade', (_req, socket) => store?.usage.meter.live(socket));
 
   const io = new Server(httpServer, {
     cors: { origin: (origin, cb) => cb(null, isAllowedOrigin(origin)) },
