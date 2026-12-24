@@ -3117,6 +3117,39 @@ export interface ResetPasswordBody {
   password: string;
 }
 
+/**
+ * opening the other app (Wide ↔ Upright) with the same login and seat: the app being left puts a random key in the link after
+ * "#" and tells the server what it stands for; the app that opens swaps it, once, within HANDOFF_SECONDS
+ */
+export const HANDOFF_SECONDS = 120;
+/** 32 random bytes as base64url */
+export const HANDOFF_KEY = /^[\w-]{43}$/;
+export const HANDOFF_GONE = 'This link was used already or is too old';
+
+/** a seat held in the app being left: what room:rejoin needs, and the name sitting there */
+export interface HandoffSeat {
+  code: string;
+  token: string;
+  name: string;
+}
+
+/** POST /api/auth/handoff body, from the app being left; its login comes in the header (a guest needs a seat) */
+export interface HandoffBody {
+  key: string;
+  seat?: HandoffSeat | null;
+}
+
+/** POST /api/auth/handoff/use answer (body { key }), to the app that opens; its own login, if any, comes in the header */
+export interface HandoffResponse {
+  /** a login of its own for this app; null when it already has that account's, or a guest came over */
+  login: AuthResponse | null;
+  /** this app was logged in to the same account already */
+  same: boolean;
+  /** the account this app is logged in to, if any (two can share a name, never a username), and the room it sits in */
+  here: { name: string; username: string; room: string | null } | null;
+  seat: HandoffSeat | null;
+}
+
 /** forgot-password texts; errors never tell whether the username exists or has a code */
 export const RESET_TEXT = {
   wrong: 'Wrong username or code',

@@ -287,6 +287,11 @@ export class UserService {
     );
   }
 
+  /** the same account logs in on the other app too (routes/handoff.ts); the day's reward comes with /me there */
+  async loginElsewhere(user: WithId<UserDoc>): Promise<AuthResponse> {
+    return { token: await this.createSession(user._id), user: toPublicUser(user), bonus: 0 };
+  }
+
   async logout(token: string): Promise<void> {
     await this.cols.sessions.deleteOne({ tokenHash: hashToken(token) });
   }

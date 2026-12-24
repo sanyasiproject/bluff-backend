@@ -17,6 +17,7 @@ import { authRoutes } from './routes/auth.js';
 import { chessRoutes } from './routes/chess.js';
 import { cupRoutes } from './routes/cups.js';
 import { friendRoutes, type NotifyFriends, type RoomOfUser } from './routes/friends.js';
+import { handoffRoutes } from './routes/handoff.js';
 import { meRoutes, type MeStakes } from './routes/me.js';
 import { messageRoutes, type DeliverDm, type DmCleared, type DmDeleted, type DmRead } from './routes/messages.js';
 import { playerRoutes } from './routes/players.js';
@@ -90,6 +91,8 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
   if (store) {
     const limited = rateLimit(opts.authAttempts ?? 20, 15 * 60_000);
     const signOut = opts.onSignOut ?? (() => {});
+    // the other app (Wide ↔ Upright) opens with the same login and seat
+    app.use('/api/auth/handoff', handoffRoutes(store, opts.roomOfUser ?? (() => null)));
     app.use('/api/auth', authRoutes(store, limited, signOut, opts.onDirectMessage ?? (() => {}), rateLimit(opts.passwordAsks ?? 5, 60 * 60_000), opts.notifyFriends ?? (() => {})));
     // cups: my cups (logged in) and a cup's card by code (logged out too, for invite links)
     app.use('/api', cupRoutes(store, opts.cups ?? (() => null)));

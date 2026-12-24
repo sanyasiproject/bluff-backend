@@ -671,6 +671,17 @@ export function registerHandlers(
     return people.filter((m) => m.userId);
   };
 
+  /** before a game starts: guests who logged in (or came over from the other app) while the last one was on play as their account */
+  const signInSeats = async (room: Room): Promise<void> => {
+    const lines: Announcement[] = [];
+    for (const m of [...room.members]) {
+      if (m.userId || !m.socketId) continue;
+      const signIn = io.sockets.sockets.get(m.socketId)?.data.signInSeat as (() => Promise<Announcement[]>) | undefined;
+      if (signIn) lines.push(...(await signIn()));
+    }
+    if (lines.length > 0) publish(room, lines);
+  };
+
   /** coin checks for a staked game or one that costs coins, then deal; shared by Start and Play again */
   const startGame = async (room: Room, member: Member, label: string) => {
     // a game switched off by an admin: the one running finished, no new one starts
@@ -1262,7 +1273,7 @@ export function registerHandlers(
     };
 
     /** a guest who logged in at the table keeps the seat, now as their account (in the lobby); the lines to say in the room */
-    const signInSeat = async ({ room, member }: Seat): Promise<Announcement[]> => {
+    const signInSeat = async ({ room, member }: Seat, stillReady = false): Promise<Announcement[]> => {
       if (!user || member.userId || member.bot || room.phase !== 'lobby' || room.cupMatch) return [];
       const account = await accountOf(user);
       try {
@@ -1274,10 +1285,13 @@ export function registerHandlers(
         socket.emit('announce', room.note('room', err.message));
         return [];
       }
-      const was = member.name;
-      if (!account || !room.signIn(member, user.displayName, account) || was === member.name) return [];
-      return [room.note('room', `${was} logged in as ${member.name}`)];
+      const { name: was, ready } = member;
+      if (!account || !room.signIn(member, user.displayName, account)) return [];
+      if (stillReady) member.ready = ready;
+      return was === member.name ? [] : [room.note('room', `${was} logged in as ${member.name}`)];
     };
+    // the next game's start asks for every seat, whoever taps it (signInSeats)
+    socket.data.signInSeat = () => (seat ? signInSeat(seat, true) : Promise.resolve([]));
 
     on('room:join', async (p) => {
       assertMayPlay();
@@ -1404,16 +1418,20 @@ export function registerHandlers(
       return { count: waiting.length };
     });
 
-    on('room:ready', (p) => {
+    on('room:ready', async (p) => {
+      const ready = parseFlag(p.ready, 'Ready');
+      // logged in (or came over from the other app) while a game was on: the guest's seat becomes their account's now
+      const lines = await signInSeat(current());
       const { room, member } = current();
-      room.setReady(member.id, parseFlag(p.ready, 'Ready'));
+      room.setReady(member.id, ready);
       const others = room.players().filter((m) => !m.bot && m.id !== room.hostId);
       const everyone = member.ready && others.length > 0 && room.waitingFor().length === 0;
-      publish(room, everyone ? [room.note('room', 'Everyone is ready ✅')] : []);
+      publish(room, everyone ? [...lines, room.note('room', 'Everyone is ready ✅')] : lines);
     });
 
     // fee: the game's price as the host's app showed it (older apps send nothing)
     on('room:start', async (p) => {
+      await signInSeats(current().room);
       const { room, member } = current();
       // the cup starts its matches by itself once everyone is here
       if (room.cupMatch) throw new GameError(CUP_TEXT.roomLocked);
@@ -1429,6 +1447,7 @@ export function registerHandlers(
       assertPriceShown(room, member, p.fee);
       room.rematch(member.id);
       try {
+        await signInSeats(room);
         room.assertCanStart(member.id);
         await track(startGame(room, member, 'Rematch'));
       } catch (err) {

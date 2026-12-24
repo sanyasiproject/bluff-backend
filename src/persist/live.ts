@@ -139,9 +139,15 @@ export class LivePersist {
     if (cur && !this.paused.has(cur)) return;
     const busy = this.loading.get(code);
     if (busy) return busy;
+    // everyone left it here since its last save: that save goes now, not at the next sweep, so nobody comes back to a room that is over
+    if (!cur && this.saved.has(code)) {
+      this.rooms.delete(code);
+      this.drop(code);
+    }
     const run = (async () => {
       let doc: LiveRoomDoc | null;
       try {
+        await this.chains.get(code);
         doc = await this.col.findOne({ _id: code });
       } catch (err) {
         console.error(`[persist] could not read room ${code}:`, (err as Error).message);

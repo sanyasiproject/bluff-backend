@@ -172,6 +172,23 @@ describe('restoring after a restart', () => {
     expect(col.docs.size).toBe(0);
   });
 
+  it('a room everyone has left is not brought back by its last save, also before the next sweep', async () => {
+    const col = new FakeCollection();
+    const { manager, persist } = server(col);
+    const { room, tokens } = game(manager);
+    persist.changed(room);
+    await wait(60);
+    expect([...col.docs.keys()]).toEqual([room.code]);
+    for (const m of [...room.members]) room.removeMember(m.id);
+    manager.dropIfEmpty(room);
+    expect(() => manager.get(room.code)).toThrow('not found');
+    // the other app still has the seat (Wide ↔ Upright)
+    await Promise.all([persist.fresh(room.code), persist.fresh(room.code)]);
+    expect(() => manager.rejoin(room.code, tokens[0])).toThrow('not found');
+    await persist.settled();
+    expect(col.docs.size).toBe(0);
+  });
+
   it('pauses clocks until the first person is back', async () => {
     const col = new FakeCollection();
     const before = server(col);
