@@ -615,7 +615,7 @@ always lists everyone in seat order; in the pile games an out player gets their 
   Bots take a last move that ends the round at once before any other theory move (`perfect` in `think.ts`).
   A knockout saved before round winners revives with none (`MindDuel.revive`).
 
-- **Nim** (`config.game: 'nim'`): `opts.piles` 2–6, `opts.size` small 1–7 / medium 1–12 / big 5–20, `opts.take` 0 (any)
+- **Nim** (`config.game: 'nim'`): `opts.piles` 1–6, `opts.size` small 1–7 / medium 1–12 / big 5–20 (one pile: 10–15 / 15–25 / 25–40), `opts.take` 0 (any; one pile: `NIM_ONE_PILE_TAKE`)
   or 2–5 (`NimView.maxTake`), `opts.last` wins / loses (misère). Expert: XOR of pile values (pile mod take + 1); misère by
   memoised search, capped.
 - **Wythoff** (`'wythoff'`): two piles; take any number from one or the same from both; last coin wins. Expert plays to

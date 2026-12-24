@@ -13,7 +13,7 @@ const ints = (seed: number) => {
   const r = mulberry32(seed);
   return (max: number) => Math.floor(r() * max);
 };
-const OPTS: Opts[] = [{}, { take: 3 }, { last: 'loses' }, { take: 2, last: 'loses' }, { piles: 6, size: 'big' }, { piles: 2, size: 'small', take: 4 }, { piles: 4, size: 'big', take: 5, last: 'loses' }];
+const OPTS: Opts[] = [{}, { take: 3 }, { last: 'loses' }, { take: 2, last: 'loses' }, { piles: 6, size: 'big' }, { piles: 2, size: 'small', take: 4 }, { piles: 4, size: 'big', take: 5, last: 'loses' }, { piles: 1 }, { piles: 1, size: 'big', take: 5, last: 'loses' }];
 
 const randomMove = (g: NimGame, r: () => number): NimMoveInput => {
   const ms = nimRules(g.maxTake, g.lastWins).moves(g.piles);

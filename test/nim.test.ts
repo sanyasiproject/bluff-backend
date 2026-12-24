@@ -46,6 +46,28 @@ describe('Nim setup', () => {
   });
 });
 
+describe('Nim with one pile', () => {
+  it('bigger piles, and Any means up to 3', () => {
+    const ranges: Record<string, [number, number]> = { small: [10, 15], medium: [15, 25], big: [25, 40] };
+    for (const [size, [lo, hi]] of Object.entries(ranges)) {
+      const seen = new Set<number>();
+      for (let s = 0; s < 300; s++) {
+        const g = new NimGame(['A', 'B'], cfg({ size, piles: 1 }), ints(s));
+        expect(g.piles).toHaveLength(1);
+        seen.add(g.piles[0]);
+      }
+      expect([Math.min(...seen), Math.max(...seen)]).toEqual([lo, hi]);
+    }
+    const g = new NimGame(['A', 'B'], cfg({ piles: 1 }), () => 0);
+    expect(g.view()).toMatchObject({ piles: [15], maxTake: 3 });
+    expect(() => nimModule.move(g, 'A', take(0, 4))).toThrow('Take 1 to 3 coins');
+    expect(say(g, nimModule.move(g, 'A', take(0, 3)))).toEqual([['play', 'A took 3 coins']]);
+    expect(say(g, nimModule.move(g, 'B', take(0, 1)))).toEqual([['play', 'B took 1 coin']]);
+    expect(new NimGame(['A', 'B'], cfg({ piles: 1, take: 5 }), () => 0).maxTake).toBe(5);
+    expect(new NimGame(['A', 'B'], cfg({ piles: 2 }), () => 0).maxTake).toBeNull();
+  });
+});
+
 describe('Nim moves', () => {
   it('parses moves and refuses bad payloads', () => {
     expect(parseNimMove({ type: 'take', pile: 1, count: 2 })).toEqual({ type: 'take', pile: 1, count: 2 });

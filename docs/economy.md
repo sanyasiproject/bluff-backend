@@ -49,8 +49,8 @@ The admin sets each price (`CoinRules`, 0 to 1,000,000). **0 switches it off**: 
 
 | Extra | Price | What it buys | Ledger |
 |---|---|---|---|
-| `sound` | 300 | one of 5 sounds, everyone in the room hears it | `extras` |
-| `big` | 1,500 | my own words across every screen for 2 seconds | `extras` |
+| `sound` | 300 | one of 17 sounds, everyone in the room hears it | `extras` |
+| `big` | 1,500 | my own words across every screen for 3 seconds | `extras` |
 | `throwAll` | 100 for each person hit | one emoji at everyone at the table | `extras` |
 | `throwBack` | 400 | three of the same emoji back at who threw at me, within 10 seconds | `extras` |
 | `comeback` | 1,000 | Bomb Pass: back with one heart, once a game | `extras` |

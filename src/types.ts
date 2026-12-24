@@ -4312,9 +4312,9 @@ export const GAME_CATALOG: readonly GameInfo[] = [
     ] },
   { kind: 'nim', name: 'Nim', emoji: '🪙', tagline: 'Piles of coins, your rules. Leave them no good move', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#f9a825', '#6d4c41'],
     options: [
-      { id: 'piles', label: 'Piles', default: 3, choices: [{ value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }, { value: 5, label: '5' }, { value: 6, label: '6' }] },
-      { id: 'size', label: 'Pile size', default: 'medium', choices: [{ value: 'small', label: 'Small', hint: '1 to 7 coins' }, { value: 'medium', label: 'Medium', hint: '1 to 12 coins' }, { value: 'big', label: 'Big', hint: '5 to 20 coins' }] },
-      { id: 'take', label: 'Take at most', default: 0, choices: [{ value: 0, label: 'Any', hint: 'Any number from one pile' }, { value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }, { value: 5, label: '5' }] },
+      { id: 'piles', label: 'Piles', default: 3, choices: [{ value: 1, label: '1' }, { value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }, { value: 5, label: '5' }, { value: 6, label: '6' }] },
+      { id: 'size', label: 'Pile size', default: 'medium', choices: [{ value: 'small', label: 'Small', hint: '1 to 7 coins · one pile: 10 to 15' }, { value: 'medium', label: 'Medium', hint: '1 to 12 coins · one pile: 15 to 25' }, { value: 'big', label: 'Big', hint: '5 to 20 coins · one pile: 25 to 40' }] },
+      { id: 'take', label: 'Take at most', default: 0, choices: [{ value: 0, label: 'Any', hint: 'Any number · with one pile: up to 3' }, { value: 2, label: '2' }, { value: 3, label: '3' }, { value: 4, label: '4' }, { value: 5, label: '5' }] },
       { id: 'last', label: 'Last coin', default: 'wins', choices: [{ value: 'wins', label: 'Wins', hint: 'Take the last coin to win' }, { value: 'loses', label: 'Loses', hint: 'Whoever takes the last coin loses' }] },
     ] },
   { kind: 'wythoff', name: 'Wythoff', emoji: '👑', tagline: 'Two piles: take from one, or the same from both', category: 'mind', minPlayers: 2, maxPlayers: 4, teams: true, bots: true, isNew: true, colors: ['#8e24aa', '#ffb300'],
@@ -6396,13 +6396,25 @@ export const SOUNDS = [
   { id: 'trombone', emoji: '🎺', name: 'Sad trombone' },
   { id: 'horn', emoji: '🚲', name: 'Cycle horn' },
   { id: 'crickets', emoji: '🦗', name: 'Crickets' },
+  { id: 'airhorn', emoji: '📣', name: 'Air horn' },
+  { id: 'seeti', emoji: '😙', name: 'Whistle' },
+  { id: 'clap', emoji: '👏', name: 'Clapping' },
+  { id: 'badumtss', emoji: '😏', name: 'Ba-dum-tss' },
+  { id: 'dundun', emoji: '😱', name: 'Dun dun DUN' },
+  { id: 'truckhorn', emoji: '🚛', name: 'Truck horn' },
+  { id: 'cooker', emoji: '🍲', name: 'Pressure cooker' },
+  { id: 'ghanti', emoji: '🔔', name: 'School bell' },
+  { id: 'chaching', emoji: '💰', name: 'Cash register' },
+  { id: 'buzzer', emoji: '❌', name: 'Wrong answer' },
+  { id: 'ladi', emoji: '🧨', name: 'Crackers' },
+  { id: 'chhan', emoji: '💃', name: 'Ghungroo' },
 ] as const;
 export type SoundId = (typeof SOUNDS)[number]['id'];
 /** one sound at a time in a room: the next one waits this long (ms) */
 export const SOUND_GAP_MS = 3_000;
 /** a big message: its longest text, how long it stays on every screen, and how long the next one waits (ms) */
 export const BIG_MAX = 40;
-export const BIG_MS = 2_000;
+export const BIG_MS = 3_000;
 export const BIG_GAP_MS = 5_000;
 /** a throw at me can be answered this long (ms), with this many of the same emoji */
 export const THROW_BACK_MS = 10_000;
@@ -7685,6 +7697,9 @@ export interface MindSides {
   /** who won: the last one in, or both partners of the winning team (empty until the end) */
   winnerIds: string[];
 }
+
+/** Nim with a single pile: "Any" means up to this many, else the first take would be the whole pile */
+export const NIM_ONE_PILE_TAKE = 3;
 
 /** Nim, your rules: take 1 to maxTake coins (null: any number) from one pile; lastWins false = whoever takes the last coin loses */
 export interface NimView extends MindSides {

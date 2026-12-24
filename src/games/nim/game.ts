@@ -1,11 +1,13 @@
 import { secureRandom, type RandomInt } from '../../rand.js';
 import { GameError } from '../../errors.js';
 import type { GameEvent, MindFormatEvent, NimEvent } from '../../tableTypes.js';
-import { gameOpt, type GameConfig, type NimView } from '../../types.js';
+import { gameOpt, NIM_ONE_PILE_TAKE, type GameConfig, type NimView } from '../../types.js';
 import { between, MindDuel } from '../mindkit/duel.js';
 
 /** each pile's coins by the size option */
 export const NIM_SIZES: Record<string, [number, number]> = { small: [1, 7], medium: [1, 12], big: [5, 20] };
+/** the same for a single pile: more coins, so it lasts */
+export const NIM_ONE_PILE_SIZES: Record<string, [number, number]> = { small: [10, 15], medium: [15, 25], big: [25, 40] };
 
 const ev = (e: NimEvent): GameEvent => ({ kind: 'nim', ev: e });
 
@@ -20,15 +22,17 @@ export class NimGame extends MindDuel {
   constructor(order: string[], config: GameConfig, rand: RandomInt = secureRandom, botIds: string[] = []) {
     super(order, config, rand, botIds, 'Nim');
     const take = gameOpt<number>(config, 'take');
-    this.maxTake = take > 0 ? take : null;
+    this.maxTake = take > 0 ? take : gameOpt<number>(config, 'piles') === 1 ? NIM_ONE_PILE_TAKE : null;
     this.lastWins = gameOpt<string>(config, 'last') !== 'loses';
     this.deal();
   }
 
   /** fresh piles by the options */
   protected deal(): void {
-    const [lo, hi] = NIM_SIZES[gameOpt<string>(this.config, 'size')] ?? NIM_SIZES.medium;
-    const piles = Array.from({ length: gameOpt<number>(this.config, 'piles') }, () => between(this.rand, lo, hi));
+    const count = gameOpt<number>(this.config, 'piles');
+    const sizes = count === 1 ? NIM_ONE_PILE_SIZES : NIM_SIZES;
+    const [lo, hi] = sizes[gameOpt<string>(this.config, 'size')] ?? sizes.medium;
+    const piles = Array.from({ length: count }, () => between(this.rand, lo, hi));
     this.piles.splice(0, this.piles.length, ...piles);
     this.last = null;
   }
