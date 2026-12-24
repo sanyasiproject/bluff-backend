@@ -719,7 +719,7 @@ always lists everyone in seat order; in the pile games an out player gets their 
   both axes (3 players: the bottom start gets the top-left start's 3 × 3; 5: the centre 3 × 3 is all 1). Each seat
   starts on its `haddStarts` cell at level 1.
 - 24/28/30/30 turns; each turn every seat locks one cell from `haddReach` (own land joined to the piece, or one step
-  outside) within 8 s. `haddResolve` plays all picks together: clashes bounce (except the cell's owner); empty = claim at
+  outside) within 12 s. `haddResolve` plays all picks together: clashes bounce (except the cell's owner); empty = claim at
   level 1; own = +1 level (3 at most, then just move); a rival cell with a piece = blocked; else −1 level, captured at 0.
 - Score = value × level; ties go to more cells, then share. Unlocked seats get the weakest bot's pick (`auto`). A
   leaver's piece is removed; their cells stay and can be chipped.
@@ -730,7 +730,7 @@ always lists everyone in seat order; in the pile games an out player gets their 
   five) with three wind layers: a fast eastbound jet up high, cross-winds in the middle, slow eddies low down round the
   villages. One sector of wind and 4 villages (worth 1–3) is copied once per seat; each seat's balloons (3 in a duel,
   else 2) start in its own sector on the middle layer.
-- 12 rounds, each a 10 s lock-in: up, hold or down per balloon (`set`, private to the seat, unset = hold), then lock. At
+- 12 rounds, each a 15 s lock-in: up, hold or down per balloon (`set`, private to the seat, unset = hold), then lock. At
   the deadline a seat that set choices plays its sets, one that set nothing gets the weakest bot's choice (both auto).
 - Reveal: each balloon changes layer (kept to 0..2), then moves by that layer's wind (`hawaStep`). From round 7 the high
   jet blows west. A balloon blown off the north or south edge scores nothing that round and relaunches at home.
