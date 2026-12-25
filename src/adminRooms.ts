@@ -60,8 +60,8 @@ export function adminRoomRowOf(room: Room): AdminRoomRow {
     connected: m.bot || !!m.socketId,
     away: room.isAway(m.id),
   }));
-  const watcherList: AdminRoomWatcher[] = room.members
-    .filter((m) => m.watching)
+  // admins see hidden admins too (room.unseen), listed with the watchers
+  const watcherList: AdminRoomWatcher[] = [...room.members.filter((m) => m.watching), ...room.unseen]
     .map((m) => ({ id: m.id, name: m.name, accountId: m.userId, connected: !!m.socketId, byChoice: !!m.watchByChoice }));
   return {
     code: room.code,
@@ -106,7 +106,7 @@ export function adminRoomOps(deps: AdminRoomDeps): AdminRoomOps {
         game: room.config.game ?? 'bluff',
         phase: room.phase,
         stake: room.config.stake,
-        people: room.members.filter((m) => !m.bot).length,
+        people: room.members.filter((m) => !m.bot).length + room.unseen.length,
       };
       let record: GameRecord | null = null;
       if (room.phase === 'playing') {
@@ -116,7 +116,8 @@ export function adminRoomOps(deps: AdminRoomDeps): AdminRoomOps {
         record = room.snapshot('ended_early');
       }
       deps.forgetGame(room);
-      for (const m of room.members) tell(m.socketId, code, 'closed');
+      for (const m of [...room.members, ...room.unseen]) tell(m.socketId, code, 'closed');
+      room.unseen = [];
       for (const req of room.takeAllWatchRequests()) io.to(req.socketId).emit('watch:denied', { code, reason: ADMIN_ROOM_TEXT.closed });
       // a save is queued now; it finds the room closed and deletes its saved copy, so a rejoin can't bring it back
       roomChanged(room);
@@ -130,6 +131,13 @@ export function adminRoomOps(deps: AdminRoomDeps): AdminRoomOps {
     // the host's kick: mid-game their seat leaves the game and they pay nothing
     remove: (code, memberId) => {
       const room = openRoom(code);
+      // a hidden admin just goes: nobody in the room is told
+      const ghost = room?.unseen.find((m) => m.id === memberId);
+      if (room && ghost) {
+        room.dropUnseen(ghost.id);
+        tell(ghost.socketId, code, 'removed');
+        return { code, name: ghost.name, accountId: ghost.userId, bot: false, watcher: true };
+      }
       const target = room?.members.find((m) => m.id === memberId);
       if (!room || !target) return null;
       const watcher = target.watching;

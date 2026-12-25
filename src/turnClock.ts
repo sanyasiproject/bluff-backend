@@ -4,7 +4,7 @@ import { maybeModule } from './games/registry.js';
 import { GameError } from './game.js';
 import type { GameEvent } from './models.js';
 import type { Room } from './rooms.js';
-import { claimsAllowed, RANG_COLORS, STRICT_TURN_SEC, TURN_TIMER, type Announcement, type Card, type Rank } from './types.js';
+import { claimsAllowed, RANG_COLORS, TURN_TIMER, type Announcement, type Card, type Rank } from './types.js';
 
 type Timer = ReturnType<typeof setTimeout>;
 
@@ -18,7 +18,8 @@ function dueTurn(room: Room): { key: string; playerId: string } | null {
   const g = room.table;
   if (!g || g.over || !g.turnId || room.isBot(g.turnId)) return null;
   // staked tables and cup matches always run it, and so does a seat whose bot partner waits to play it
-  if (!room.config.turnTimer && !room.strict && !room.botPartnerOf(g.turnId)) return null;
+  // and a game that counts for rank (Room.timerOn is the one rule)
+  if (!room.timerOn && !room.botPartnerOf(g.turnId)) return null;
   if (!room.members.some((m) => !m.bot && m.socketId !== null)) return null;
   const mod = room.plugged ? maybeModule(room.plugged.config.game) : null;
   if (room.plugged && mod) {
@@ -129,8 +130,7 @@ export class TurnClock {
     if (room.turnClock?.key === due.key && this.timers.has(room)) return;
     this.clearTimer(room);
     // a bot partner with the timer off waits the usual 30 s
-    const own = room.config.turnTimer ? (room.config.turnSec ?? TURN_TIMER.turnSec) : room.strict ? STRICT_TURN_SEC : TURN_TIMER.turnSec;
-    const sec = room.isAway(due.playerId) ? TURN_TIMER.awaySec : own;
+    const sec = room.isAway(due.playerId) ? TURN_TIMER.awaySec : room.turnSeconds;
     room.turnClock = { ...due, endsAt: Date.now() + sec * 1000 * this.speed };
     this.schedule(room, room.turnClock.endsAt + TURN_GRACE_MS * this.speed);
   }

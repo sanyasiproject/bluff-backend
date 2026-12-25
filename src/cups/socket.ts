@@ -4,7 +4,7 @@ import { warmDictionary } from '../games/wordhunt/dictionary.js';
 import type { SocketUser } from '../models.js';
 import { RTC_ICE_SERVERS } from '../config.js';
 import { SWITCH_TEXT } from '../switches.js';
-import { CUP_VOICE_TEXT, type CupRtcSignal, type CupView, type CupVoiceJoin } from '../types.js';
+import { ADMIN_WATCH_TEXT, CUP_VOICE_TEXT, type CupRtcSignal, type CupView, type CupVoiceJoin } from '../types.js';
 import { parseBoard, parseCupAction, parseCupCode, parseCupId, parseCupRtc, parseCupSettings, parseFlag, parseMatchId, parsePairs, parseSeedOrder, parseShownEntry, parseSideId, parseUserId } from '../validate.js';
 import type { CupApp, CupSocketCtx, CupUser } from './model.js';
 import { memberOf } from './rooms.js';
@@ -80,6 +80,8 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
       return { iceServers: [], state: null };
     }
     voiceAllowed();
+    // a hidden admin in one of this cup's match rooms is in nobody's voice list
+    if (ctx.unseenIn?.()?.cupMatch?.cupId === id) throw new GameError(ADMIN_WATCH_TEXT.first);
     const info = voiceInfo(id);
     const a = await ctx.accountOf(u);
     const changed = ctx.voice.join(id, info, u.id, { socketId: socket.id, name: u.displayName, username: u.username, avatar: a?.avatar ?? null }, mic);

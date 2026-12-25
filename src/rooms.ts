@@ -72,6 +72,9 @@ import {
   SEAT_SLOW_TEXT,
   COHOST_LOCKED,
   COHOST_TEXT,
+  HOST_AWAY_STOP_SEC,
+  STOP_TEXT,
+  STRICT_TURN_SEC,
 } from './types.js';
 
 /** a throw back may arrive this much later than the app's own countdown (a slow phone) */
@@ -101,6 +104,8 @@ const CHAT_BURST = { max: 5, ms: 10_000 };
 const CHAT_PER_MIN = 20;
 /** seat moves (watching, swaps) one person may make in a short while: each one is told to the whole room */
 const SEAT_MOVES = { max: 4, ms: 10_000 };
+/** small actions that send the whole room to everyone again (ready, voice, looks, PIN, watchers' talk): this many of each per person in a short while */
+const CHEAP_TAPS = { max: 8, ms: 10_000 };
 /** people waiting for the host to let them watch */
 const MAX_WATCH_REQUESTS = 10;
 /** after asking to watch, or being turned down, wait this long before asking again */
@@ -152,6 +157,8 @@ const accountSide = (account: MemberAccount | null) => ({
 
 export class Room {
   members: Member[] = [];
+  /** hidden admins (ADMIN_WATCH): they see the room but are never in members, so no list, count, note or rule knows them (missing on older saves) */
+  unseen: Member[] = [];
   hostId = '';
   /** the co-host's member id (COHOST): may pick the game and its rules in the lobby; null: nobody */
   coHostId: string | null = null;
@@ -213,6 +220,8 @@ export class Room {
   /** each person's chat taps and seat moves of the last minute */
   private chatTimes = new Map<string, number[]>();
   private seatMoves = new Map<string, number[]>();
+  /** each person's cheap taps of the last while, by "what:member id" (missing on older saves) */
+  private cheapTaps = new Map<string, number[]>();
   /** when the last paid sound and big message went out, so they never pile up (missing: none yet) */
   soundAt?: number;
   bigAt?: number;
@@ -255,7 +264,18 @@ export class Room {
 
   /** turn timer on and they let TURN_TIMER.missesToAway turns in a row run out */
   isAway(id: string): boolean {
-    return (this.config.turnTimer || this.strict) && (this.turnMisses.get(id) ?? 0) >= TURN_TIMER.missesToAway;
+    return (this.turnMisses.get(id) ?? 0) >= TURN_TIMER.missesToAway && this.timerOn;
+  }
+
+  /** every turn has a clock: the host turned the timer on, a strict table, or a game that counts for rank */
+  get timerOn(): boolean {
+    return this.config.turnTimer || this.strict || this.ranked;
+  }
+
+  /** seconds a turn shows: the room's own when the host turned the timer on, STRICT_TURN_SEC where it runs anyway, else the default (a bot partner's wait) */
+  get turnSeconds(): number {
+    if (this.config.turnTimer) return this.config.turnSec ?? TURN_TIMER.turnSec;
+    return this.strict || this.ranked ? STRICT_TURN_SEC : TURN_TIMER.turnSec;
   }
 
   /** they made a move themselves: no longer away */
@@ -345,7 +365,7 @@ export class Room {
 
   /** a person's turn can run out on its own: the turn timer, a strict table, or a bot partner waiting to play it */
   get timedTurns(): boolean {
-    return this.config.turnTimer || this.strict || [...this.seatTeams.keys()].some((seat) => this.botPartnerOf(seat) !== null);
+    return this.timerOn || [...this.seatTeams.keys()].some((seat) => this.botPartnerOf(seat) !== null);
   }
 
   /** what the table calls a seat: a shared seat's side ("Asha & Ravi", only those still in it), else the member's own name */
@@ -392,15 +412,23 @@ export class Room {
     if (this.members.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
       throw new GameError('That name is taken in this room');
     }
-    const member: Member = {
+    // late or extra people watch, and get a seat in the next game
+    const member = this.newMember(name, account, watch || this.phase === 'playing' || this.players().length >= this.seatCap, watch);
+    this.members.push(member);
+    if (!this.hostId) this.hostId = member.id;
+    return member;
+  }
+
+  /** a fresh member, not yet in any list */
+  private newMember(name: string, account: MemberAccount | null, watching: boolean, watchByChoice: boolean): Member {
+    return {
       id: randomBytes(6).toString('hex'),
       token: randomBytes(16).toString('hex'),
       name,
       socketId: null,
       lastSeen: Date.now(),
-      // late or extra people watch, and get a seat in the next game
-      watching: watch || this.phase === 'playing' || this.players().length >= this.seatCap,
-      watchByChoice: watch,
+      watching,
+      watchByChoice,
       slot: null,
       side: null,
       ...accountSide(account),
@@ -416,9 +444,50 @@ export class Room {
       ludoLook: DEFAULT_LUDO_LOOK,
       gameLooks: {},
     };
-    this.members.push(member);
-    if (!this.hostId) this.hostId = member.id;
+  }
+
+  /** admin:watch: an admin comes in hidden; they count for no limit and their name is never checked against the room's */
+  addUnseen(name: string, account: MemberAccount): Member {
+    const member = { ...this.newMember(name, account, true, true), adminSeat: true, hidden: true };
+    this.unseen.push(member);
     return member;
+  }
+
+  /** a hidden admin goes (left, or the account sat down elsewhere); false: no such hidden admin */
+  dropUnseen(id: string): boolean {
+    const before = this.unseen.length;
+    this.unseen = this.unseen.filter((m) => m.id !== id);
+    this.seatMoves.delete(id);
+    return this.unseen.length !== before;
+  }
+
+  /** admin:show on: a hidden admin becomes a watcher everyone sees; false when they are shown already */
+  showAdmin(id: string): boolean {
+    const m = this.unseen.find((x) => x.id === id);
+    if (!m) return false;
+    if (this.members.length >= MAX_MEMBERS) throw new GameError(`Room is full (max ${MAX_MEMBERS})`);
+    if (this.members.some((x) => x.userId === m.userId)) throw new GameError('Your account is already in this room');
+    // told to the whole room, so it shares the seat-move limit
+    this.tapSeatMove(id);
+    this.unseen = this.unseen.filter((x) => x !== m);
+    Object.assign(m, { hidden: false, watching: true, watchByChoice: true, name: this.freeName(m.name) });
+    this.members.push(m);
+    if (!this.hostId) this.hostId = m.id;
+    return true;
+  }
+
+  /** admin:show off: a shown admin (always a watcher) leaves for everyone else and stays as a hidden one; null when they are hidden already */
+  hideAdmin(id: string): GameEvent[] | null {
+    const m = this.members.find((x) => x.id === id && x.adminSeat);
+    if (!m) return null;
+    this.tapSeatMove(id);
+    const times = this.seatMoves.get(id);
+    const events = this.removeMember(id);
+    // the limit on showing and hiding outlives the leave
+    if (times) this.seatMoves.set(id, times);
+    m.hidden = true;
+    this.unseen.push(m);
+    return events;
   }
 
   /** a guest who logged in at the table keeps the seat, now as their account; false: it stays the guest's (a game is on, or the account sits here already) */
@@ -464,6 +533,7 @@ export class Room {
     this.lastChat.delete(id);
     this.chatTimes.delete(id);
     this.seatMoves.delete(id);
+    this.forgetCheap(id);
     this.hits?.delete(id);
     this.forgetSwaps(id);
     if (this.phase === 'lobby') this.fillSeats();
@@ -628,6 +698,7 @@ export class Room {
     this.lastChat.delete(targetId);
     this.chatTimes.delete(targetId);
     this.seatMoves.delete(targetId);
+    this.forgetCheap(targetId);
     this.hits?.delete(targetId);
     this.forgetSwaps(targetId);
     if (this.phase === 'lobby') this.fillSeats();
@@ -732,6 +803,8 @@ export class Room {
     if (m.watching) m.ready = false;
     m.watching = false;
     m.watchByChoice = false;
+    // an admin who sits down to play is a normal member from then on
+    if (m.adminSeat) m.adminSeat = false;
     return m;
   }
 
@@ -1428,10 +1501,24 @@ export class Room {
   }
 
   /** after game over anyone can return; mid-game only the host (or anyone if the host is offline) */
-  assertCanStop(by: string): void {
-    if (this.phase === 'playing' && by !== this.hostId && this.member(this.hostId).socketId) {
+  // the host offline: only someone still playing the game, once the host has been away awayMs (0: at once, the staked tables' own rule)
+  assertCanStop(by: string, awayMs: number = HOST_AWAY_STOP_SEC * 1000, now = Date.now()): void {
+    if (this.phase !== 'playing' || by === this.hostId) return;
+    const host = this.member(this.hostId);
+    if (host.socketId) {
       throw new GameError('Only the host can end the game');
     }
+    const seat = this.seatOf(by);
+    if (!this.members.some((m) => m.id === by) || !this.table?.order.includes(seat) || !this.inPlay(seat)) throw new GameError(STOP_TEXT.playersOnly);
+    const left = host.lastSeen + awayMs - now;
+    if (left > 0) throw new GameError(STOP_TEXT.hostAway(Math.ceil(left / 1000)));
+  }
+
+  /** who a Stop by this member counts against in rank: the host who walked away from a game they still play, else whoever stopped it */
+  stopBlame(by: string): string {
+    if (this.phase !== 'playing' || by === this.hostId) return by;
+    const seat = this.seatOf(this.hostId);
+    return this.table?.order.includes(seat) && this.inPlay(seat) ? this.hostId : by;
   }
 
   /** clears the table; assertCanStop says who may */
@@ -1533,6 +1620,25 @@ export class Room {
     const times = (this.seatMoves.get(by) ?? []).filter((t) => now - t < SEAT_MOVES.ms);
     if (times.length >= SEAT_MOVES.max) throw new GameError(SEAT_SLOW_TEXT);
     this.seatMoves.set(by, [...times, now]);
+  }
+
+  /** a small action that sends the whole room to everyone again: a few of each kind per person in a short while; false: over the limit (nothing counted) */
+  cheapOk(by: string, what: string): boolean {
+    const now = Date.now();
+    const key = `${what}:${by}`;
+    const times = (this.cheapTaps.get(key) ?? []).filter((t) => now - t < CHEAP_TAPS.ms);
+    if (times.length >= CHEAP_TAPS.max) return false;
+    this.cheapTaps.set(key, [...times, now]);
+    return true;
+  }
+
+  /** the same, refused with the seat-move text */
+  tapCheap(by: string, what: string): void {
+    if (!this.cheapOk(by, what)) throw new GameError(SEAT_SLOW_TEXT);
+  }
+
+  private forgetCheap(id: string): void {
+    for (const key of this.cheapTaps.keys()) if (key.endsWith(`:${id}`)) this.cheapTaps.delete(key);
   }
 
   chat(by: string, kind: ChatKind, index: number, on?: 'pile'): ChatEvent {
@@ -1694,12 +1800,17 @@ export class Room {
     });
     // staked tables and cup matches: watchers see no hidden cards until the game is over (a second phone can't help a player)
     const hidden = this.strict && this.phase === 'playing';
+    // an admin who came in from the Admin section: hidden (in unseen), or shown as a watcher; they see every hand in the card games at strict tables too
+    const ghost = this.unseen.find((m) => m.id === meId);
+    const admin = ghost ?? (me?.adminSeat ? me : undefined);
+    const cardsHidden = hidden && !admin;
     const look = this.lookFor(this.viewGame);
     return {
       code: this.code,
       meId,
       hostId: this.hostId,
       coHostId: this.coHostId,
+      ...(admin && { adminWatch: { shown: !ghost } }),
       configRev: this.configRev,
       phase: this.phase,
       config: g?.config ?? this.config,
@@ -1737,7 +1848,8 @@ export class Room {
           seatMsLeft: this.seatHeld.has(seat) ? Math.max(0, this.seatHeld.get(seat)! - Date.now()) : null,
         };
       }),
-      watchers: this.members.filter((m) => !this.seatedNow(m)).map(watcherOf),
+      // a hidden admin is listed only in their own view
+      watchers: [...this.members.filter((m) => !this.seatedNow(m)), ...(ghost ? [ghost] : [])].map(watcherOf),
       seatId,
       // shared seats: in a game each seat's id first, then the others still playing it; in the lobby the sides as they will sit
       sides: g ? (shared ? g.order.map((seat) => [seat, ...this.seatMembers(seat).filter((id) => id !== seat && stillIn(id))]) : null) : this.pairsOn ? this.sideIds() : null,
@@ -1765,7 +1877,7 @@ export class Room {
       awards: g?.over ? computeAwards(g.stats, g.config.game) : [],
       // only people without a seat see the cards; seated players (and their partners) never get this
       watch:
-        pc && seatId === null && !hidden
+        pc && seatId === null && !cardsHidden
           ? {
               hands: Object.fromEntries(pc.order.map((id) => [id, [...(pc.hands.get(id) ?? [])]])),
               lastPlayCards: lp ? [...lp.cards] : null,
@@ -1795,7 +1907,7 @@ export class Room {
           })
         : [],
       crazy7: this.c7 ? this.crazy7View(sid) : null,
-      rang: this.rang ? this.rangView(sid, seatId !== null, hidden) : null,
+      rang: this.rang ? this.rangView(sid, seatId !== null, cardsHidden) : null,
       plugged: this.pluggedView(sid, seatId !== null, hidden),
       // set only at a Saza game's end, cleared back in the lobby
       sazaPick: this.sazaPick,
@@ -2226,6 +2338,17 @@ export class RoomManager {
 
   constructor(private readonly limits: RoomLimits = DEFAULT_ROOM_LIMITS) {}
 
+  /** told when a room leaves the list for any reason, so hidden admins still in it hear that it closed (socket.ts sets it) */
+  gone?: (room: Room) => void;
+
+  /** takes a room off the list; false when it wasn't (still) on it */
+  private close(room: Room): boolean {
+    if (this.rooms.get(room.code) !== room) return false;
+    this.rooms.delete(room.code);
+    this.gone?.(room);
+    return true;
+  }
+
   create(name: string, account: MemberAccount | null = null, ip = ''): { room: Room; member: Member } {
     if (this.rooms.size >= MAX_ROOMS) throw new GameError('Server is busy, try again later');
     if (ip) {
@@ -2249,7 +2372,7 @@ export class RoomManager {
 
   /** a room nobody is in any more goes away at once */
   dropIfEmpty(room: Room): void {
-    if (!room.hasPeople) this.rooms.delete(room.code);
+    if (!room.hasPeople) this.close(room);
   }
 
   join(code: string, name: string, account: MemberAccount | null = null, watch = false): { room: Room; member: Member } {
@@ -2264,7 +2387,8 @@ export class RoomManager {
 
   rejoin(code: string, token: string): { room: Room; member: Member } {
     const room = this.get(code);
-    const member = room.members.find((m) => m.token === token);
+    // a hidden admin's seat comes back the same way
+    const member = room.members.find((m) => m.token === token) ?? room.unseen.find((m) => m.token === token);
     if (!member) throw new GameError('Your seat in this room is gone');
     return { room, member };
   }
@@ -2297,10 +2421,12 @@ export class RoomManager {
       else this.created.delete(ip);
     }
     for (const room of this.rooms.values()) {
+      // a hidden admin whose app has been gone a while is dropped; nobody is told
+      if (room.unseen.length > 0) room.unseen = room.unseen.filter((m) => m.socketId || now - m.lastSeen <= LOBBY_GRACE_MS);
       // bots never count as someone being here
       if (room.members.every((m) => m.bot || (!m.socketId && now - m.lastSeen > ROOM_IDLE_MS))) {
         if (room.phase === 'playing') ended?.(room);
-        this.rooms.delete(room.code);
+        this.close(room);
         continue;
       }
       const stale = room.members.filter(
@@ -2310,7 +2436,7 @@ export class RoomManager {
       stale.forEach((m) => room.removeMember(m.id));
       if (!room.hasPeople) {
         if (room.phase === 'playing') ended?.(room);
-        this.rooms.delete(room.code);
+        this.close(room);
         continue;
       }
       changed.push(room);
@@ -2387,6 +2513,6 @@ export class RoomManager {
 
   /** closes a room (a restored one nobody came back to) */
   remove(room: Room): void {
-    if (this.rooms.get(room.code) === room) this.rooms.delete(room.code);
+    this.close(room);
   }
 }

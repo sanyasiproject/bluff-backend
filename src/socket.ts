@@ -86,6 +86,8 @@ import {
   type ThrowEvent,
   type CoinsBackEvent,
   COHOST_TEXT,
+  ADMIN_WATCH_TEXT,
+  SEAT_SLOW_TEXT,
 } from './types.js';
 import {
   asPayload,
@@ -149,6 +151,8 @@ const QUEUE_CHECK_MS = 5_000;
 const CHAT_LIST_CHARS = 64 * 1024;
 /** a full server closes a lobby nobody has touched for this long, so a new room can open */
 const IDLE_LOBBY_MS = 10 * 60_000;
+/** what a hidden admin is told when the room they watch closes because everyone left */
+const EMPTY_ROOM_TEXT = 'This room closed: everyone left';
 const SWEEP_EVERY_MS = 30_000;
 /** open connections allowed per network (IP) by default; friends on one Wi-Fi share an address */
 export const MAX_CONNECTIONS_PER_IP = 50;
@@ -256,13 +260,11 @@ export function registerHandlers(
     if (pending) clearTimeout(pending);
     livePush.delete(room);
     // every view says what the room's game costs, or gives, now; a game on keeps what it began with
-    const playing = room.phase === 'playing';
-    const fee = playing && room.give > 0 ? 0 : priceFor(room);
-    const give = playing ? room.give : giveFor(room);
-    for (const m of room.members) {
+    const state = stateFor(room);
+    // hidden admins get their own view too
+    for (const m of [...room.members, ...room.unseen]) {
       if (!m.socketId) continue;
-      const extra = offerFor(room, m);
-      io.to(m.socketId).emit('state', { ...room.view(m.id), ...(fee > 0 && { fee }), ...(give > 0 && { give }), ...(extra && { extra }) });
+      io.to(m.socketId).emit('state', state(m));
     }
     // a cup match room: the cup checks it right after (seats, the next game, a full table starting)
     if (room.cupMatch) hooks.cups?.onRoom(room);
@@ -275,6 +277,34 @@ export function registerHandlers(
     plugged.wake(room);
     if (lowered) io.to(room.code).emit('announce', lowered);
   };
+
+  /** what one member's app is sent: their own view, with what the room's game costs or gives now */
+  const stateFor = (room: Room) => {
+    const playing = room.phase === 'playing';
+    const fee = playing && room.give > 0 ? 0 : priceFor(room);
+    const give = playing ? room.give : giveFor(room);
+    return (m: Member) => {
+      const extra = offerFor(room, m);
+      return { ...room.view(m.id), ...(fee > 0 && { fee }), ...(give > 0 && { give }), ...(extra && { extra }) };
+    };
+  };
+
+  /** one person's view to them alone: a hidden admin coming in moves nobody else's screen */
+  const sendView = (room: Room, m: Member) => {
+    if (m.socketId) io.to(m.socketId).emit('state', stateFor(room)(m));
+  };
+
+  /** hidden admins of a room that is closing hear it like anyone whose room closed, and are gone from it */
+  const tellUnseen = (room: Room, kicked: RoomKickedEvent) => {
+    for (const m of room.unseen) {
+      if (!m.socketId) continue;
+      io.sockets.sockets.get(m.socketId)?.leave(room.code);
+      io.to(m.socketId).emit('room:kicked', kicked);
+    }
+    room.unseen = [];
+  };
+  // a room that emptied or was swept away: nobody else is left to tell
+  rooms.gone = (room) => tellUnseen(room, { code: room.code, cup: EMPTY_ROOM_TEXT });
 
   const publish = (room: Room, notes: Announcement[]) => {
     broadcast(room);
@@ -1219,12 +1249,33 @@ export function registerHandlers(
 
     const current = (): Seat => {
       if (!seat) throw new GameError('Join a room first');
+      // a hidden admin only watches: every action waits for "Show me to everyone"
+      if (seat.room.unseen.includes(seat.member)) throw new GameError(ADMIN_WATCH_TEXT.first);
       // the host may have removed this player since
       if (!seat.room.members.includes(seat.member)) {
         seat = null;
         throw new GameError('You were removed from this room');
       }
       return seat;
+    };
+
+    /** for reading only (the chat list, the cards after a game): a hidden admin's seat counts too */
+    const looking = (): Seat => (seat && seat.room.unseen.includes(seat.member) ? seat : current());
+
+    /** a hidden admin goes without a word to anyone; false: this connection isn't one */
+    const leaveUnseen = (): boolean => {
+      if (!seat || !seat.room.unseen.includes(seat.member)) return false;
+      seat.room.dropUnseen(seat.member.id);
+      detach();
+      return true;
+    };
+
+    /** going hidden in a cup's match room: out of that cup's voice, so its list doesn't show them */
+    const quitCupVoice = (room: Room) => {
+      const cup = room.cupMatch?.cupId;
+      if (!cup || !user || !cupVoice.leave(cup, user.id, socket.id)) return;
+      void socket.leave(cupVoiceRoom(cup));
+      cupVoiceSync([cup]);
     };
 
     /** for game moves: the member and the game seat they play for (their own, or their side's owner's while sharing one) */
@@ -1256,7 +1307,8 @@ export function registerHandlers(
           // shutting down: the next server carries on from the final save
           if (frozen) throw new GameError(SERVER_RESTART_TEXT.en);
           reply({ ok: true, ...((await handler(asPayload(raw))) ?? {}) });
-          if (seat) seat.room.activeAt = now;
+          // a hidden admin never keeps a forgotten lobby open
+          if (seat && !seat.room.unseen.includes(seat.member)) seat.room.activeAt = now;
         } catch (err) {
           if (!(err instanceof GameError)) console.error(`[${event}]`, err);
           reply({ ok: false, error: err instanceof GameError ? err.message : 'Something went wrong' });
@@ -1267,9 +1319,11 @@ export function registerHandlers(
     /** one room at a time: an old lobby or watcher seat elsewhere is given up; a game you're playing must be finished or left */
     const releaseOthers = (target: Room | null) => {
       const old: Seat[] = [];
+      // a hidden admin's seat is given up below, once nothing else refuses
+      const unseen = seat && rooms.isOpen(seat.room) && seat.room.unseen.includes(seat.member) ? seat : null;
       // a seat taken away (removed, or the room closed by an admin) is simply let go
-      if (seat && (!rooms.isOpen(seat.room) || !seat.room.members.includes(seat.member))) detach();
-      if (seat && seat.room !== target) old.push(seat);
+      if (seat && !unseen && (!rooms.isOpen(seat.room) || !seat.room.members.includes(seat.member))) detach();
+      if (seat && !unseen && seat.room !== target) old.push(seat);
       const other = user ? rooms.roomOfUser(user.id) : null;
       if (other && other !== target && !old.some((o) => o.room === other)) {
         old.push({ room: other, member: other.members.find((m) => m.userId === user!.id)! });
@@ -1283,6 +1337,8 @@ export function registerHandlers(
           throw new GameError(`You're in a game in room ${room.code}. Finish it or leave it first`);
         }
       }
+      // nobody is told that a hidden admin went, in the room they are entering either
+      if (unseen && seat === unseen) leaveUnseen();
       for (const { room, member } of old) {
         if (seat?.member === member) detach();
         afterExit(room, room.removeMember(member.id), [room.note('room', `${member.name} left`)]);
@@ -1430,20 +1486,47 @@ export function registerHandlers(
       const code = parseCode(p.code);
       await freshRoom(code);
       const room = rooms.get(code);
-      if (seat?.room === room && room.members.includes(seat.member)) return { code: room.code, token: seat.member.token };
+      if (seat?.room === room && (room.members.includes(seat.member) || room.unseen.includes(seat.member))) return { code: room.code, token: seat.member.token };
       const account = await accountOf(user);
+      if (!account || !rooms.isOpen(room)) throw new GameError('Room not found');
       releaseOthers(room);
-      if (room.dropWatchRequests(socket.id)) pendingIn = null;
-      const next = { room, member: room.addMember(user.displayName, account, true) };
-      attach(next);
-      publish(room, [room.note('room', `${next.member.name} is watching`)]);
-      return { code: room.code, token: next.member.token };
+      // their own ask to watch goes; only then does the host's list move
+      if (room.dropWatchRequests(socket.id)) {
+        pendingIn = null;
+        broadcast(room);
+      }
+      // seated here the usual way on another device: that seat stays what it is
+      if (room.members.some((m) => m.userId === user.id)) throw new GameError('Your account is already in this room');
+      // hidden (ADMIN_WATCH): no note, no list, no count; their hidden seat from another tab is taken over
+      const member = room.unseen.find((m) => m.userId === user.id) ?? room.addUnseen(user.displayName, account);
+      quitCupVoice(room);
+      attach({ room, member });
+      sendView(room, member);
+      return { code: room.code, token: member.token };
+    });
+
+    // an admin who came in hidden shows themselves to everyone as a watcher (on), or hides again (off)
+    on('admin:show', (p) => {
+      const show = parseFlag(p.on, 'Show');
+      if (!seat || !seat.member.adminSeat) throw new GameError('Admins only');
+      const { room, member } = seat;
+      if (!rooms.isOpen(room) || (!room.members.includes(member) && !room.unseen.includes(member))) throw new GameError('You were removed from this room');
+      if (show) {
+        if (room.showAdmin(member.id)) publish(room, [room.note('room', `${member.name} is watching`)]);
+        return;
+      }
+      const events = room.hideAdmin(member.id);
+      if (!events) return;
+      quitCupVoice(room);
+      // for everyone else they left; a room with nobody else in it closes
+      afterExit(room, events, [room.note('room', `${member.name} left`)]);
+      if (room.vote && rooms.isOpen(room) && room.hasPeople) settleVote(room);
     });
 
     on('room:rejoin', async (p) => {
       const code = parseCode(p.code);
       const token = parseToken(p.token);
-      const mine = () => !!rooms.peek(code)?.members.some((m) => m.token === token);
+      const mine = () => !!rooms.peek(code)?.members.some((m) => m.token === token) || !!rooms.peek(code)?.unseen.some((m) => m.token === token);
       // after a restart (or a deploy overlap) the room may still be only in the database
       // a seat that is here is no guess: it comes back even while its network waits; a token that is no seat counts as a wrong code
       if (mine()) await freshRoom(code);
@@ -1455,6 +1538,19 @@ export function registerHandlers(
       const next = rooms.rejoin(code, token);
       // an account's seat opens only for that account: knowing its seat token is not enough
       if (next.member.userId && next.member.userId !== user?.id) throw new GameError('Your seat in this room is gone');
+      if (next.room.unseen.includes(next.member)) {
+        // a hidden seat is an admin's only: one who isn't any more loses it
+        const login = socket.data.token as string | undefined;
+        if (!login || !hooks.isAdmin || !(await hooks.isAdmin(login))) {
+          next.room.dropUnseen(next.member.id);
+          throw new GameError('Your seat in this room is gone');
+        }
+        if (!next.room.unseen.includes(next.member)) throw new GameError('Your seat in this room is gone');
+        // back without a word: nobody else's screen moves
+        attach(next);
+        sendView(next.room, next.member);
+        return { code: next.room.code };
+      }
       attach(next);
       publish(next.room, await signInSeat(next));
       return { code: next.room.code };
@@ -1462,6 +1558,8 @@ export function registerHandlers(
 
     // mid-game this is a forfeit: the player loses and still pays a stake
     on('room:leave', () => {
+      // a hidden admin just goes: no note, nothing changes for anyone
+      if (leaveUnseen()) return;
       const { room, member, seatId } = actor();
       // a player who already finished just leaves: no forfeit
       const inGame = room.phase === 'playing' && !!room.table?.order.includes(seatId) && room.inPlay(seatId);
@@ -1523,6 +1621,9 @@ export function registerHandlers(
 
     on('room:ready', async (p) => {
       const ready = parseFlag(p.ready, 'Ready');
+      // each call sends the room to everyone: a few in a short while
+      const tapped = current();
+      tapped.room.tapCheap(tapped.member.id, 'ready');
       // logged in (or came over from the other app) while a game was on: the guest's seat becomes their account's now
       const lines = await signInSeat(current());
       const { room, member } = current();
@@ -1578,16 +1679,21 @@ export function registerHandlers(
         }
       }
       // checked before anything is saved: a Stop that's refused settles no coins
-      room.assertCanStop(member.id);
-      const endedText = stakesLost ? stakesLostText(member.name, room.table!.config.stake) : `${member.name} stopped the game. No coins moved`;
-      if (wasPlaying) room.recordStep([stakesLost ? endedText : `${member.name} stopped the game`], []);
+      // (a staked table keeps its own rule: a player may end it as soon as the host is offline)
+      room.assertCanStop(member.id, stakesLost ? 0 : undefined);
+      // a player ended it because the host was away: the line says so, and a host still playing comes last, not them
+      const hostAway = wasPlaying && !stakesLost && member.id !== room.hostId;
+      const blame = hostAway ? room.stopBlame(member.id) : member.id;
+      const stoppedText = hostAway ? `${member.name} stopped the game: the host was away` : `${member.name} stopped the game`;
+      const endedText = stakesLost ? stakesLostText(member.name, room.table!.config.stake) : `${stoppedText}. No coins moved`;
+      if (wasPlaying) room.recordStep([stakesLost ? endedText : stoppedText], []);
       // snapshot before the game is cleared; a stopped game moves no coins
       // (stakesLost: every player's held stake is taken instead of given back)
       const notes = wasPlaying ? [room.note('room', room.stopLine(endedText))] : [];
       const record = wasPlaying ? room.snapshot('ended_early') : null;
       if (record && stakesLost) record.stakesLost = true;
       // whoever stops a game comes last in rank
-      if (record) record.stoppedBy = member.id;
+      if (record) record.stoppedBy = blame;
       saveGame(room, record);
       room.backToLobby(member.id);
       publish(room, notes);
@@ -1694,7 +1800,7 @@ export function registerHandlers(
 
     // game over: everything one player put down, for the lie reveal (refused while the game runs or when lies are secret)
     on('room:plays', (p) => {
-      const { room } = current();
+      const { room } = looking();
       return room.playsOf(parseMemberId(p.playerId));
     });
 
@@ -1711,19 +1817,25 @@ export function registerHandlers(
       const was = member.ludoLook;
       if (was.board === next.board && was.goti === next.goti && was.dice === next.dice) return;
       member.ludoLook = next;
+      // the pick is kept; past the limit the others see it with the room's next change
+      room.tapCheap(member.id, 'ludoLook');
       broadcast(room);
     });
 
     // looks picked on the phone for every game with looks (watchers too); shown in the room's game as their level allows, so only a change there is sent
     on('game:looks', (p) => {
       const { room, member } = current();
-      if (room.setGameLooks(member.id, parseGameLooks(p))) broadcast(room);
+      if (!room.setGameLooks(member.id, parseGameLooks(p))) return;
+      // the picks are kept; past the limit the others see them with the room's next change
+      room.tapCheap(member.id, 'looks');
+      broadcast(room);
     });
 
     // host locks the room with a 4-digit PIN, changes it, or unlocks it (pin null)
     on('room:pin', (p) => {
       const { room, member } = current();
       const pin = parsePin(p.pin);
+      room.tapCheap(member.id, 'pin');
       const was = room.pin;
       room.setPin(member.id, pin);
       if (was === pin) return broadcast(room);
@@ -1763,6 +1875,7 @@ export function registerHandlers(
     on('room:watchTalk', (p) => {
       const { room, member } = current();
       const talk = parseFlag(p.on, 'Watchers can talk');
+      room.tapCheap(member.id, 'watchTalk');
       if (!room.setWatchTalk(member.id, talk)) return broadcast(room);
       publish(room, [room.note('room', talk ? WATCH_TALK_TEXT.on(member.name) : WATCH_TALK_TEXT.off(member.name))]);
     });
@@ -1946,7 +2059,7 @@ export function registerHandlers(
 
     // the room's whole chat list, for someone who just came in or reconnected
     on('room:messages', () => {
-      const { room } = current();
+      const { room } = looking();
       // the newest lines up to a fixed size: a room filled with long lines can't be asked for again and again
       let chars = 0;
       let from = room.messages.length;
@@ -2079,8 +2192,12 @@ export function registerHandlers(
       const mic = p.mic === undefined ? false : parseFlag(p.mic, 'Mic');
       if (live && switches.chat().voice === false) throw new GameError(SWITCH_TEXT.voice);
       if (live && room.cupMatch && switches.chat().cupVoice === false) throw new GameError(SWITCH_TEXT.cupVoice);
+      // a few in a short while; turning voice off always works, and past the limit it is told only when it changed something
+      const slow = !room.cheapOk(member.id, 'voice');
+      if (live && slow) throw new GameError(SEAT_SLOW_TEXT);
+      const was = room.isLive(member.id);
       room.setLive(member.id, live, mic);
-      broadcast(room);
+      if (!slow || was) broadcast(room);
       const join: LiveVoiceJoin = { iceServers: live ? RTC_ICE_SERVERS : [] };
       return join;
     });
@@ -2116,6 +2233,7 @@ export function registerHandlers(
       voiceSync: cupVoiceSync,
       toSocket: (socketId, event, payload) => io.to(socketId).emit(event, payload),
       codes: { open: () => codes.assertOpen(ip), miss: () => codes.miss(ip) },
+      unseenIn: () => (seat && seat.room.unseen.includes(seat.member) ? seat.room : null),
     });
 
     // coins for a friend, picked in the friends list (userId) or in this room (memberId)
@@ -2171,9 +2289,11 @@ export function registerHandlers(
         }
       }
       if (pendingIn?.dropWatchRequests(socket.id)) broadcast(pendingIn);
+      // a hidden admin's app closing changes nothing for anyone
+      const unseen = !!seat && seat.room.unseen.includes(seat.member);
       const room = detach();
       // a voter going offline may settle the remove vote
-      if (room && !settleVote(room)) broadcast(room);
+      if (room && !unseen && !settleVote(room)) broadcast(room);
     };
   });
 
@@ -2200,6 +2320,7 @@ export function registerHandlers(
       io.sockets.sockets.get(m.socketId)?.leave(room.code);
       io.to(m.socketId).emit('room:kicked', kicked);
     }
+    tellUnseen(room, kicked);
     // a save is queued now; it finds the room closed and deletes its saved copy
     roomChanged(room);
     room.members = [];
@@ -2312,6 +2433,7 @@ export function registerHandlers(
           io.sockets.sockets.get(m.socketId)?.leave(room.code);
           io.to(m.socketId).emit('room:kicked', kicked);
         }
+        tellUnseen(room, kicked);
         // a save is queued now; it finds the room closed and deletes its saved copy
         roomChanged(room);
         room.members = [];

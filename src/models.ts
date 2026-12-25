@@ -79,6 +79,10 @@ export interface Member {
   rank: RankBadge | null;
   /** games won in a row, read at join and updated after each game; 0 for guests and bots */
   streak: number;
+  /** an admin who came in from the Admin section (admin:watch): may hide and show themselves, and sees every hand in the card games; server only (missing: no) */
+  adminSeat?: boolean;
+  /** a hidden admin: kept in Room.unseen, never in Room.members, so they exist for nobody else; server only (missing: no) */
+  hidden?: boolean;
 }
 
 /** a division and rank points, as shown on seats and lobby rows */

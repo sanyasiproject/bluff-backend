@@ -26,7 +26,6 @@ import {
   loginRewardOf,
   NAME_CHANGE_DAYS,
   parseAvatar,
-  PASSWORD_CHANGE_TEXT,
   RESET_CODE,
   RESET_TEXT,
   type AdminResetCodeResponse,
@@ -519,26 +518,6 @@ export class UserService {
     await this.cols.audit.insertOne({ _id: new ObjectId(), action: 'password', targetUserId: user._id, byUserId: user._id, via: 'player', detail: RESET_TEXT.audit, createdAt: now });
     const daily = await this.claimLoginBonus(done);
     return { token: await this.createSession(user._id), user: toPublicUser(daily.user), bonus: daily.bonus };
-  }
-
-  /**
-   * a player changes their own password, knowing the current one. One write guarded on the old hash, so two changes sent at once
-   * can't both pass; every login ends and this device gets a new one; a reset code still on goes too; logged in their history
-   */
-  async changePassword(userId: ObjectId, current: string, password: string, now = new Date()): Promise<AuthResponse> {
-    const user = await this.cols.users.findOne({ _id: userId });
-    const ok = await verifyPassword(current, user?.passwordHash ?? (await this.dummyHash));
-    if (!user || !ok) throw new ApiError(400, PASSWORD_CHANGE_TEXT.wrong);
-    if (password === current) throw new ApiError(400, PASSWORD_CHANGE_TEXT.same);
-    const done = await this.cols.users.findOneAndUpdate(
-      { _id: userId, passwordHash: user.passwordHash, blocked: { $ne: true }, deletedAt: { $exists: false } },
-      { $set: { passwordHash: await hashPassword(password) }, $unset: { resetCode: '' } },
-      { returnDocument: 'after' },
-    );
-    if (!done) throw new ApiError(409, PASSWORD_CHANGE_TEXT.again);
-    await this.cols.sessions.deleteMany({ userId });
-    await this.cols.audit.insertOne({ _id: new ObjectId(), action: 'password', targetUserId: userId, byUserId: userId, via: 'player', detail: PASSWORD_CHANGE_TEXT.audit, createdAt: now });
-    return { token: await this.createSession(userId), user: toPublicUser(done), bonus: 0 };
   }
 
   /**

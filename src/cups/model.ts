@@ -129,4 +129,6 @@ export interface CupSocketCtx {
   toSocket: (socketId: string, event: string, payload: object) => void;
   /** wrong codes of this connection's network count here: refused while it is locked (the same count as room codes) */
   codes?: { open: () => void; miss: () => void };
+  /** the room this connection watches as a hidden admin (ADMIN_WATCH), or null; missing: never */
+  unseenIn?: () => Room | null;
 }

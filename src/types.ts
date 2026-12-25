@@ -1850,6 +1850,8 @@ export interface RoomView {
   hostId: string;
   /** the co-host's member id (COHOST): one person the host picked who may choose the game and its rules in the lobby; null or missing: nobody */
   coHostId?: string | null;
+  /** only in the view of an admin who came in from the Admin section (ADMIN_WATCH): whether everyone can see them now */
+  adminWatch?: { shown: boolean };
   /** goes up with every change of the room's settings; apps send the one they saw with room:config, room:start and room:rematch (missing from older servers) */
   configRev?: number;
   phase: Phase;
@@ -3139,20 +3141,7 @@ export interface PasswordRequestResponse {
 export const LOGIN_GUARD = { tries: 5, windowMin: 15, alertAt: 15 } as const;
 export const LOGIN_GUARD_TEXT = (minutes: number) => `Too many wrong tries for this account. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}`;
 export const LOGIN_ALERT_TEXT =
-  "⚠️ Someone tried to log in to your account many times today. If it wasn't you, change your password to a strong one: Profile → Settings → Change password.";
-
-/** POST /api/me/password (logged in): answers AuthResponse, a new login for this device; every other login of the account ends */
-export interface ChangePasswordBody {
-  current: string;
-  password: string;
-}
-export const PASSWORD_CHANGE_TEXT = {
-  wrong: 'Your current password is wrong',
-  same: 'Your new password must be different from the current one',
-  slow: 'Too many tries. Try again in 15 minutes',
-  again: 'Your password was just changed. Log in again',
-  audit: 'Password changed by the player',
-} as const;
+  "⚠️ Someone tried to log in to your account many times today. If it wasn't you, ask the admins for a password reset code: Profile → Settings → Contact admin → Password help.";
 
 /** POST /api/admin/users/:id/reset-code body: on makes a new code (any old one ends), off deletes it */
 export interface AdminResetCodeBody {
@@ -3775,6 +3764,33 @@ export function canStartRemoveVote(view: Pick<RoomView, 'meId' | 'hostId' | 'pla
   // the host is never voted out (VOTE_ERROR_TEXT.hostNever)
   return targetId !== view.hostId;
 }
+
+/**
+ * an admin who opens a room from the Admin section (socket `admin:watch`) is HIDDEN: no room note, in nobody's player or watcher
+ * list or count, no "left" or "offline" lines, not in voice, and their friends don't see them in a room. They see what a watcher
+ * sees, and every hand in Bluff, Crazy 7 and Rang at staked tables and in cups too. While hidden they can't chat, throw, vote,
+ * swap or sit down (ADMIN_WATCH_TEXT.first). `admin:show` with AdminShowBody makes them a normal watcher everyone sees (and hides
+ * them again). An admin who joins a room the usual way is a normal player or watcher: none of this applies.
+ */
+export interface AdminShowBody {
+  on: boolean;
+}
+export const ADMIN_WATCH_TEXT = {
+  hidden: '🕵️ You are hidden. Nobody in this room can see you',
+  shown: '👀 Everyone can see you are watching',
+  show: 'Show me to everyone',
+  hide: 'Hide me again',
+  first: 'You are hidden here. Turn on "Show me to everyone" first',
+} as const;
+
+/** Stop while a game runs: the host, or (the host offline for HOST_AWAY_STOP_SEC) someone still playing it; never a watcher */
+export const HOST_AWAY_STOP_SEC = 60;
+export const STOP_TEXT = {
+  playersOnly: 'Only someone playing can end the game',
+  hostAway: (sec: number) => `The host is away. You can end the game in ${sec}s`,
+} as const;
+/** a game that counts for rank (RoomView.ranked) always has a turn timer, like staked tables: the room's turnSec when the host turned it on, else STRICT_TURN_SEC */
+export const RANKED_TIMER_TEXT = 'This game counts for rank, so every turn has a timer';
 
 /**
  * the co-host: ONE person in the room, picked by the host (socket `room:cohost` with CoHostBody), who may choose the game and

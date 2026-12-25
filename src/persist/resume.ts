@@ -18,7 +18,15 @@ export function prepareRestored(room: Room, now = Date.now()): void {
     // rooms saved before shared seats: no side yet
     m.side ??= null;
   }
+  // rooms saved before hidden admins: none; a saved one waits offline for its admin like any seat
+  room.unseen ??= [];
+  for (const m of room.unseen) {
+    m.socketId = null;
+    m.lastSeen = now;
+  }
   const r = room as unknown as Record<string, unknown>;
+  // rooms saved before the limit on small actions
+  r.cheapTaps ??= new Map();
   room.starting = false;
   room.saving = null;
   room.turnClock = null;

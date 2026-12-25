@@ -5,7 +5,6 @@ import { SHOP_LOOK_KINDS, shopWearOf } from '../../services/shop.js';
 import { toPublicUser } from '../../services/users.js';
 import {
   BLOCKED_NAME_TEXT,
-  PASSWORD_CHANGE_TEXT,
   type ContactResponse,
   type PasswordRequestResponse,
   DEFAULT_CARD_BACK,
@@ -61,7 +60,6 @@ export function meRoutes(
   // profile pins: 20 a minute per user, apart from looks
   const pinLimit = userRateLimit(20, 60_000);
   // tries at the current password: 5 per 15 minutes per account
-  const passwordLimit = userRateLimit(5, 15 * 60_000, PASSWORD_CHANGE_TEXT.slow);
   // messages to the admins: the day's one is claimed in the database; this only stops a script hammering it
   const contactLimit = userRateLimit(10, 60_000);
 
@@ -234,20 +232,6 @@ export function meRoutes(
       for (const l of live) deliver(l.body, l.to);
       const answer: ContactResponse = body;
       res.json(answer);
-    }),
-  );
-
-  // the player's own password, with the current one: every other login ends, this device gets a new one (like /auth/reset)
-  r.post(
-    '/password',
-    passwordLimit,
-    ah(async (req, res) => {
-      const b = asPayload(req.body);
-      if (typeof b.current !== 'string' || b.current.length > 128) throw new ApiError(400, PASSWORD_CHANGE_TEXT.wrong);
-      const auth = await store.users.changePassword(currentUser(res)._id, b.current, parsePassword(b.password));
-      // every app still logged in with the old password is cut off
-      signOut(auth.user.id);
-      res.json(auth);
     }),
   );
 

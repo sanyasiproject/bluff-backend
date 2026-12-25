@@ -12,7 +12,6 @@ import {
   LOGIN_ALERT_TEXT,
   LOGIN_GUARD,
   LOGIN_GUARD_TEXT,
-  PASSWORD_CHANGE_TEXT,
   SUPPORT_ID,
   type AuthResponse,
   type DirectMessage,
@@ -207,56 +206,5 @@ describe.skipIf(!MONGO)('login limit per username, the alert and change password
     expect(await store.users.claimLoginAlert('lg_nobody_at_all')).toBeNull();
     // tomorrow it may go again
     expect((await store.users.claimLoginAlert(p.username, '2099-01-01'))?.toHexString()).toBe(p.id);
-  });
-
-  it('change password: needs the current one, a new one that differs; every other login ends and this device gets a new one', async () => {
-    const p = await account();
-    const other = (await login(p.username, 'secret-pass-1')).body as AuthResponse;
-    const change = (token: string, body: unknown) => api().post('/api/me/password').set(bearer(token)).send(body as object);
-    expect((await api().post('/api/me/password').send({ current: 'secret-pass-1', password: 'new-pass-22' })).status).toBe(401);
-    const wrong = await change(p.token, { current: 'not-it-at-all', password: 'new-pass-22' });
-    expect([wrong.status, wrong.body]).toEqual([400, { error: PASSWORD_CHANGE_TEXT.wrong }]);
-    expect((await change(p.token, { password: 'new-pass-22' })).body).toEqual({ error: 'Your current password is wrong' });
-    expect((await change(p.token, { current: 'secret-pass-1', password: 'short' })).body).toEqual({ error: 'Password must be 8 to 128 characters' });
-    const same = await change(p.token, { current: 'secret-pass-1', password: 'secret-pass-1' });
-    expect([same.status, same.body]).toEqual([400, { error: PASSWORD_CHANGE_TEXT.same }]);
-    // nothing changed so far
-    expect((await api().get('/api/me').set(bearer(other.token))).status).toBe(200);
-    const [mine, theirs] = [await phone(p), await phone({ ...p, token: other.token })];
-    const cut = [mine, theirs].map((s) => new Promise<void>((resolve) => s.once('disconnect', () => resolve())));
-    const res = await change(p.token, { current: 'secret-pass-1', password: 'new-pass-22' });
-    expect(res.status).toBe(200);
-    const auth = res.body as AuthResponse;
-    expect(auth.user.id).toBe(p.id);
-    expect(auth.bonus).toBe(0);
-    expect(auth.token).not.toBe(p.token);
-    // every connection made with an old login is cut; this device connects again with the new one
-    await Promise.all(cut);
-    expect((await api().get('/api/me').set(bearer(other.token))).status).toBe(401);
-    expect((await api().get('/api/me').set(bearer(p.token))).status).toBe(401);
-    expect((await api().get('/api/me').set(bearer(auth.token))).status).toBe(200);
-    await phone({ ...p, token: auth.token });
-    expect((await login(p.username, 'secret-pass-1')).status).toBe(401);
-    expect((await login(p.username, 'new-pass-22')).status).toBe(200);
-    const audit = await cols().audit.find({ targetUserId: new ObjectId(p.id) }).sort({ createdAt: -1 }).limit(1).next();
-    expect(audit).toMatchObject({ action: 'password', via: 'player', detail: PASSWORD_CHANGE_TEXT.audit });
-    expect(audit?.byUserId?.toHexString()).toBe(p.id);
-  });
-
-  it('change password: five tries per 15 minutes per account; a reset code still on goes with the change', async () => {
-    const p = await account();
-    const boss = await account('boss');
-    await api().post('/api/admin/make-admin').set('X-Admin-Key', ADMIN_KEY).send({ username: boss.username }).expect(200);
-    await api().post(`/api/admin/users/${p.id}/reset-code`).set(bearer(boss.token)).send({ on: true }).expect(200);
-    for (let i = 0; i < 4; i++) expect((await api().post('/api/me/password').set(bearer(p.token)).send({ current: 'guess-number-1', password: 'new-pass-22' })).status).toBe(400);
-    const ok = await api().post('/api/me/password').set(bearer(p.token)).send({ current: 'secret-pass-1', password: 'new-pass-22' });
-    expect(ok.status).toBe(200);
-    expect((ok.body as AuthResponse).user.resetCodeOn).toBe(false);
-    expect((await cols().users.findOne({ _id: new ObjectId(p.id) }))?.resetCode).toBeUndefined();
-    const sixth = await api().post('/api/me/password').set(bearer((ok.body as AuthResponse).token)).send({ current: 'new-pass-22', password: 'newer-pass-333' });
-    expect([sixth.status, sixth.body]).toEqual([429, { error: PASSWORD_CHANGE_TEXT.slow }]);
-    // another account is not held back by it
-    const q = await account();
-    expect((await api().post('/api/me/password').set(bearer(q.token)).send({ current: 'secret-pass-1', password: 'new-pass-22' })).status).toBe(200);
   });
 });
