@@ -190,6 +190,8 @@ export interface GameRecord {
   stoppedBy?: string;
   /** the game's price each account paid at the start, by user id; missing: it was free */
   fees?: Record<string, number>;
+  /** coins the game gives each person with an account who plays it to the end, as it was at Start; missing: none */
+  give?: number;
   /** the price goes back to everyone who paid it: the game was stopped in its first FEE_BACK_SEC seconds, or by a server error */
   feeBack?: boolean;
 }

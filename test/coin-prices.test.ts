@@ -3,8 +3,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { istDay } from '../src/days.js';
 import type { GameDailyDoc } from '../src/db/documents.js';
 import { Switches } from '../src/switches.js';
-import { COIN_RULES, COIN_TEXT, GAME_CATALOG, gamePrices, type GameKind } from '../src/types.js';
+import { COIN_RULES, COIN_TEXT, GAME_CATALOG, gameGives, gamePrices, type GameKind } from '../src/types.js';
 import { coinServer, MONGO, playOut, send, texts, until, wait, type CoinServer } from './coins-helpers.js';
+import './no-rescue.js';
 
 const KINDS = GAME_CATALOG.map((g) => g.kind);
 const pricesOf = (list: Partial<Record<GameKind, number>>, kinds: GameKind[]) => kinds.map((k) => list[k] ?? 0);
@@ -49,7 +50,7 @@ describe('the price list', () => {
     sw.popular = ['ludo', 'chess'];
     expect([sw.priceOf('ludo'), sw.prices().emoji, sw.publicView().coins]).toEqual([0, 0, undefined]);
     sw.paid = true;
-    expect(sw.publicView().coins).toEqual({ games: { ludo: 500, chess: 50 }, emoji: 10, ready: 20, typed: 50, cupEntryMax: 10_000, guestsFree: false, sound: 300, big: 1_500, throwAll: 100, throwBack: 400, comeback: 1_000, rethrow: 500, radar: 1_000, twoDice: 1_500, hardMission: 10_000 });
+    expect(sw.publicView().coins).toEqual({ gives: gameGives(COIN_RULES, sw.popular), games: { ludo: 500, chess: 50 }, emoji: 10, ready: 20, typed: 50, cupEntryMax: 10_000, guestsFree: false, sound: 300, big: 1_500, throwAll: 100, throwBack: 400, comeback: 1_000, rethrow: 500, radar: 1_000, twoDice: 1_500, hardMission: 10_000 });
     sw.popular = ['chess', 'ludo'];
     expect([sw.priceOf('chess'), sw.priceOf('ludo'), sw.priceOf('carrom')]).toEqual([500, 50, 0]);
   });

@@ -20,6 +20,7 @@ import {
   DEFAULT_TABLE_THEME,
   SAZA_BADGES,
   sazaOf,
+  stakeCapFor,
   stakeLevelOf,
   type AnnounceKind,
   type Announcement,
@@ -170,6 +171,8 @@ export class Room {
   feePaid = new Map<string, number>();
   /** the game was stopped: whether its price goes back to everyone who paid (stopFees decides, once); null until then */
   feeBack: boolean | null = null;
+  /** coins the game on gives each person with an account who plays it to the end (0: none) */
+  give = 0;
   /** the last game's save, still settling coins */
   saving: Promise<void> | null = null;
   /** secret mission card of each person in the current game, by member id; server only, each person sees just their own */
@@ -469,10 +472,22 @@ export class Room {
     return { bot, stakeLowered: this.capStake() };
   }
 
-  /** with bots seated, brings a stake above their level's cap down to it (a free game needs no bets); true if it came down */
-  private capStake(): boolean {
-    const cap = botStakeCap(this.config);
-    if (this.seatBots().length === 0 || this.config.stake <= cap) return false;
+  /** the highest stake for who sits here now: the bots' cap by level, and STAKE_SHARE of the poorest person's coins; who: that person when their coins decide */
+  stakeCap(): { cap: number; who: Member | null } {
+    let cap = this.seatBots().length > 0 ? botStakeCap(this.config) : Infinity;
+    let who: Member | null = null;
+    for (const m of this.players()) {
+      if (m.bot || !m.userId || m.coins === null) continue;
+      const own = stakeCapFor(m.coins);
+      if (own < cap) [cap, who] = [own, m];
+    }
+    return { cap, who };
+  }
+
+  /** brings a stake above stakeCap down to it (a free game needs no bets); true if it came down */
+  capStake(): boolean {
+    const { cap } = this.stakeCap();
+    if (this.config.stake <= cap) return false;
     this.config = { ...this.config, stake: cap, bets: cap > 0 && this.config.bets };
     return true;
   }
@@ -1125,13 +1140,14 @@ export class Room {
     return g ? g.bets.filter((b) => !g.kicked.has(b.from) && !g.kicked.has(b.to)) : [];
   }
 
-  /** heldStakes: stakes already taken from each account (escrow), by user id; fees: the game's price they paid, the same way */
-  start(by: string, gameId: string = randomBytes(12).toString('hex'), heldStakes: Map<string, number> = new Map(), fees: Map<string, number> = new Map()): void {
+  /** heldStakes: stakes already taken from each account (escrow), by user id; fees: the game's price they paid, the same way; give: coins it gives for playing it to the end */
+  start(by: string, gameId: string = randomBytes(12).toString('hex'), heldStakes: Map<string, number> = new Map(), fees: Map<string, number> = new Map(), give = 0): void {
     this.assertCanStart(by);
     this.gameId = gameId;
     this.held = heldStakes;
     this.feePaid = fees;
     this.feeBack = null;
+    this.give = give;
     this.notePlaces();
     // another kind starting: the places are cleared (Sikka, Bluff, Sikka doesn't reuse the first Sikka's)
     if (this.lastPlacesKind !== (this.config.game ?? 'bluff')) {
@@ -1297,6 +1313,7 @@ export class Room {
       gameId: this.gameId || undefined,
       ...(this.held.size > 0 && { held: Object.fromEntries(this.held) }),
       ...(this.feePaid.size > 0 && { fees: Object.fromEntries(this.feePaid), ...((this.feeBack ?? (status !== 'finished' && this.justStarted)) && { feeBack: true }) }),
+      ...(this.give > 0 && { give: this.give }),
     };
   }
 
@@ -1605,6 +1622,7 @@ export class Room {
       hostId: this.hostId,
       phase: this.phase,
       config: g?.config ?? this.config,
+      ...(g && this.config.stake !== g.config.stake && { nextStake: this.config.stake }),
       players: seated.map((m) => {
         const seat = seatOfEntry(m);
         const team = g ? this.seatTeams.get(seat) : undefined;

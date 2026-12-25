@@ -11,6 +11,7 @@ import { Switches } from '../src/switches.js';
 import { COIN_TEXT, FEE_BACK_SEC, GAME_CATALOG, GAME_ERROR_TEXT, RANK_KICK_WAIT_MS, type CoinResult, type CoinsBackEvent, type GameKind } from '../src/types.js';
 import { coinServer, MONGO, open, playOut, send, texts, until, type CoinServer, type Person } from './coins-helpers.js';
 import { playing } from './persist/movers.js';
+import './no-rescue.js';
 
 const BACK = COIN_TEXT.back(200);
 const ago = (sec: number) => new Date(Date.now() - sec * 1000);

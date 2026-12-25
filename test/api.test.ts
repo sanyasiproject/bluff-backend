@@ -23,6 +23,7 @@ import type {
   ServerInfo,
 } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
+import './no-rescue.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (a throwaway database is created and dropped)
 const MONGO = process.env.TEST_MONGODB_URI;
@@ -540,8 +541,8 @@ describe.skipIf(!MONGO)('accounts API (MongoDB)', () => {
   it('checks balances at start, moves the stake only when the game finishes, and pays the daily game ladder', async () => {
     const { host, other, tokens, code } = await stakedRoom('stake_a', 'stake_b');
     expect(await send(host, 'room:config', { decks: 1, bluffRule: 'all', stake: 5000 })).toEqual({ ok: true });
-    const tooRich = await send(host, 'room:start');
-    expect(tooRich.error).toMatch(/Not enough coins for a 5,000 stake: stake_a, stake_b/);
+    // 1,200 coins each: the stake comes down to what they can play for
+    await until(() => other.state?.config.stake === 500);
     expect(await send(host, 'room:config', { decks: 1, bluffRule: 'all', stake: 7 })).toEqual({ ok: false, error: 'Invalid settings' });
 
     // on a staked table, stopping before anyone is 1st ends the game for everyone: both stakes are lost (too short to count for the ladder)

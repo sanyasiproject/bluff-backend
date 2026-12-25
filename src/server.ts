@@ -73,6 +73,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
   let notifyFriends = (_userId: string) => {};
   let settingsChanged = (_settings: AppSettings) => {};
   let lookChanged = (_userId: string, _look: PlayerLook) => {};
+  let coinsChanged = (_userId: string, _coins: number) => {};
   let signOut = (_userId: string, _token?: string) => {};
   // cups need accounts; built once the socket layer can open match rooms
   let cups: CupRunner | null = null;
@@ -86,7 +87,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
       const room = rooms.roomOfUser(userId);
       return room ? { code: room.code, phase: room.phase } : null;
     },
-    stakes: { inStakedGame: (userId) => rooms.inStakedGame(userId), liveGameOf: (code) => rooms.liveGameOf(code) },
+    stakes: { inStakedGame: (userId) => rooms.inStakedGame(userId), liveGameOf: (code) => rooms.liveGameOf(code), coinsChanged: (userId, coins) => coinsChanged(userId, coins) },
     onSettingsChanged: (settings) => settingsChanged(settings),
     switches,
     // every open app gets the new switches at once
@@ -265,6 +266,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
   );
 
   lookChanged = handlers.lookChanged;
+  coinsChanged = handlers.coinsChanged;
   if (store) {
     // a friend I brought has played enough: my open apps hear it, or my phone when none is open
     store.invites.onSpin = (userId, event) => {

@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { coinLedger } from './coinLedger.js';
+import { rescuesLeftOf } from './rescue.js';
 import { shopWearOf } from './shop.js';
 import { MongoServerError, ObjectId, type AnyBulkWriteOperation, type Filter, type UpdateFilter, type WithId } from 'mongodb';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
@@ -110,6 +111,7 @@ export function toPublicUser(u: WithId<UserDoc>): PublicUser {
     loginStreak: loginStreakOf(u),
     spunToday: u.lastSpinDay === istDay(),
     friendSpins: u.friendSpin?.waiting ?? 0,
+    rescuesLeft: rescuesLeftOf(u),
     welcomeGift: u.invite && !u.invite.welcome ? { coins: FRIEND_REWARD.welcome, from: u.invite.from } : null,
     // cups won, newest first, and the named cups pinned to the profile
     trophies: u.trophies ?? [],

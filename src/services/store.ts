@@ -22,6 +22,7 @@ import { SettingsService } from './settings.js';
 import { ShopService } from './shop.js';
 import { StakeEscrow } from './escrow.js';
 import { GameFees } from './gameFees.js';
+import { RescueService } from './rescue.js';
 import { SpinService } from './spin.js';
 import { UserService, type UserServiceOptions } from './users.js';
 import { readDbSpace } from './dbSpace.js';
@@ -47,6 +48,8 @@ export interface Store {
   escrow: StakeEscrow;
   /** what games that cost coins took at the start, until the game is saved */
   gameFees: GameFees;
+  /** coins for accounts that ran low */
+  rescue: RescueService;
   spin: SpinService;
   pass: SeasonPassService;
   push: PushService;
@@ -123,6 +126,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     shop: new ShopService(cols),
     escrow: new StakeEscrow(cols),
     gameFees: new GameFees(cols),
+    rescue: new RescueService(cols),
     spin: new SpinService(cols),
     pass,
     push: new PushService(cols, opts.push ?? null),

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Room } from '../src/rooms.js';
 import { STAKED_GAME_TEXT } from '../src/services/escrow.js';
 import { coinServer, MONGO, send, until, wait, type CoinServer, type Person } from './coins-helpers.js';
+import './no-rescue.js';
 
 const APP = { coins: true, extras: true };
 const SOUND = { index: 0, price: 300 };
@@ -169,16 +170,16 @@ describe.skipIf(!MONGO)('coins lost in bets, and extras', () => {
   });
 
   it('a gift during a staked game adds to what can be bet and spent', async () => {
-    const [a, b, e] = [await fan('Asha', 150), await fan('Bina'), await fan('Esha')];
+    const [a, b, e] = [await fan('Asha', 170), await fan('Bina'), await fan('Esha')];
     const { username } = (await s.users.findOne({ _id: new ObjectId(a.id) }))!;
     await s.api().post('/api/friends/request').set('Authorization', `Bearer ${e.token}`).send({ username });
     await s.api().post(`/api/friends/${e.id}/accept`).set('Authorization', `Bearer ${a.token}`);
     const code = await table([b, a]);
     await start(b, [a]);
-    expect(a.state!.betLimit).toBe(50);
+    expect(a.state!.betLimit).toBe(70);
     expect(await send(e, 'friend:gift', { userId: a.id, amount: 100 })).toMatchObject({ ok: true });
-    expect(await s.coinsOf(a)).toBe(150);
-    expect(shown(code, a)).toBe(150 + STAKE);
+    expect(await s.coinsOf(a)).toBe(170);
+    expect(shown(code, a)).toBe(170 + STAKE);
     // a bet can't be more than the stake
     await until(() => a.state?.betLimit === STAKE, 'the bet limit');
   });

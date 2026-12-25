@@ -6,6 +6,7 @@ import type { GameDailyDoc } from '../src/db/documents.js';
 import type { LiveRoomDoc } from '../src/persist/types.js';
 import { COIN_TEXT, FEE_BACK_SEC } from '../src/types.js';
 import { coinServer, MONGO, open, playOut, send, texts, until, wait, type CoinServer, type Person } from './coins-helpers.js';
+import './no-rescue.js';
 
 describe.skipIf(!MONGO)('a restart in the middle', () => {
   let s: CoinServer;
@@ -73,6 +74,20 @@ describe.skipIf(!MONGO)('a restart in the middle', () => {
       if (end === 'late stop') expect(texts(b)).toContain('Asha stopped the game');
     }
   });
+
+  it('coins promised for playing at Start are paid after the restart, also when an admin changed them since', async () => {
+    await s.settings({ coins: { fixed: { gomoku: -300 } } });
+    const old = await s.boot();
+    const from = await room(old.url);
+    expect(await send(from.people[0], 'room:start', {})).toEqual({ ok: true });
+    old.server.rooms.get(from.code).startedAt = new Date(Date.now() - 120_000);
+    const { people } = await restart(old, from);
+    await s.settings({ coins: { fixed: { gomoku: 200 } } });
+    expect(people[0].state!.give).toBe(300);
+    await playOut(people[0], people[1]);
+    await until(() => !!people[0].state?.coinResults, 'the result');
+    expect(people[0].state!.coinResults!.map((r) => [r.give, r.fee])).toEqual([[300, undefined], [300, undefined]]);
+  }, 60_000);
 
   it('a room saved before games cost coins opens as one nobody paid for', async () => {
     const old = await s.boot();

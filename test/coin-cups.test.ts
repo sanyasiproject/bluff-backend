@@ -6,6 +6,7 @@ import type { createBluffServer } from '../src/server.js';
 import type { Store } from '../src/services/store.js';
 import { COIN_TEXT } from '../src/types.js';
 import { admin, cupRules, dropDb, fresh, lobby, matchOf, MONGO, player, send, startServer, until, wait, type Player } from './cups-socket-helpers.js';
+import './no-rescue.js';
 
 const DB = `bluff_test_coin_cups_${Date.now()}`;
 

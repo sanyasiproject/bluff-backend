@@ -35,6 +35,7 @@ export function prepareRestored(room: Room, now = Date.now()): void {
   // rooms saved before games cost coins: nothing was paid
   room.feePaid ??= new Map();
   room.feeBack ??= null;
+  room.give ??= 0;
   // rooms saved before cups: not a cup match
   room.cupMatch ??= null;
   // rooms saved before shared seats: nobody shares a seat

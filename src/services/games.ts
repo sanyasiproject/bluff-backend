@@ -12,6 +12,7 @@ import {
   MIN_REWARD_GAME_SEC,
   PASS_XP,
   REPLAY_KEEP_DAYS,
+  RESCUE,
   missionOf,
   SECRET_XP,
   xpOf,
@@ -20,6 +21,7 @@ import {
   type GamePage,
   type GameSummary,
   type ReplayResponse,
+  type RescuePaid,
   type LifetimeStats,
 } from '../types.js';
 import type { InviteService } from './invites.js';
@@ -31,6 +33,7 @@ import type { SeasonPassService } from './seasonPass.js';
 import { coinLedger } from './coinLedger.js';
 import { StakeEscrow } from './escrow.js';
 import { GameFees } from './gameFees.js';
+import { RescueService } from './rescue.js';
 import { boostOf } from './shop.js';
 import { statsOf } from './users.js';
 
@@ -89,6 +92,7 @@ export class GameRecorder {
   private readonly escrow: StakeEscrow;
   /** what games that cost coins took at their start */
   private readonly fees: GameFees;
+  private readonly rescue: RescueService;
 
   constructor(
     private readonly cols: Collections,
@@ -101,6 +105,7 @@ export class GameRecorder {
   ) {
     this.escrow = new StakeEscrow(cols);
     this.fees = new GameFees(cols);
+    this.rescue = new RescueService(cols);
   }
 
   async save(record: GameRecord): Promise<CoinResult[]> {
@@ -164,6 +169,10 @@ export class GameRecorder {
     const fees = await this.settleFees(players, record);
     if (finished) await this.settleBets(players, record.bets);
     if (counts) await this.payDailyGameRewards(players, (p) => boostOfP(p).coins, addBoostCoins);
+    // a game few people play gives coins to everyone who played it to the end, win or lose
+    const stayed = new Set(record.players.filter((p) => !p.kicked && !p.left).map((p) => p.memberId));
+    const given = counts && record.give ? await this.payGive(players.filter((p) => p.userId && stayed.has(p.memberId)), record.give) : new Set<string>();
+    for (const p of players) if (given.has(p.memberId)) p.give = record.give;
 
     const doc: GameDoc = {
       _id: gameOid ?? new ObjectId(),
@@ -257,6 +266,17 @@ export class GameRecorder {
       )
       .toArray();
     const byId = new Map(accounts.map((u) => [u._id.toHexString(), u]));
+    // whoever this game left low gets rescue coins, before anyone sees the result
+    const rescued = new Map<string, RescuePaid>();
+    for (const u of accounts.filter((a) => a.coins < RESCUE.below)) {
+      const r = await this.rescue.pay(u._id, today).catch((err: Error) => {
+        console.error('[rescue] could not pay:', err.message);
+        return null;
+      });
+      if (!r) continue;
+      u.coins = r.user.coins;
+      rescued.set(u._id.toHexString(), r.paid);
+    }
     return players.map((p) => {
       const u = p.userId ? byId.get(p.userId.toHexString()) : undefined;
       return {
@@ -279,7 +299,9 @@ export class GameRecorder {
         winStreak: finished && u && !p.kicked ? (u.winStreak ?? 0) : null,
         passXp: u ? (passXp.get(p.memberId) ?? 0) : 0,
         ...(u && welcomes.has(u._id.toHexString()) && { welcome: welcomes.get(u._id.toHexString()) }),
+        ...(u && rescued.has(u._id.toHexString()) && { rescue: rescued.get(u._id.toHexString()) }),
         ...fees.get(p.memberId),
+        ...(p.give && { give: p.give }),
       };
     });
   }
@@ -339,6 +361,19 @@ export class GameRecorder {
   private async releaseHeld(record: GameRecord): Promise<void> {
     if (!record.gameId || !record.held) return;
     for (const id of Object.keys(record.held)) if (ObjectId.isValid(id)) await this.escrow.refund(new ObjectId(id), record.gameId);
+  }
+
+  /** coins for playing, in one write; returns who got them. A database hiccup never stops the save */
+  private async payGive(players: (GamePlayerDoc & { memberId: string })[], coins: number): Promise<Set<string>> {
+    if (players.length === 0) return new Set();
+    try {
+      await this.cols.users.updateMany({ _id: { $in: players.map((p) => p.userId!) } }, { $inc: { coins } });
+    } catch (err) {
+      console.error('[gives] could not pay coins for playing:', (err as Error).message);
+      return new Set();
+    }
+    coinLedger.add('game_give', coins * players.length);
+    return new Set(players.map((p) => p.memberId));
   }
 
   /** the game's price each person paid at the start: back when the game was stopped early or they were removed, spent otherwise. Returns each member's line.

@@ -9,6 +9,7 @@ import { STAKED_GAME_TEXT } from '../src/services/escrow.js';
 import type { Store } from '../src/services/store.js';
 import type { AdminCupsResponse, CupCard, CupEntryEvent, CupPrizeEvent, CupSettings, CupView, MyCupsResponse, PublicSettings } from '../src/types.js';
 import { admin, ADMIN_KEY, befriend, cupRules, dropDb, FAST, fresh, matchOf, MONGO, player, send, startServer, until, wait, type Player } from './cups-socket-helpers.js';
+import './no-rescue.js';
 
 const DB = `bluff_test_cups_entry_socket_${Date.now()}`;
 

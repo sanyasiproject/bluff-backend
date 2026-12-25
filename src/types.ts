@@ -41,6 +41,19 @@ export type BluffRule = 'all' | 'one';
 /** coins each player puts in; 0 = free game. Up to 10 lakh */
 export const STAKES = [0, 50, 100, 250, 500, 1_000, 5_000, 10_000, 50_000, 100_000, 500_000, 1_000_000] as const;
 
+/** a stake can be at most this many percent of what the poorest person at the table has */
+export const STAKE_SHARE = 60;
+/** the highest stake a table can play for when its poorest person has this many coins */
+export const stakeCapFor = (coins: number): number => STAKES.reduce<number>((cap, s) => (s * 100 <= coins * STAKE_SHARE ? s : cap), 0);
+
+/** rescue coins: an account with fewer than `below` gets `coins`, at most `perDay` times per IST day */
+export const RESCUE = { below: 1_000, coins: 1_000, perDay: 3 } as const;
+/** rescue coins just paid (GET /api/me, and the coins:rescue event after a game); left: how many more today */
+export interface RescuePaid {
+  coins: number;
+  left: number;
+}
+
 /** a player may call bluff this many times in a row; playing or passing their turn resets it */
 export const MAX_BLUFF_CALLS_IN_A_ROW = 2;
 
@@ -1791,6 +1804,10 @@ export interface CoinResult {
   passXp?: number;
   /** a new player's sure coins for joining with a friend's link, paid by their first real game (already in coins) */
   welcome?: { coins: number; from: string };
+  /** rescue coins paid because this game left the account low (already in coins); missing: none */
+  rescue?: RescuePaid;
+  /** coins this game gave me for playing it to the end (already in coins); missing: none */
+  give?: number;
   /** what this game cost me to play (its price, taken at the start; the stake is in change); missing: nothing, or it came back */
   fee?: number;
   /** the game ended in its first FEE_BACK_SEC seconds (or the server stopped it), so its price came back; missing: it didn't */
@@ -1835,6 +1852,10 @@ export interface RoomView {
   config: GameConfig;
   /** coins each player pays when a game starts in this room now, on top of any stake; missing: free (cup matches, older servers) */
   fee?: number;
+  /** coins each person with an account gets for playing a game in this room now to its end; missing: none */
+  give?: number;
+  /** the stake of the next game, once this one is over and someone's coins brought it down; missing: config.stake */
+  nextStake?: number;
   /** an extra I can buy in this game right now (missing: none, or an older server) */
   extra?: ExtraOffer;
   players: PublicPlayer[];
@@ -2979,6 +3000,8 @@ export interface PublicUser {
   loginStreak?: number;
   /** used today's free spin (missing from older servers) */
   spunToday?: boolean;
+  /** rescue coins still to get today (RESCUE.perDay a day; missing from older servers) */
+  rescuesLeft?: number;
   /** friend spins waiting: one for each friend I brought who has played enough (missing from older servers) */
   friendSpins?: number;
   /** I came through a friend's link: the sure coins my first real game with someone pays; null once paid or without a link (missing from older servers) */
@@ -6454,7 +6477,13 @@ export interface CoinRules extends Record<ExtraKind, number> {
   low: number;
   /** how many of the games cost coins (percent, most played first); the rest are free */
   share: number;
-  /** games with a price of their own (0: always free); the others follow how much they're played */
+  /** coins each person with an account gets for playing one game of the least played game to its end, win or lose (0: no game gives coins) */
+  giveTop: number;
+  /** ... and of the most played game that still gives coins; the ones between fall step by step */
+  giveLow: number;
+  /** how many of the games give coins (percent, least played first); never one that costs coins, and the ones between are free */
+  giveShare: number;
+  /** games with a number of their own (above 0: costs that, 0: always free, below 0: gives that); the others follow how much they're played */
   fixed: Partial<Record<GameKind, number>>;
   /** an emoji: sent, dropped on the pile or thrown at someone */
   emoji: number;
@@ -6470,7 +6499,7 @@ export interface CoinRules extends Record<ExtraKind, number> {
 
 /** the prices until an admin changes them */
 export const COIN_RULES: CoinRules = {
-  allFree: false, top: 500, low: 50, share: 50, fixed: {}, emoji: 10, ready: 20, typed: 50, cupEntryMax: 10_000, guestsFree: false,
+  allFree: false, top: 500, low: 50, share: 50, giveTop: 300, giveLow: 50, giveShare: 30, fixed: {}, emoji: 10, ready: 20, typed: 50, cupEntryMax: 10_000, guestsFree: false,
   // dear on purpose: people should think before they tap (an active day earns about 2,000 to 3,500)
   sound: 300, big: 1_500, throwAll: 100, throwBack: 400, comeback: 1_000, rethrow: 500, radar: 1_000, twoDice: 1_500, hardMission: 10_000,
 };
@@ -6483,6 +6512,8 @@ export const FEE_BACK_SEC = 60;
 export interface CoinPrices extends Partial<Record<ExtraKind, number>> {
   /** coins each player pays when a game of this kind starts; games not in it are free */
   games: Partial<Record<GameKind, number>>;
+  /** coins each person with an account gets for playing a game of this kind to its end; never a game in `games` (missing: none does, or an older server) */
+  gives?: Partial<Record<GameKind, number>>;
   emoji: number;
   ready: number;
   typed: number;
@@ -6490,20 +6521,43 @@ export interface CoinPrices extends Partial<Record<ExtraKind, number>> {
   guestsFree: boolean;
 }
 
+/** the amount of game i of n: `top` for the first down to `low` for the last, each step the same part less; the ends exactly as set, the ones between in round tens */
+function stepDown(top: number, low: number, i: number, n: number): number {
+  const end = Math.max(1, Math.min(low, top));
+  return i === 0 ? top : i === n - 1 ? end : Math.max(end, Math.round((top * (end / top) ** (i / (n - 1))) / 10) * 10);
+}
+
+/** how many games cost coins by how much they're played (the ones with a number of their own not looked at) */
+const paidCount = (rules: CoinRules, games: number, ranked: number): number => (rules.allFree || rules.top === 0 ? 0 : Math.min(Math.round((games * rules.share) / 100), ranked));
+
 /** each game's price: of the games switched on, the most played `share`% cost coins, `top` for the first down to `low` for the last (each step the same part less); the others, and games nobody played, are free */
 export function gamePrices(rules: CoinRules, popular: readonly GameKind[], on: (kind: GameKind) => boolean = () => true): Partial<Record<GameKind, number>> {
   if (rules.allFree) return {};
   const games = GAME_CATALOG.map((g) => g.kind).filter(on);
   const ranked = popular.filter((k) => games.includes(k));
-  const paid = rules.top > 0 ? Math.min(Math.round((games.length * rules.share) / 100), ranked.length) : 0;
-  const low = Math.max(1, Math.min(rules.low, rules.top));
+  const paid = paidCount(rules, games.length, ranked.length);
   const out: Partial<Record<GameKind, number>> = {};
-  ranked.slice(0, paid).forEach((k, i) => {
-    // the ends exactly as set, the ones between in round tens
-    out[k] = i === 0 ? rules.top : i === paid - 1 ? low : Math.max(low, Math.round((rules.top * (low / rules.top) ** (i / (paid - 1))) / 10) * 10);
-  });
+  ranked.slice(0, paid).forEach((k, i) => (out[k] = stepDown(rules.top, rules.low, i, paid)));
   for (const [k, n] of Object.entries(rules.fixed) as [GameKind, number][]) {
     if (n > 0) out[k] = n;
+    else delete out[k];
+  }
+  return out;
+}
+
+/** what each game gives for playing it: of the games switched on, the least played `giveShare`% (the never played first), `giveTop` for the last down to `giveLow`;
+ * never one that costs coins, so the two never overlap. Nothing until the plays are counted */
+export function gameGives(rules: CoinRules, popular: readonly GameKind[], on: (kind: GameKind) => boolean = () => true): Partial<Record<GameKind, number>> {
+  const games = GAME_CATALOG.map((g) => g.kind).filter(on);
+  const ranked = popular.filter((k) => games.includes(k));
+  const out: Partial<Record<GameKind, number>> = {};
+  if (rules.giveTop > 0 && ranked.length > 0) {
+    const least = [...ranked, ...games.filter((k) => !ranked.includes(k))].reverse();
+    const giving = Math.min(Math.round((games.length * rules.giveShare) / 100), games.length - paidCount(rules, games.length, ranked.length));
+    least.slice(0, giving).forEach((k, i) => (out[k] = stepDown(rules.giveTop, rules.giveLow, i, giving)));
+  }
+  for (const [k, n] of Object.entries(rules.fixed) as [GameKind, number][]) {
+    if (n < 0) out[k] = -n;
     else delete out[k];
   }
   return out;
@@ -6520,6 +6574,10 @@ export const paidChoices = (config: Pick<GameConfig, 'game' | 'opts'>): ExtraKin
 export const startPrice = (p: CoinPrices | null | undefined, config: Pick<GameConfig, 'game' | 'opts'>): number =>
   (p?.games[config.game ?? 'bluff'] ?? 0) + paidChoices(config).reduce((sum, k) => sum + extraPrice(p, k), 0);
 
+/** coins each person with an account gets for playing a game with these settings to its end; a game that costs anything (two dice too) gives none */
+export const startGive = (p: CoinPrices | null | undefined, config: Pick<GameConfig, 'game' | 'opts'>): number =>
+  startPrice(p, config) > 0 ? 0 : (p?.gives?.[config.game ?? 'bluff'] ?? 0);
+
 const coinsIn = (n: number) => n.toLocaleString('en-IN');
 /** what people read when something costs coins (room notes and refusals; the apps add the Hindi) */
 export const COIN_TEXT = {
@@ -6527,14 +6585,18 @@ export const COIN_TEXT = {
   priceUp: (game: string, fee: number) => `${game} now costs ${coinsIn(fee)} coins each. Tap again if that's fine`,
   guests: (names: string, game: string) => `${names}: log in to play ${game}, it costs coins. Less played games are free for everyone`,
   short: (names: string, game: string, fee: number, stake: number) => `Not enough coins for ${game} (${coinsIn(fee)} each${stake > 0 ? ` + ${coinsIn(stake)} stake` : ''}): ${names}`,
+  /** a note when the poorest person's coins bring the stake down (STAKE_SHARE) */
+  stakeDown: (name: string, stake: number) => (stake > 0 ? `Stake lowered to ${coinsIn(stake)}: at most ${STAKE_SHARE}% of what ${name} has` : `No stake now: ${name} has too few coins`),
   /** a note as the game starts */
   paid: (fee: number) => `🪙 ${coinsIn(fee)} coins each for this game`,
+  /** a note as a game that gives coins starts */
+  gives: (coins: number) => `🎁 Play to the end and get ${coinsIn(coins)} coins`,
   /** the end of "Ravi stopped the game. …" in its first minute */
   back: (fee: number) => `Everyone's ${coinsIn(fee)} coins for the game came back`,
   /** coins:back, on their own phone */
   yours: (game: string, coins: number) => `🪙 Your ${coinsIn(coins)} coins for ${game} came back`,
-  /** a note in a lobby when its game's price changes */
-  price: (game: string, fee: number) => (fee > 0 ? `🪙 ${game} now costs ${coinsIn(fee)} coins each` : `🪙 ${game} is free now`),
+  /** a note in a lobby when its game's price, or what it gives, changes */
+  price: (game: string, fee: number, give = 0) => (fee > 0 ? `🪙 ${game} now costs ${coinsIn(fee)} coins each` : give > 0 ? `🎁 ${game} now gives ${coinsIn(give)} coins for playing` : `🪙 ${game} is free now`),
   talk: (price: number) => `You need ${coinsIn(price)} coins to send this`,
   talkGuest: (price: number) => `Log in to send this: it costs ${coinsIn(price)} coins`,
   // ---- extras ----
@@ -6678,7 +6740,7 @@ export interface GameAnalytics {
 }
 
 /** why coins entered or left an account (coin_daily ledger) */
-export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift' | 'cup_prize' | 'cup_finish' | 'invite' | 'game_fee' | 'chat' | 'cup_entry' | 'cup_pot' | 'extras';
+export type CoinReason = 'start' | 'login' | 'win' | 'stake' | 'bet' | 'daily_games' | 'missions' | 'spin' | 'pass' | 'shop' | 'gift' | 'admin' | 'admin_gift' | 'cup_prize' | 'cup_finish' | 'invite' | 'game_fee' | 'chat' | 'cup_entry' | 'cup_pot' | 'extras' | 'rescue' | 'game_give';
 
 /** one IST day of the coin ledger */
 export interface CoinDay {
@@ -6729,7 +6791,7 @@ export interface EconomyGameRow {
   lost: number;
   /** net coins from call bets (Bluff) */
   bets: number;
-  /** daily games rewards these games reached */
+  /** daily games rewards these games reached, and coins for playing games few people play */
   rewards: number;
   /** won - lost + bets + rewards: coins this game put into accounts (negative: took out). Stakes won from bots are new coins */
   net: number;

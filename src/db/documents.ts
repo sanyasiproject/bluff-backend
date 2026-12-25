@@ -77,6 +77,10 @@ export interface UserDoc {
   giftDay?: string;
   /** coins given to friends on giftDay */
   giftGiven?: number;
+  /** IST day that rescues counts */
+  rescueDay?: string;
+  /** rescue coins paid on rescueDay (services/rescue.ts) */
+  rescues?: number;
   /** games whose practice tutorial they finished or skipped */
   tutorials?: GameKind[];
   /** games this player starred: they lead the home game list (any number; only for this account) */
@@ -271,6 +275,8 @@ export interface GamePlayerDoc {
   coinChange: number;
   /** daily games reward this game reached */
   bonus: number;
+  /** coins this game gave them for playing it to the end; missing: none */
+  give?: number;
   /** coins won (+) or lost (-) on bluff-call bets */
   betChange?: number;
   /** the game's numbers; Bluff bot habits are left out (older games still have them) */

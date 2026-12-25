@@ -9,6 +9,7 @@ import {
   CUPS,
   EXTRA_KINDS,
   GAME_CATALOG,
+  gameGives,
   gamePrices,
   type AppBanner,
   type AppChat,
@@ -82,8 +83,9 @@ export class Switches {
     if (this.priced?.state !== this.state || this.priced.popular !== this.popular) {
       const r = this.coinRules();
       const games = gamePrices(r, this.popular, (k) => this.enabled(k));
+      const gives = gameGives(r, this.popular, (k) => this.enabled(k));
       const extras = Object.fromEntries(EXTRA_KINDS.map((k) => [k, r[k]])) as Record<ExtraKind, number>;
-      this.priced = { state: this.state, popular: this.popular, prices: { games, emoji: r.emoji, ready: r.ready, typed: r.typed, cupEntryMax: r.cupEntryMax, guestsFree: r.guestsFree, ...extras } };
+      this.priced = { state: this.state, popular: this.popular, prices: { games, ...(Object.keys(gives).length > 0 && { gives }), emoji: r.emoji, ready: r.ready, typed: r.typed, cupEntryMax: r.cupEntryMax, guestsFree: r.guestsFree, ...extras } };
     }
     return this.priced.prices;
   }
@@ -196,6 +198,7 @@ export class Switches {
       }
       for (const f of COIN_KEYS) if (before[f] !== after[f]) changes.push(`coins.${f}: ${show(before[f])} → ${show(after[f])}`);
       if (after.top > 0 && after.low > after.top) throw new GameError('The lowest price is above the highest one');
+      if (after.giveTop > 0 && after.giveLow > after.giveTop) throw new GameError('The least a game gives is above the most one gives');
       coins = after;
     }
     return { next: { games, banner, maintenance, chat, blockedWords, coins, updatedAt: changes.length > 0 ? now : this.state.updatedAt }, changes };
@@ -203,7 +206,7 @@ export class Switches {
 }
 
 /** the coin rules besides the games' own prices, in the order changes are listed */
-const COIN_KEYS = ['allFree', 'top', 'low', 'share', 'emoji', 'ready', 'typed', ...EXTRA_KINDS, 'cupEntryMax', 'guestsFree'] as const;
+const COIN_KEYS = ['allFree', 'top', 'low', 'share', 'giveTop', 'giveLow', 'giveShare', 'emoji', 'ready', 'typed', ...EXTRA_KINDS, 'cupEntryMax', 'guestsFree'] as const;
 
 /** an extra's name when its price is refused */
 const EXTRA_NAMES: Record<ExtraKind, string> = {
@@ -234,6 +237,9 @@ function parseCoinRules(v: unknown): NonNullable<SettingsPatch['coins']> {
     else if (f === 'top') out.top = whole(raw, 'The highest game price', 0, COIN_RULES_MAX.game);
     else if (f === 'low') out.low = whole(raw, 'The lowest game price', 1, COIN_RULES_MAX.game);
     else if (f === 'share') out.share = whole(raw, 'Games that cost coins', 0, 100);
+    else if (f === 'giveTop') out.giveTop = whole(raw, 'The most a game gives', 0, COIN_RULES_MAX.game);
+    else if (f === 'giveLow') out.giveLow = whole(raw, 'The least a game gives', 1, COIN_RULES_MAX.game);
+    else if (f === 'giveShare') out.giveShare = whole(raw, 'Games that give coins', 0, 100);
     else if (f === 'emoji') out.emoji = whole(raw, 'The emoji price', 0, COIN_RULES_MAX.message);
     else if (f === 'ready') out.ready = whole(raw, 'The ready message price', 0, COIN_RULES_MAX.message);
     else if (f === 'typed') out.typed = whole(raw, 'The own message price', 0, COIN_RULES_MAX.message);
@@ -246,7 +252,7 @@ function parseCoinRules(v: unknown): NonNullable<SettingsPatch['coins']> {
       out.fixed = {};
       for (const [kind, n] of Object.entries(raw)) {
         if (!KINDS.includes(kind as GameKind)) throw new GameError(`Unknown game "${kind}"`);
-        out.fixed[kind as GameKind] = n === null ? null : whole(n, `${kind}'s price`, 0, COIN_RULES_MAX.game);
+        out.fixed[kind as GameKind] = n === null ? null : whole(n, `${kind}'s price`, -COIN_RULES_MAX.game, COIN_RULES_MAX.game);
       }
     } else throw new GameError(`coins: unknown field "${f}"`);
   }

@@ -11,7 +11,7 @@ const DAY_MS = 86_400_000;
 export const ECONOMY_LIMITS = { inOutWarn: 1.5, inOutLow: 0.67, top1Share: 0.5, missionsShare: 0.4, spinShare: 0.25, faucetShare: 0.6 } as const;
 
 /** coins that are new money (not moved between players) */
-const FAUCETS: CoinReason[] = ['start', 'login', 'daily_games', 'missions', 'spin', 'pass', 'admin_gift', 'cup_prize', 'cup_finish', 'invite'];
+const FAUCETS: CoinReason[] = ['start', 'login', 'daily_games', 'missions', 'spin', 'pass', 'admin_gift', 'cup_prize', 'cup_finish', 'invite', 'rescue', 'game_give'];
 
 type Held = EconomyReport['held'];
 
@@ -78,7 +78,7 @@ export class EconomyService {
               won: { $sum: { $max: ['$players.coinChange', 0] } },
               lost: { $sum: { $max: [{ $multiply: ['$players.coinChange', -1] }, 0] } },
               bets: { $sum: { $ifNull: ['$players.betChange', 0] } },
-              rewards: { $sum: { $ifNull: ['$players.bonus', 0] } },
+              rewards: { $sum: { $add: [{ $ifNull: ['$players.bonus', 0] }, { $ifNull: ['$players.give', 0] }] } },
             },
           },
           { $addFields: { net: { $add: [{ $subtract: ['$won', '$lost'] }, '$bets', '$rewards'] } } },

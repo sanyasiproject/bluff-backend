@@ -73,6 +73,7 @@ import {
   gameInfo,
   paidChoices,
   SOUND_GAP_MS,
+  startGive,
   startPrice,
   THROW_BACK_COUNT,
   THROWS,
@@ -184,6 +185,8 @@ export function registerHandlers(
 ): {
   stop: () => void;
   lookChanged: (userId: string, look: PlayerLook) => void;
+  /** coins paid outside a room (rescue coins): the room that account sits in shows them */
+  coinsChanged: (userId: string, coins: number) => void;
   /** the voice switch went off: live voice ends in every room (cupsOnly: only in cup match rooms) */
   voiceOff: (cupsOnly?: boolean) => void;
   /** tells every open app the server is about to restart */
@@ -221,6 +224,9 @@ export function registerHandlers(
   const lastPush = new WeakMap<Room, number>();
   const livePush = new Map<Room, ReturnType<typeof setTimeout>>();
   const broadcast = (room: Room) => {
+    // someone poorer sat down, or a game or a message cost coins: the stake comes down before anyone sees the lobby or the result page
+    const settled = room.phase === 'lobby' || (room.phase === 'over' && room.coinResults !== null);
+    const lowered = settled && !room.starting && !room.cupMatch && room.capStake() ? room.note('room', stakeLoweredText(room)) : null;
     // saved soon; a restored room resumes its clocks before anything reads them
     roomChanged(room);
     // who can pay for the game's extra now: its pauses depend on it
@@ -232,12 +238,14 @@ export function registerHandlers(
     const pending = livePush.get(room);
     if (pending) clearTimeout(pending);
     livePush.delete(room);
-    // every view says what the room's game costs now
-    const fee = priceFor(room);
+    // every view says what the room's game costs, or gives, now; a game on keeps what it began with
+    const playing = room.phase === 'playing';
+    const fee = playing && room.give > 0 ? 0 : priceFor(room);
+    const give = playing ? room.give : giveFor(room);
     for (const m of room.members) {
       if (!m.socketId) continue;
       const extra = offerFor(room, m);
-      io.to(m.socketId).emit('state', { ...room.view(m.id), ...(fee > 0 && { fee }), ...(extra && { extra }) });
+      io.to(m.socketId).emit('state', { ...room.view(m.id), ...(fee > 0 && { fee }), ...(give > 0 && { give }), ...(extra && { extra }) });
     }
     // a cup match room: the cup checks it right after (seats, the next game, a full table starting)
     if (room.cupMatch) hooks.cups?.onRoom(room);
@@ -248,6 +256,7 @@ export function registerHandlers(
     rangauto.wake(room);
     rangclock.wake(room);
     plugged.wake(room);
+    if (lowered) io.to(room.code).emit('announce', lowered);
   };
 
   const publish = (room: Room, notes: Announcement[]) => {
@@ -331,6 +340,8 @@ export function registerHandlers(
   const kindOf = (room: Room): GameKind => room.config.game ?? 'bluff';
   /** coins each person pays when this room's game starts now: 0 in a cup match room, or on a server without accounts */
   const priceFor = (room: Room): number => (room.cupMatch || !hooks.takeFees ? 0 : startPrice(switches.prices(), room.config));
+  /** coins each person with an account gets for playing this room's game to the end now, by the same rules */
+  const giveFor = (room: Room): number => (room.cupMatch || !hooks.takeFees ? 0 : startGive(switches.prices(), room.config));
   /** what the game on sells, while it's on sale here: friendly tables only (no stake, no cup) */
   const saleOf = (room: Room): { g: PluggedGame; sale: GameExtraSale; price: number; turn: string } | null => {
     const g = room.plugged;
@@ -379,8 +390,10 @@ export function registerHandlers(
     if (closed.length === 0) return config;
     return { ...config, opts: Object.fromEntries(Object.entries(config.opts ?? {}).filter(([id]) => !closed.some((o) => o.id === id))) };
   };
-  /** said when the bots at the table brought the stake down */
+  /** said when the bots at the table, or the poorest person's coins, brought the stake down */
   const stakeLoweredText = (room: Room) => {
+    const { who } = room.stakeCap();
+    if (who) return COIN_TEXT.stakeDown(who.name, room.config.stake);
     const level = BOT_LEVEL_NAMES[stakeLevelOf(room.config)];
     if (room.config.stake > 0) return `Stake lowered to ${formatCoins(room.config.stake)} for ${level} bots`;
     // without a stake the game itself can still cost coins
@@ -444,6 +457,11 @@ export function registerHandlers(
         const moved = record.status === 'finished' ? [] : results.filter((r) => r.rank && r.rank.after !== r.rank.before);
         if (moved.length > 0) publish(room, [room.note('room', rankMovedText(moved.map((r) => ({ name: record.players.find((p) => p.memberId === r.playerId)?.name ?? 'Someone', change: r.rank!.after - r.rank!.before }))))]);
         else broadcast(room);
+        // rescue coins: every open app of that account shows them, at the table or not
+        for (const r of results) {
+          const userId = r.rescue ? record.players.find((p) => p.memberId === r.playerId)?.userId : null;
+          if (userId) for (const id of presence.socketsOf(userId)) io.to(id).emit('coins:rescue', r.rescue);
+        }
         // not at the table any more: their own app hears that the price came back
         for (const r of results) {
           const userId = r.feeBack && !room.members.some((m) => m.id === r.playerId) ? record.players.find((p) => p.memberId === r.playerId)?.userId : null;
@@ -697,6 +715,7 @@ export function registerHandlers(
     const stake = room.config.stake;
     // the price at the tap: one that changes while the checks below wait is for the next game
     const fee = priceFor(room);
+    const give = giveFor(room);
     const payers = feePayers(room, fee);
     const shortText = (short: Member[]) =>
       short.some((m) => payers.includes(m)) ? COIN_TEXT.short(listNames(short), gameName(kindOf(room)), fee, stake) : `Not enough coins for a ${formatCoins(stake)} stake: ${listNames(short)}`;
@@ -740,6 +759,13 @@ export function registerHandlers(
             m.stats = a.stats;
             m.habits = a.habits;
           }
+        }
+        // coins spent elsewhere since the lobby last read them: the stake comes down first, and the host sees it before starting
+        if (stake > 0) sameSettings();
+        if (stake > 0 && room.capStake()) {
+          const text = stakeLoweredText(room);
+          publish(room, [room.note('room', text)]);
+          throw new GameError(`${text}. Tap again to start`);
         }
         // coins lost in the bets of a game they left go to its winners first
         const cost = (m: Member) => stake + (payers.includes(m) ? fee : 0);
@@ -797,7 +823,7 @@ export function registerHandlers(
       sameSettings();
     }
     try {
-      room.start(member.id, gameId, held, fees);
+      room.start(member.id, gameId, held, fees, give);
     } catch (err) {
       // the game didn't start: the stakes taken go back
       await giveBack();
@@ -841,7 +867,8 @@ export function registerHandlers(
     const wild = kismat ? [room.note('round', `🍀 Kismat card: ${rankPlural(kismat)} are wild this game`)] : [];
     const said = [room.note('round', `${label}${first}${pot}`), ...wild, ...room.announce(opening)];
     room.replay?.addStartLines(said.map((a) => a.text));
-    publish(room, fees.size > 0 ? [...said, room.note('room', COIN_TEXT.paid(fee))] : said);
+    const coins = fees.size > 0 ? COIN_TEXT.paid(fee) : give > 0 && room.players().some((m) => m.userId && !m.bot) ? COIN_TEXT.gives(give) : null;
+    publish(room, coins ? [...said, room.note('room', coins)] : said);
   };
 
   /** before a free deal with bots: each person's latest lifetime numbers and habits, so the bots size them up from their last games too */
@@ -2185,6 +2212,13 @@ export function registerHandlers(
       }
     },
     /** a player changed their avatar, card back or table: their seat in any room shows it at once */
+    coinsChanged: (userId: string, coins: number) => {
+      const room = rooms.roomOfUser(userId);
+      if (!room) return;
+      // rescue coins never come while a stake is held, so this is all they have
+      for (const m of room.members) if (m.userId === userId) m.coins = coins;
+      broadcast(room);
+    },
     lookChanged: (userId: string, look: PlayerLook) => {
       const room = rooms.roomOfUser(userId);
       const member = room?.members.find((m) => m.userId === userId);
@@ -2201,14 +2235,16 @@ export function registerHandlers(
         const kind = kindOf(room);
         const was = room.cupMatch || !hooks.takeFees ? 0 : startPrice(before, room.config);
         const fee = priceFor(room);
+        const gave = room.cupMatch || !hooks.takeFees ? 0 : startGive(before, room.config);
+        const give = giveFor(room);
         // a game on carries on with what was paid; one an admin switched off isn't free, it just can't start; older apps show no prices
-        if (room.cupMatch || fee === was || room.phase === 'playing' || !switches.enabled(kind) || !room.members.some((m) => m.hasCoins)) continue;
+        if (room.cupMatch || (fee === was && give === gave) || room.phase === 'playing' || !switches.enabled(kind) || !room.members.some((m) => m.hasCoins)) continue;
         safe(room, 'prices', () => {
           const wasReady = told && fee > was && room.resetReady();
           // nobody is here right now: they see it when they come back
           if (!room.members.some((m) => m.socketId)) return;
           if (!told) return broadcast(room);
-          const notes = [room.note('room', COIN_TEXT.price(gameName(kind), fee))];
+          const notes = [room.note('room', COIN_TEXT.price(gameName(kind), fee, give))];
           if (wasReady && room.phase === 'lobby') notes.push(room.note('room', 'Settings changed: tap Ready again'));
           publish(room, notes);
         });

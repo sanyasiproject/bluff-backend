@@ -9,6 +9,7 @@ import { HELD_ORPHAN_MS, STAKED_GAME_TEXT } from '../src/services/escrow.js';
 import { createStore, type Store } from '../src/services/store.js';
 import type { GameConfig, RoomView } from '../src/types.js';
 import { parseConfig } from '../src/validate.js';
+import './no-rescue.js';
 
 // run with TEST_MONGODB_URI=mongodb://127.0.0.1:27099 (a throwaway database is created and dropped)
 const MONGO = process.env.TEST_MONGODB_URI;

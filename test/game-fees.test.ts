@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { HELD_ORPHAN_MS } from '../src/services/escrow.js';
 import { COIN_TEXT } from '../src/types.js';
 import { coinServer, MONGO, playOut, send, texts, until, type CoinServer, type Person } from './coins-helpers.js';
+import './no-rescue.js';
 
 const newId = () => new ObjectId().toHexString();
 
@@ -153,14 +154,14 @@ describe.skipIf(!MONGO)('games that cost coins', () => {
     });
 
     it("someone short: nobody pays, and everyone sees who has how much; with a stake it is both together", async () => {
-      const [a, b, c] = [await s.person('Asha'), await s.person('Ravi', 150), await s.person('Chitra', 299)];
+      const [a, b, c] = [await s.person('Asha'), await s.person('Ravi', 170), await s.person('Chitra', 299)];
       const code = await s.room([a, b, c]);
       expect(await start(a)).toEqual({ ok: false, error: COIN_TEXT.short('Ravi', 'Five in a Row', 200, 0) });
-      expect(await coins(a, b, c)).toEqual([1000, 150, 299]);
-      await until(() => shown(c, 'Ravi') === 150, 'the coins');
+      expect(await coins(a, b, c)).toEqual([1000, 170, 299]);
+      await until(() => shown(c, 'Ravi') === 170, 'the coins');
       expect(await send(a, 'room:config', { ...a.state!.config, stake: 100 })).toEqual({ ok: true });
       expect(await start(a)).toEqual({ ok: false, error: COIN_TEXT.short('Ravi, Chitra', 'Five in a Row', 200, 100) });
-      expect(await coins(a, b, c)).toEqual([1000, 150, 299]);
+      expect(await coins(a, b, c)).toEqual([1000, 170, 299]);
       expect(await waiting(a, b, c)).toBe(0);
       expect(s.server.rooms.get(code).phase).toBe('lobby');
     });

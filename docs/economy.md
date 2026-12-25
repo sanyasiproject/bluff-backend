@@ -22,6 +22,8 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 | `cup_prize` | `CupStore.payPrize` (when a cup finishes) | the top three of a cup: 1st 17,000 (3 people) to 250,000 (16 people), 50,000 at 8; 2nd half, 3rd a quarter (`CUP_PRIZE_FIRST`, `cupPrizes`); once per cup, at most 3 a day per account (`CUP_PRIZE_DAILY`); the platform pays it, so all of it is new money (counted as a free reward). A host can also ask an entry: those coins are `cup_entry` and `cup_pot`, never this |
 | `cup_finish` | `CupStore.payPrize` with `finish` (when a cup finishes) | 1,000 (`CUP_FINISH_PRIZE`) to everyone outside the top three who played to the end (open cup: 3 real games), only in cups that give prizes; at most 3 a day per account (`CUP_FINISH_DAILY`), its own limit; new money (added 2026-12-22) |
 | `cup_pot` | `CupStore.settleEntry` (when a cup with an entry finishes) | the winners' parts of the entries: 4 : 2 : 1 for 1st, 2nd and 3rd, two people: all to 1st (`potWinners`); the same coins as `cup_entry` (out), no daily limit (added 2026-12-23) |
+| `rescue` | `RescueService.pay` (when a game is saved, and on `GET /api/me`) | 1,000 (`RESCUE`) to an account with fewer than 1,000 coins, at most 3 times a day; never while a stake is held for a game still on; new money (added 2026-12-25) |
+| `game_give` | `GameRecorder.payGive` (when a game is saved) | the mirror of `game_fee`: the least played 30% of the games give coins, 300 for the last down to 50 (`COIN_RULES.giveTop`, `giveLow`, `giveShare`, `gameGives`), to each person with an account who played to the end, win or lose, with **no daily limit**. Only games that count (15 s or longer); none in cup matches. A game that costs coins (two dice in Ludo too) never gives any, the ones between are free, and the amount is the one at Start. An admin can change all of it, or set one game's (`fixed` below 0). A game that gets played a lot climbs the list and stops giving by itself; bots count, so watch this line on the Economy tab; new money (added 2026-12-25) |
 | `invite` | `InviteService.count`, `InviteService.spin` | the new friend: 1,000 once, after a first real game with someone; the inviter: one friend spin per friend (500 to 5,000, equal slices, 1,437 on average) after the friend's 5 real games on 2 days, at most 10 a month; new money (added 2026-12-22) |
 
 ## Sinks (coins out)
@@ -39,6 +41,7 @@ Economy tab reads it through `GET /api/admin/economy`. Amounts live in `src/type
 | `admin` (out) | `UserService.adjustCoins` | any amount, audited |
 
 Not coins: level-ups, ranked points, league, rivals and chess ratings pay none. Stopped games move no coins, except a staked game a player ended before anyone finished 1st: every player's held stake is lost.
+A stake is at most `STAKE_SHARE` (60%) of what the poorest person at the table has (`Room.stakeCap`): it comes down by itself in the lobby, on the result page (`RoomView.nextStake`) and at Start (added 2026-12-25).
 Balances never go below zero (a bet takes what is left; a stake is held in full at Start or the start is refused).
 While a staked game runs its players can't buy in the shop, buy a hard mission or gift coins (`Finish your staked game first`).
 
@@ -68,7 +71,7 @@ The admin sets each price (`CoinRules`, 0 to 1,000,000). **0 switches it off**: 
 ## Transfers and new money
 
 `stake`/`win`, `bet`, `gift` and `cup_entry`/`cup_pot` move coins between people and roughly cancel. New money is `start`, `login`,
-`spin`, `daily_games`, `missions`, `pass`, `cup_prize`, `cup_finish`, `invite`, and wins against bots. Steady sinks: game prices, messages and extras (since 2026-12-23), the shop,
+`spin`, `daily_games`, `missions`, `pass`, `cup_prize`, `cup_finish`, `invite`, `rescue`, `game_give`, and wins against bots. Steady sinks: game prices, messages and extras (since 2026-12-23), the shop,
 and stakes and bets lost to bots.
 
 ## Findings (from the amounts above, no live data)

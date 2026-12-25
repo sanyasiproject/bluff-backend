@@ -8,6 +8,7 @@ import { createBluffServer } from '../src/server.js';
 import { chooseSlice, SPIN_LUCKY_MIN, SPIN_WEIGHTS, spinSlice } from '../src/services/spin.js';
 import { createStore, type Store } from '../src/services/store.js';
 import { LOGIN_STREAK_REWARDS, loginRewardOf, SPIN_PRIZES, type GameConfig } from '../src/types.js';
+import './no-rescue.js';
 
 describe('streak and spin rules', () => {
   it('grows the login reward over 7 days, then starts the week again', () => {

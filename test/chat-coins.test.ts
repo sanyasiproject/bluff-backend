@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { STAKED_GAME_TEXT } from '../src/services/escrow.js';
 import { COIN_TEXT, WATCH_TALK_TEXT } from '../src/types.js';
 import { coinServer, MONGO, send, until, wait, type CoinServer, type Person } from './coins-helpers.js';
+import './no-rescue.js';
 
 const EMOJI = { kind: 'reaction', index: 0 };
 const LINE = { kind: 'message', index: 0 };
@@ -196,15 +197,16 @@ describe.skipIf(!MONGO)('messages that cost coins', () => {
   });
 
   it('in a staked game the table counts it from what it shows, never below 0; the reply says what the account has', async () => {
-    const [a, b] = [await s.person('Asha', 130), await s.person('Ravi')];
+    const [a, b] = [await s.person('Asha', 170), await s.person('Ravi')];
     const code = await s.room([a, b], { stake: 100 });
     expect(await send(a, 'room:start')).toEqual({ ok: true });
     await until(() => a.state?.phase === 'playing', 'the game');
     const seat = () => s.server.rooms.get(code).members.find((m) => m.userId === a.id)!;
-    // 130 on the table, 30 in the account: the stake is held
-    expect([seat().coins, await s.coinsOf(a)]).toEqual([130, 30]);
-    expect(await send(a, 'chat:send', LINE)).toEqual({ ok: true, coins: 10 });
-    expect(seat().coins).toBe(110);
+    // 170 on the table, 70 in the account: the stake is held
+    expect([seat().coins, await s.coinsOf(a)]).toEqual([170, 70]);
+    expect(await send(a, 'chat:send', LINE)).toEqual({ ok: true, coins: 50 });
+    expect(seat().coins).toBe(150);
+    await s.users.updateOne({ _id: new ObjectId(a.id) }, { $set: { coins: 10 } });
     rested(code);
     // the held stake can't be spent on messages
     expect(await send(a, 'chat:send', LINE)).toEqual({ ok: false, error: COIN_TEXT.talk(20) });

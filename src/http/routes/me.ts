@@ -11,6 +11,7 @@ import {
   DEFAULT_CARD_BACK,
   DEFAULT_TABLE_THEME,
   GAME_CATALOG,
+  RESCUE,
   type GamePage,
   type HardMissionResponse,
   type LeagueResponse,
@@ -37,6 +38,8 @@ export interface MeStakes {
   inStakedGame?: (userId: string) => boolean;
   /** the game a room code is playing on this server (held stakes) */
   liveGameOf?: (code: string) => string | null;
+  /** rescue coins paid here: the room this account sits in shows them */
+  coinsChanged?: (userId: string, coins: number) => void;
 }
 
 export function meRoutes(store: Store, onLookChanged: (userId: string, look: PlayerLook) => void, stakes: MeStakes = {}, deliver: DeliverDm = () => {}): Router {
@@ -63,9 +66,13 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
       // a new ranked season since last time: last season goes into the history and the rank drops a little
       const rolled = await store.ranked.rollover(daily.user);
       // admin gifts waiting for this account are paid now, once (shown as one popup)
-      const { user, paid } = await store.gifts.claim(rolled);
+      const { user: gifted, paid } = await store.gifts.claim(rolled);
+      // still low after all of that: rescue coins, and a room they sit in shows the new balance
+      const rescue = gifted.coins < RESCUE.below ? await store.rescue.pay(gifted._id) : null;
+      const user = rescue?.user ?? gifted;
+      if (rescue) stakes.coinsChanged?.(user._id.toHexString(), user.coins);
       const friendRequests = await store.friends.incomingCount(user._id);
-      res.json({ user: toPublicUser(user), bonus: daily.bonus, friendRequests, ...(paid.length > 0 ? { gifts: paid } : {}) });
+      res.json({ user: toPublicUser(user), bonus: daily.bonus, friendRequests, ...(paid.length > 0 ? { gifts: paid } : {}), ...(rescue && { rescue: rescue.paid }) });
     }),
   );
 
