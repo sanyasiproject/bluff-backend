@@ -1,6 +1,7 @@
 import { NAVA_QUIET_LIMIT, type BotLevel, type NavaMoveInput } from '../../types.js';
 import { navaKey, NavaCore, twosThrough, type NavaSearchMove, type Side } from './core.js';
 import type { NavaGame } from './game.js';
+import { thinkMs } from '../thinkBudget.js';
 
 const WIN = 100_000;
 
@@ -137,7 +138,7 @@ function drawsNow(g: NavaGame, core: NavaCore, m: NavaSearchMove): boolean {
 export function decide(g: NavaGame, botId: string, level: BotLevel, rand: () => number, budgetMs?: number): NavaMoveInput & { auto?: boolean } {
   const lv = NAVA_BOT[level] ?? NAVA_BOT.hard;
   const core = coreOf(g);
-  const { move, scores } = searchBest(core, lv.depth, budgetMs ?? lv.ms, lv.nodes, (m) => drawsNow(g, core, m));
+  const { move, scores } = searchBest(core, lv.depth, thinkMs(budgetMs ?? lv.ms), lv.nodes, (m) => drawsNow(g, core, m));
   let pick = move;
   if (lv.noise > 0 && scores.size > 1) {
     // noisy levels pick among close moves, never throwing away a win

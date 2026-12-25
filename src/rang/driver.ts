@@ -7,6 +7,7 @@ import type { Rand, RangAction, RangPersonality } from './bot-models.js';
 import { decide, fallback, makePersonality, pickStyle, seatView } from './brain.js';
 import type { RangGame } from './game.js';
 import { RangMemory } from './memory.js';
+import { thinkQueue } from '../games/thinkQueue.js';
 
 /** what the socket layer does with a bot's moves, the same as with a person's */
 export interface RangBotHooks {
@@ -129,7 +130,8 @@ export class RangBots {
       if (seat.key === key) continue;
       this.clearTurn(seat);
       seat.key = key;
-      seat.timer = setTimeout(() => safe(room, 'rang bot turn', () => this.turn(room, seat, g, key)), this.thinkMs(seat, g, room));
+      // its pause over, the search takes its turn in the shared think queue
+      seat.timer = setTimeout(() => thinkQueue.post(seat, (capMs) => safe(room, 'rang bot turn', () => this.turn(room, seat, g, key, capMs)), seat.me.budgetMs), this.thinkMs(seat, g, room));
     }
   }
 
@@ -159,7 +161,8 @@ export class RangBots {
     const seat = this.standinsOf(room, g).get(id);
     const view = seatView(room.view(id));
     if (!seat || !view) return [];
-    const action = this.think(seat, g, view, 'stand-in');
+    // a stand-in can't wait in the queue: its think is only counted
+    const action = thinkQueue.now(() => this.think(seat, g, view, 'stand-in'));
     const attempt = (a: RangAction): GameEvent[] | null => {
       try {
         return run(g, id, a);
@@ -171,25 +174,25 @@ export class RangBots {
     return attempt(action) ?? attempt(fallback(seatView(room.view(id)) ?? view)) ?? [];
   }
 
-  private turn(room: Room, seat: Seat, g: RangGame, key: string): void {
+  private turn(room: Room, seat: Seat, g: RangGame, key: string, capMs = Infinity): void {
     seat.timer = null;
     // planned for this moment only; whatever happens next gets planned afresh
     seat.key = null;
     if (!this.live(room, g) || tableKey(g) !== key || g.turnId !== seat.id || g.autoDue) return;
     const view = seatView(room.view(seat.id));
     if (!view) return;
-    const action = this.think(seat, g, view, 'decision');
+    const action = this.think(seat, g, view, 'decision', capMs);
     if (this.apply(room, seat, g, action)) return;
     const again = seatView(room.view(seat.id));
     if (again && this.live(room, g) && g.turnId === seat.id) this.apply(room, seat, g, fallback(again));
   }
 
   /** the brain's move from this seat's own view; the safe move if the search fails */
-  private think(seat: Seat, g: RangGame, view: NonNullable<ReturnType<typeof seatView>>, what: string): RangAction {
+  private think(seat: Seat, g: RangGame, view: NonNullable<ReturnType<typeof seatView>>, what: string, capMs = Infinity): RangAction {
     const mem = this.memoryOf(seat, g);
     mem.sync(view);
     try {
-      return decide({ view, mem, me: seat.me, rand: this.rand });
+      return decide({ view, mem, me: seat.me, rand: this.rand, budgetMs: Math.min(seat.me.budgetMs, capMs) });
     } catch (err) {
       console.error(`[rang bots] ${what} failed:`, (err as Error).message);
       return fallback(view);
@@ -333,6 +336,7 @@ export class RangBots {
     if (seat.timer) clearTimeout(seat.timer);
     seat.timer = null;
     seat.key = null;
+    thinkQueue.drop(seat);
   }
 
   private cancel(seat: Seat): void {

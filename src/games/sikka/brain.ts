@@ -1,6 +1,7 @@
 import type { BotLevel, SikkaMoveInput } from '../../types.js';
 import { SikkaBoard, windowsOf } from './core.js';
 import type { SikkaGame } from './game.js';
+import { thinkMs } from '../thinkBudget.js';
 
 const WIN = 100_000;
 
@@ -234,6 +235,6 @@ function expert(s: Seen, rand: () => number, budgetMs: number): number {
 
 export function decide(g: SikkaGame, botId: string, level: BotLevel, rand: () => number, budgetMs?: number): SikkaMoveInput {
   const s = seen(g, botId);
-  const col = level === 'normal' ? normal(s, rand) : level === 'expert' ? expert(s, rand, budgetMs ?? SIKKA_BOT.expert.ms) : hard(s);
+  const col = level === 'normal' ? normal(s, rand) : level === 'expert' ? expert(s, rand, thinkMs(budgetMs ?? SIKKA_BOT.expert.ms)) : hard(s);
   return { type: 'drop', col };
 }

@@ -5,8 +5,8 @@ import { SHOP_LOOK_KINDS, shopWearOf } from '../../services/shop.js';
 import { toPublicUser } from '../../services/users.js';
 import {
   BLOCKED_NAME_TEXT,
-  PASSWORD_REQUEST_EVERY_H,
-  PASSWORD_REQUEST_TEXT,
+  PASSWORD_CHANGE_TEXT,
+  type ContactResponse,
   type PasswordRequestResponse,
   DEFAULT_CARD_BACK,
   DEFAULT_TABLE_THEME,
@@ -25,7 +25,7 @@ import {
   type ShopLookKind,
   type ShopResponse,
 } from '../../types.js';
-import { asPayload, parseFlag, parseGameFilter, parseName, parseQueryInt } from '../../validate.js';
+import { asPayload, parseContactKind, parseContactText, parseFlag, parseGameFilter, parseName, parsePassword, parseQueryInt } from '../../validate.js';
 import { ApiError } from '../errors.js';
 import { STAKED_GAME_TEXT } from '../../services/escrow.js';
 import { ah, currentUser, requireUser, userRateLimit } from '../middleware.js';
@@ -42,7 +42,14 @@ export interface MeStakes {
   coinsChanged?: (userId: string, coins: number) => void;
 }
 
-export function meRoutes(store: Store, onLookChanged: (userId: string, look: PlayerLook) => void, stakes: MeStakes = {}, deliver: DeliverDm = () => {}): Router {
+export function meRoutes(
+  store: Store,
+  onLookChanged: (userId: string, look: PlayerLook) => void,
+  stakes: MeStakes = {},
+  deliver: DeliverDm = () => {},
+  // a changed password ends the account's other logins and their game connections
+  signOut: (userId: string, token?: string) => void = () => {},
+): Router {
   const r = Router();
   // rooms the player is in show the new look at once
   const lookChanged = (user: PublicUser) =>
@@ -53,6 +60,10 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
   const lookLimit = userRateLimit(20, 60_000);
   // profile pins: 20 a minute per user, apart from looks
   const pinLimit = userRateLimit(20, 60_000);
+  // tries at the current password: 5 per 15 minutes per account
+  const passwordLimit = userRateLimit(5, 15 * 60_000, PASSWORD_CHANGE_TEXT.slow);
+  // messages to the admins: the day's one is claimed in the database; this only stops a script hammering it
+  const contactLimit = userRateLimit(10, 60_000);
 
   // opening the app counts as the day's login, so the daily bonus is paid here too
   r.get(
@@ -199,15 +210,44 @@ export function meRoutes(store: Store, onLookChanged: (userId: string, look: Pla
   );
 
   // asks every admin for a password change: a private message from this account, once every PASSWORD_REQUEST_EVERY_H hours
+  // the same daily message as POST /contact with kind 'password' (older apps still call this)
   r.post(
     '/password-request',
     ah(async (_req, res) => {
-      const me = currentUser(res)._id;
-      const now = new Date();
-      if (!(await store.messages.claimPasswordRequest({ id: me }, now))) throw await store.messages.passwordRequestWait(me);
-      for (const msg of await store.messages.sendPasswordRequest(me, PASSWORD_REQUEST_TEXT, now)) deliver(msg);
-      const body: PasswordRequestResponse = { ok: true, nextAt: new Date(now.getTime() + PASSWORD_REQUEST_EVERY_H * 3_600_000).toISOString() };
+      const sent = await store.support.contact(currentUser(res)._id, 'password', '');
+      for (const l of sent.live) deliver(l.body, l.to);
+      const body: PasswordRequestResponse = { ok: true, nextAt: sent.nextAt };
       res.json(body);
+    }),
+  );
+
+  // one message to the admins, whatever it is about, once every PASSWORD_REQUEST_EVERY_H hours per account; the player never sees who gets it
+  r.post(
+    '/contact',
+    contactLimit,
+    ah(async (req, res) => {
+      const b = asPayload(req.body);
+      const kind = parseContactKind(b.kind);
+      // blocked words are saved and sent as ***
+      const text = store.settings.switches.words.mask(parseContactText(b.text, kind === 'password'));
+      const { live, ...body } = await store.support.contact(currentUser(res)._id, kind, text);
+      for (const l of live) deliver(l.body, l.to);
+      const answer: ContactResponse = body;
+      res.json(answer);
+    }),
+  );
+
+  // the player's own password, with the current one: every other login ends, this device gets a new one (like /auth/reset)
+  r.post(
+    '/password',
+    passwordLimit,
+    ah(async (req, res) => {
+      const b = asPayload(req.body);
+      if (typeof b.current !== 'string' || b.current.length > 128) throw new ApiError(400, PASSWORD_CHANGE_TEXT.wrong);
+      const auth = await store.users.changePassword(currentUser(res)._id, b.current, parsePassword(b.password));
+      // every app still logged in with the old password is cut off
+      signOut(auth.user.id);
+      res.json(auth);
     }),
   );
 

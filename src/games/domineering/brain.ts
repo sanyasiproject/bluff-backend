@@ -2,6 +2,7 @@ import { mulberry32 } from '../../rand.js';
 import { domineeringCornerCells, type BotLevel, type DomineeringCorner, type DomineeringMoveInput } from '../../types.js';
 import { cramValue, type CramBudget } from './cram.js';
 import type { DomineeringGame } from './game.js';
+import { thinkMs } from '../thinkBudget.js';
 
 const WIN = 100_000;
 /** 0: down (vertical) to move, 1: across */
@@ -375,7 +376,7 @@ export function pickCell(b: DomBoard, level: BotLevel, rand: () => number, budge
   // both ways: Expert copies the other's move when that wins for sure
   const twin = mirrorMove(b);
   if (twin !== null) return twin;
-  return searchMove(b, 64, budgetMs, 3_000_000, rand);
+  return searchMove(b, 64, thinkMs(budgetMs), 3_000_000, rand);
 }
 
 /** a bot's (or a timed-out person's) domino, from the board everyone sees; 2 vs 2: the team's direction (the side to move still alternates every move, so the search stays exact) */

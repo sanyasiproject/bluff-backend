@@ -72,7 +72,7 @@ import type { CupApp, CupGameEnd, CupPaid, CupRunnerDeps, CupTimes, CupUser } fr
 import { absentAccounts, accountPlaces, appHas, arrangeSeats, connectedAt, CUP_SEEN_MS, finishedGame, isDuo, isPairs, linkFor, matchConfig, memberOf, missingApp, missingPairs, presentAt, walkedOut } from './rooms.js';
 import { CUP_APPLIED_KEEP, CUP_KEEP_MS } from './store.js';
 import { CUP_FEED_TEXT, CUP_PUSH_TEXT, CUP_ROOM_TEXT, CUP_TEXT } from './text.js';
-import { activeEntrants, cardOf, coreOf, decidedText, myCounts, nameOf, openNow, peopleOf, playerName, viewOf } from './view.js';
+import { activeEntrants, cardOf, coreOf, decidedText, inCup, myCounts, nameOf, openNow, outsideView, peopleOf, playerName, viewOf } from './view.js';
 import type { CupVoiceInfo } from './voice.js';
 
 export const DEFAULT_CUP_TIMES: CupTimes = {
@@ -406,10 +406,30 @@ export class CupRunner {
     this.lastFlush.set(id, Date.now());
     if (this.lastFlush.size > 2_000) for (const [k, at] of this.lastFlush) if (Date.now() - at > 60_000) this.lastFlush.delete(k);
     try {
-      this.deps.io.to(`cup:${id}`).emit('cup:update', this.viewOf(d));
+      const view = this.viewOf(d);
+      const out = this.outsiders(d);
+      if (out.length === 0) this.deps.io.to(`cup:${id}`).emit('cup:update', view);
+      else {
+        // followers who aren't in the cup don't hear who is online
+        this.deps.io.to(`cup:${id}`).except(out).emit('cup:update', view);
+        this.deps.io.to(out).emit('cup:update', outsideView(view));
+      }
     } catch (err) {
       console.error('[cups] could not send an update:', err);
     }
+  }
+
+  /** connections following the cup whose account isn't in it (not its host, not an entrant) */
+  private outsiders(d: CupDoc): string[] {
+    const sockets = this.deps.io.sockets;
+    const out: string[] = [];
+    // a runner without a live socket server has no followers
+    if (!sockets) return out;
+    for (const sid of sockets.adapter.rooms.get(`cup:${d._id}`) ?? []) {
+      const user = sockets.sockets.get(sid)?.data.user as { id?: string } | undefined;
+      if (!inCup(d, user?.id)) out.push(sid);
+    }
+    return out;
   }
 
   /** cup:mine to an account's open apps when its ready matches or lobby cups change */

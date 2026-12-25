@@ -238,7 +238,8 @@ export class ChessService {
         return;
       } catch (err) {
         // standalone servers have no transactions: fall back to guarded writes
-        if (!(err instanceof MongoServerError) || !/Transaction numbers|replica set/i.test(err.message)) throw err;
+        // (the newer driver words it as "does not support retryable writes"; the code is 20 either way)
+        if (!(err instanceof MongoServerError) || !(err.code === 20 || /Transaction numbers|replica set|retryable writes/i.test(err.message))) throw err;
       } finally {
         await session.endSession();
       }

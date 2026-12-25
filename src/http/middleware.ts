@@ -59,8 +59,12 @@ export function userRateLimit(max: number, windowMs: number, message = 'Too many
   };
 }
 
+/** the caller's network, as the limits below count it */
+export const clientNetOf = (req: Request): string => clientIpOf(req.headers, req.socket.remoteAddress ?? req.ip ?? 'unknown');
+
 /** fixed window per client IP; enough for a single small server */
-export function rateLimit(max: number, windowMs: number): RequestHandler {
+// message: the 429 text when it isn't about login tries
+export function rateLimit(max: number, windowMs: number, message = 'Too many attempts, try again in a few minutes'): RequestHandler {
   const hits = new Map<string, { count: number; resetAt: number }>();
   return (req, res, next) => {
     const now = Date.now();
@@ -74,9 +78,41 @@ export function rateLimit(max: number, windowMs: number): RequestHandler {
     if (hits.size > 10_000) for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
     if (++entry.count > max) {
       res.setHeader('Retry-After', String(Math.ceil((entry.resetAt - now) / 1000)));
-      next(new ApiError(429, 'Too many attempts, try again in a few minutes'));
+      next(new ApiError(429, message));
       return;
     }
+    next();
+  };
+}
+
+/** the 429 text of the backstop over every /api route */
+export const API_LIMIT_TEXT = 'Too many requests, try again in a minute';
+/** the 429 text once a network made its new accounts for the hour */
+export const SIGNUP_LIMIT_TEXT = 'Too many new accounts from your network. Try again later';
+
+/** new accounts per network in a fixed window; a sign-up that made no account is given back */
+export function signUpLimit(max: number, windowMs: number): RequestHandler {
+  const hits = new Map<string, { count: number; resetAt: number }>();
+  return (req, res, next) => {
+    const now = Date.now();
+    const key = clientNetOf(req);
+    let entry = hits.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+      hits.set(key, entry);
+    }
+    if (hits.size > 10_000) for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k);
+    if (entry.count >= max) {
+      res.setHeader('Retry-After', String(Math.ceil((entry.resetAt - now) / 1000)));
+      next(new ApiError(429, SIGNUP_LIMIT_TEXT));
+      return;
+    }
+    // counted now, so many at once can't slip past; taken back when no account was made
+    entry.count++;
+    const mine = entry;
+    res.once('finish', () => {
+      if (res.statusCode !== 201) mine.count = Math.max(0, mine.count - 1);
+    });
     next();
   };
 }

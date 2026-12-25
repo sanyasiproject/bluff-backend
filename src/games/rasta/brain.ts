@@ -1,5 +1,6 @@
 import { RASTA_SIZE, type BotLevel, type RastaMoveInput, type RastaView } from '../../types.js';
 import { RastaBoard, wallOf } from './core.js';
+import { thinkMs } from '../thinkBudget.js';
 
 const WIN = 10_000;
 const WALL_W = 0.3;
@@ -312,7 +313,7 @@ export function decide(v: RastaView, botId: string, level: BotLevel, rand: () =>
   b.turn = seat;
   let m: number;
   if (level === 'normal') m = normal(b, seat, rand);
-  else if (level === 'expert') m = expert(b, seat, budgetMs ?? RASTA_BOT.expert.ms);
+  else if (level === 'expert') m = expert(b, seat, thinkMs(budgetMs ?? RASTA_BOT.expert.ms));
   else {
     const lv = RASTA_BOT.hard;
     m = b.pawns.length === 2 ? searchBest(b, 2, Infinity, lv.root, lv.inner) : twoPly(b, seat, lv.root, lv.inner, false, Infinity);

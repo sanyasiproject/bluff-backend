@@ -115,27 +115,29 @@ describe.skipIf(!MONGO)('forgot password with an admin code', () => {
     expect(history[0].detail).toBe(RESET_TEXT.audit);
   });
 
-  it('wrong codes count; the fifth ends the code, even the right one fails after', async () => {
+  it('wrong codes count per network; past the fifth that network is refused, the right code too, and the code stays', async () => {
     const p = await account();
     const { code } = (await makeCode(p.id).expect(200)).body as AdminResetCodeResponse;
-    for (let i = 1; i < RESET_CODE.tries; i++) {
+    for (let i = 1; i <= RESET_CODE.tries; i++) {
       expect((await reset(p.username, otherCode(code!))).body.error).toBe(RESET_TEXT.wrong);
       expect((await cols().users.findOne({ _id: new ObjectId(p.id) }))?.resetCode?.tries).toBe(i);
     }
+    // refused from here on, without another count; the code itself is still on
     expect((await reset(p.username, otherCode(code!))).body.error).toBe(RESET_TEXT.wrong);
-    expect((await cols().users.findOne({ _id: new ObjectId(p.id) }))?.resetCode).toBeUndefined();
     expect((await reset(p.username, code!)).body.error).toBe(RESET_TEXT.wrong);
+    expect((await cols().users.findOne({ _id: new ObjectId(p.id) }))?.resetCode?.tries).toBe(RESET_CODE.tries);
     expect((await api().post('/api/auth/login').send({ username: p.username, password: 'secret-pass-1' })).status).toBe(200);
   });
 
-  it('guesses sent at once are each counted before the check; the code ends at the limit', async () => {
+  it('guesses sent at once are each counted before the check; one network never gets past its limit', async () => {
     const p = await account();
     const { code } = (await makeCode(p.id).expect(200)).body as AdminResetCodeResponse;
     const wrong = Array.from({ length: RESET_CODE.tries + 3 }, (_, i) => String((Number(code) + 1 + i) % 1_000_000).padStart(6, '0'));
-    const out = await Promise.allSettled(wrong.map((c) => store.users.resetPassword(p.username, c, 'new-pass-22')));
+    const out = await Promise.allSettled(wrong.map((c) => store.users.resetPassword(p.username, c, 'new-pass-22', new Date(), 'net-a')));
     expect(out.every((r) => r.status === 'rejected')).toBe(true);
-    expect((await cols().users.findOne({ _id: new ObjectId(p.id) }))?.resetCode).toBeUndefined();
-    expect((await reset(p.username, code!)).body.error).toBe(RESET_TEXT.wrong);
+    expect((await cols().users.findOne({ _id: new ObjectId(p.id) }))?.resetCode?.tries).toBe(RESET_CODE.tries);
+    // that network is done with this code, even with the right one
+    await expect(store.users.resetPassword(p.username, code!, 'new-pass-22', new Date(), 'net-a')).rejects.toThrow(RESET_TEXT.wrong);
   });
 
   it('an expired code fails', async () => {

@@ -10,6 +10,7 @@ import type { ServerDeps } from '../src/server.js';
 import { COIN_TEXT, EXTRA_NOTES, extraOpen, LUDO_HOME, SEA_SIZE, seaShipCells, type GameExtra, type RoomView } from '../src/types.js';
 import { coinServer, MONGO, send, texts, until, wait, type CoinServer, type Person } from './coins-helpers.js';
 import { admin, cupRules, dropDb, fresh, lobby, matchOf, player, startServer, send as cupSend, type Player } from './cups-socket-helpers.js';
+import './no-rescue.js';
 
 const RADAR = 1_000;
 const COMEBACK = 1_000;

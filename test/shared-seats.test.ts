@@ -276,8 +276,8 @@ describe('shared seats: the remove vote', () => {
     expect(canStartRemoveVote(v, b)).toBe(true);
     expect(canStartRemoveVote(v, d)).toBe(true);
     expect(canStartRemoveVote(v, c)).toBe(false);
-    // the host as target: 4 seated people
-    expect(canStartRemoveVote(v, a)).toBe(true);
+    // the host as target: never, however many are seated
+    expect(canStartRemoveVote(v, a)).toBe(false);
     r.startVote(c, b, 0);
     // voters: everyone seated but the target and the host (the target's partner too)
     expect(r.view(d).vote).toMatchObject({ target: b, by: c, yes: 1, no: 0, needed: 2, canVote: true });

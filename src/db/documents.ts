@@ -1,6 +1,6 @@
 import type { Collection, ObjectId } from 'mongodb';
 import type { Habits, PlayerStats } from '../models.js';
-import type { AppBanner, AppMaintenance, AuditAction, CoinReason, ForfeitReason, GameSwitch, ChessColor, ChessEndReason, ChessGamePlayer, ChessPerf, ChessRating, ChessSpeed, ChessVariant, CupEntrant, CupEntryEvent, CupTrophy, CupView, GameConfig, GameKind, GameReplay, LeagueStats, LifetimeStats, Role, SeasonResult, ShopLookKind } from '../types.js';
+import type { AppBanner, AppMaintenance, AuditAction, CoinReason, ForfeitReason, GameSwitch, ChessColor, ChessEndReason, ChessGamePlayer, ChessPerf, ChessRating, ChessSpeed, ChessVariant, ContactKind, CupEntrant, CupEntryEvent, CupTrophy, CupView, GameConfig, GameKind, GameReplay, LeagueStats, LifetimeStats, Role, SeasonResult, ShopLookKind } from '../types.js';
 
 /** database and collection names, all overridable from env */
 export interface DbNames {
@@ -124,9 +124,16 @@ export interface UserDoc {
   /** entries paid into cups that haven't settled yet (cups/store.ts): each goes once, back or into its cup's pot */
   cupEntries?: { id: string; cup: string; coins: number; at: Date }[];
   /** forgot-password code an admin turned on: only its hash, valid until `until`, wrong tries so far */
-  resetCode?: { hash: string; until: Date; tries: number };
+  /** nets: wrong tries per network (a short hash of its address, never the address) */
+  resetCode?: { hash: string; until: Date; tries: number; nets?: Record<string, number> };
   /** when the account last asked the admins for a password change (one ask every PASSWORD_REQUEST_EVERY_H hours) */
+  /** since the one Support thread: its last message to the admins of any kind (POST /api/me/contact), and what that was about */
   passwordRequestAt?: Date;
+  contactKind?: ContactKind;
+  /** the last logged-out "forgot password" ask for this username: its own once-a-day mark, since anyone can send it */
+  forgotAskAt?: Date;
+  /** the IST day the "many login tries" notice last went to this account (once a day) */
+  loginAlertDay?: string;
   /** an admin deleted the account: personal data erased, login blocked */
   deletedAt?: Date;
   /** cups won, newest first, at most CUPS.trophiesKeep */
@@ -473,6 +480,10 @@ export interface MessageDoc {
   text: string;
   at: Date;
   read: boolean;
+  /** whose Support thread this belongs to: that player sees it there (never in a chat under an admin's id); missing: a friends' or admins' chat */
+  sup?: ObjectId;
+  /** one message passed on to every admin: the copies share this id, and the player sees it once */
+  fan?: ObjectId;
 }
 
 /** one ranked season: when it starts and ends, and who asked for it */

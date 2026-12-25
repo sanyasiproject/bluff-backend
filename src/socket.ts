@@ -21,7 +21,7 @@ import type { AccountInfo, GameEvent, GameRecord, Member, MemberAccount, PlayerL
 import { RTC_ICE_SERVERS } from './config.js';
 import { Presence } from './presence.js';
 import { freshRoom, roomChanged } from './persist/index.js';
-import { PinGuard } from './pinGuard.js';
+import { CodeGuard, PinGuard } from './pinGuard.js';
 import { adminRoomOps, type AdminRoomOps } from './adminRooms.js';
 import type { CupRoomOps } from './cups/model.js';
 import { registerCupHandlers } from './cups/socket.js';
@@ -74,6 +74,7 @@ import {
   paidChoices,
   SOUND_GAP_MS,
   startGive,
+  IDLE_ROOM_TEXT,
   startPrice,
   THROW_BACK_COUNT,
   THROWS,
@@ -84,6 +85,7 @@ import {
   type SoundEvent,
   type ThrowEvent,
   type CoinsBackEvent,
+  COHOST_TEXT,
 } from './types.js';
 import {
   asPayload,
@@ -102,6 +104,7 @@ import {
   parsePluggedMove,
   parseGift,
   parseMemberId,
+  parseRev,
   parseName,
   parsePlayId,
   parseRank,
@@ -135,11 +138,25 @@ const REMATCH_WINDOW_MS = 10 * 60_000;
 /** the most a guest connection may send at once: every guest event is far smaller */
 const GUEST_MAX_PACKET = 16 * 1024;
 const RATE_MAX_EVENTS = 40;
+/** this many times past the limit is a script, not a person: the connection is cut */
+const FLOOD_CUT = 4;
+/** connections cut for flooding before their network waits, and for how long */
+const FLOOD_STRIKES = { max: 3, windowMs: 10 * 60_000, blockMs: 5 * 60_000 };
+/** answers waiting for a phone that isn't reading them: past this the connection is cut (the app comes back by itself) */
+const MAX_QUEUED_BYTES = 1_000_000;
+const QUEUE_CHECK_MS = 5_000;
+/** the chat list for someone who came in: the newest lines, up to this much text */
+const CHAT_LIST_CHARS = 64 * 1024;
+/** a full server closes a lobby nobody has touched for this long, so a new room can open */
+const IDLE_LOBBY_MS = 10 * 60_000;
 const SWEEP_EVERY_MS = 30_000;
 /** open connections allowed per network (IP) by default; friends on one Wi-Fi share an address */
 export const MAX_CONNECTIONS_PER_IP = 50;
 /** the same friend can be invited again after this long */
 const INVITE_GAP_MS = 30_000;
+/** friend invites and join asks one account may send, counted before the database is read */
+const FRIEND_ASKS = { max: 60, ms: 10 * 60_000 } as const;
+export const FRIEND_ASKS_TEXT = "You're asking friends too often. Try again in a few minutes";
 
 /** when friends hear "came online" */
 export interface OnlineAlertTimes {
@@ -266,6 +283,8 @@ export function registerHandlers(
 
   /** wrong room PINs per network */
   const pins = new PinGuard();
+  /** wrong room codes per network */
+  const codes = new CodeGuard();
   /** each room's running remove vote deadline */
   const voteTimers = new Map<Room, ReturnType<typeof setTimeout>>();
   const clearVoteTimer = (room: Room) => {
@@ -685,6 +704,11 @@ export function registerHandlers(
     throw new GameError(COIN_TEXT.priceUp(gameName(kindOf(room)), fee));
   };
 
+  /** Start or Play again from a host whose app shows settings that someone else changed since (rev: the version it saw; older apps send none) */
+  const assertSettingsSeen = (room: Room, by: Member, rev: unknown) => {
+    if (by.id === room.hostId && room.staleFor(by.id, parseRev(rev))) throw new GameError(COHOST_TEXT.staleStart);
+  };
+
   /** who pays the game's price: every seated person with an account, each partner of a shared seat too; people on older apps play free */
   const feePayers = (room: Room, fee: number): Member[] => {
     if (fee === 0) return [];
@@ -1056,12 +1080,38 @@ export function registerHandlers(
 
   /** when each player last invited each friend, so nobody's phone gets spammed */
   const invitedAt = new Map<string, number>();
+  /** when each account sent its friend invites and join asks */
+  const friendAsks = new Map<string, number[]>();
+  /** counts one friend invite or join ask for this account; throws past FRIEND_ASKS */
+  const tapFriendAsk = (userId: string) => {
+    const now = Date.now();
+    const times = (friendAsks.get(userId) ?? []).filter((t) => now - t < FRIEND_ASKS.ms);
+    if (times.length >= FRIEND_ASKS.max) throw new GameError(FRIEND_ASKS_TEXT);
+    times.push(now);
+    friendAsks.set(userId, times);
+  };
 
   // a login token in the handshake makes this socket that account; no or bad token means guest
   const connections = new Map<string, number>();
+  /** when each network opened connections in the last minute, and the networks cut off for flooding */
+  const connectedAt = new Map<string, number[]>();
+  const floods = new Map<string, { times: number[]; until: number }>();
   io.use((socket, next) => {
     const ip = clientIp(socket);
-    if ((connections.get(ip) ?? 0) >= maxConnectionsPerIp) return next(new Error('Too many connections from your network'));
+    const now = Date.now();
+    const recent = (connectedAt.get(ip) ?? []).filter((t) => now - t < 60_000);
+    if ((connections.get(ip) ?? 0) >= maxConnectionsPerIp || recent.length >= maxConnectionsPerIp * 2 || (floods.get(ip)?.until ?? 0) > now) {
+      return next(new Error('Too many connections from your network'));
+    }
+    recent.push(now);
+    connectedAt.set(ip, recent);
+    // counted here, before the login is looked up, so many at once can't slip past the limit
+    connections.set(ip, (connections.get(ip) ?? 0) + 1);
+    socket.conn.once('close', () => {
+      const left = (connections.get(ip) ?? 1) - 1;
+      if (left > 0) connections.set(ip, left);
+      else connections.delete(ip);
+    });
     socket.data.ip = ip;
     // apps with the lobby's Ready button say so; older ones never hold up a start
     socket.data.hasReady = (socket.handshake.auth as { ready?: unknown } | undefined)?.ready === true;
@@ -1103,7 +1153,6 @@ export function registerHandlers(
     const moveHits: number[] = [];
     const user = socket.data.user as SocketUser | undefined;
     const ip = socket.data.ip as string;
-    connections.set(ip, (connections.get(ip) ?? 0) + 1);
     // every guest event is small: a guest connection sending anything big is cut off before it's read
     if (!user) {
       socket.conn.on('packet', (packet: { data?: unknown }) => {
@@ -1198,10 +1247,16 @@ export function registerHandlers(
           const fast = event === 'game:move' ? fastMoveRate() : null;
           const log = fast ? moveHits : hits;
           while (log.length > 0 && now - log[0] > RATE_WINDOW_MS) log.shift();
-          if (log.push(now) > (fast ?? RATE_MAX_EVENTS)) throw new GameError('Too fast, slow down');
+          // a phone that stopped reading its answers is cut before they pile up in memory
+          if (queuedChars(socket) > MAX_QUEUED_BYTES) return socket.conn.close(true);
+          if (log.push(now) > (fast ?? RATE_MAX_EVENTS)) {
+            if (log.length > (fast ?? RATE_MAX_EVENTS) * FLOOD_CUT) return cutFlood(socket, ip, now);
+            throw new GameError('Too fast, slow down');
+          }
           // shutting down: the next server carries on from the final save
           if (frozen) throw new GameError(SERVER_RESTART_TEXT.en);
           reply({ ok: true, ...((await handler(asPayload(raw))) ?? {}) });
+          if (seat) seat.room.activeAt = now;
         } catch (err) {
           if (!(err instanceof GameError)) console.error(`[${event}]`, err);
           reply({ ok: false, error: err instanceof GameError ? err.message : 'Something went wrong' });
@@ -1260,6 +1315,9 @@ export function registerHandlers(
       // the account is read first: nothing waits between letting other rooms go and taking this one (two tabs can't make two rooms)
       const account = await accountOf(user);
       releaseOthers(null);
+      // full: the lobby nobody has touched for longest makes room
+      const idle = rooms.full ? rooms.idlest(Date.now() - IDLE_LOBBY_MS) : null;
+      if (idle) closeIdleLobby(idle);
       const next = rooms.create(name, account, ip);
       if (kind !== 'bluff' || game === 'bluff') next.room.config = { ...next.room.config, game: kind };
       // an admin's option defaults for this game, checked like any lobby setting
@@ -1302,7 +1360,7 @@ export function registerHandlers(
       const left = room.bannedMs(banKeys(user?.id ?? null, ip, name));
       if (left > 0) throw new GameError(`You were voted out of this room. Try again in ${Math.ceil(left / 60_000)} min`);
       if (!checkPin || !room.pin || (user && room.members.some((m) => m.userId === user.id))) return;
-      pins.check(ip, parseJoinPin(pin), room.pin);
+      pins.check(ip, parseJoinPin(pin), room.pin, Date.now(), room.code);
     };
 
     /** a guest who logged in at the table keeps the seat, now as their account (in the lobby); the lines to say in the room */
@@ -1332,7 +1390,11 @@ export function registerHandlers(
       const code = parseCode(p.code);
       const name = nameFrom(p);
       // after a restart the room may still be only in the database
-      await freshRoom(code);
+      // a network with too many wrong codes is refused before any lookup; a code that is no room counts
+      await codes.look(ip, async () => {
+        await freshRoom(code);
+        return rooms.peek(code) !== null;
+      });
       const room = rooms.get(code);
       assertMayEnter(room, name, p.pin, true);
       return joinRoom(room, name, watchFlag(p));
@@ -1344,6 +1406,7 @@ export function registerHandlers(
       assertNotMaintenance();
       const friendId = parseUserId(p.userId);
       const watch = watchFlag(p);
+      tapFriendAsk(user.id);
       if (!hooks.areFriends || !(await hooks.areFriends(user.id, friendId))) throw new GameError('You can only join friends');
       const room = rooms.roomOfUser(friendId);
       if (!room) throw new GameError('Your friend is not in a room right now');
@@ -1380,9 +1443,18 @@ export function registerHandlers(
     on('room:rejoin', async (p) => {
       const code = parseCode(p.code);
       const token = parseToken(p.token);
+      const mine = () => !!rooms.peek(code)?.members.some((m) => m.token === token);
       // after a restart (or a deploy overlap) the room may still be only in the database
-      await freshRoom(code);
+      // a seat that is here is no guess: it comes back even while its network waits; a token that is no seat counts as a wrong code
+      if (mine()) await freshRoom(code);
+      else
+        await codes.look(ip, async () => {
+          await freshRoom(code);
+          return mine();
+        });
       const next = rooms.rejoin(code, token);
+      // an account's seat opens only for that account: knowing its seat token is not enough
+      if (next.member.userId && next.member.userId !== user?.id) throw new GameError('Your seat in this room is gone');
       attach(next);
       publish(next.room, await signInSeat(next));
       return { code: next.room.code };
@@ -1432,7 +1504,8 @@ export function registerHandlers(
       const config = switching ? withoutClosed(parsed) : parsed;
       const had = paidChoices(room.config);
       for (const kind of paidChoices(config)) if (!had.includes(kind)) assertChoiceOpen(kind);
-      const { stakeLowered, readyAgain } = room.setConfig(member.id, config);
+      // rev: the settings version this app saw (older apps send none)
+      const { stakeLowered, readyAgain } = room.setConfig(member.id, config, parseRev(p.rev));
       if (room.config.game === 'wordhunt') warmDictionary();
       const notes = stakeLowered ? [room.note('room', stakeLoweredText(room))] : [];
       if (readyAgain) notes.push(room.note('room', 'Settings changed: tap Ready again'));
@@ -1466,6 +1539,7 @@ export function registerHandlers(
       // the cup starts its matches by itself once everyone is here
       if (room.cupMatch) throw new GameError(CUP_TEXT.roomLocked);
       room.assertCanStart(member.id);
+      assertSettingsSeen(room, member, p.rev);
       assertPriceShown(room, member, p.fee);
       // a shutdown waits for it, so coins taken for it are never left behind
       await track(startGame(room, member, 'Game started'));
@@ -1474,6 +1548,7 @@ export function registerHandlers(
     on('room:rematch', async (p) => {
       const { room, member } = current();
       // before the table is cleared, so the result page stays with the new price on it
+      assertSettingsSeen(room, member, p.rev);
       assertPriceShown(room, member, p.fee);
       room.rematch(member.id);
       try {
@@ -1525,6 +1600,7 @@ export function registerHandlers(
       const { room, member } = current();
       const watching = parseFlag(p.watching, 'Watching');
       const targetId = p.memberId === undefined ? member.id : parseMemberId(p.memberId);
+      room.tapSeatMove(member.id);
       const target = room.setWatching(member.id, targetId, watching);
       const now = watching ? 'watching' : 'playing';
       const text = target === member ? `${target.name} is ${now}` : `${member.name} moved ${target.name} to ${now}`;
@@ -1548,6 +1624,7 @@ export function registerHandlers(
 
     on('room:swap', (p) => {
       const { room, member } = current();
+      room.tapSeatMove(member.id);
       const target = room.askSwap(member.id, parseMemberId(p.memberId));
       // 2v2 swaps places, Pair up swaps sides
       const what = room.pairsOn ? 'sides' : 'places';
@@ -1601,6 +1678,13 @@ export function registerHandlers(
       const { room, member } = current();
       const target = room.transferHost(member.id, parseMemberId(p.memberId));
       publish(room, [room.note('room', `${member.name} made ${target.name} the host`)]);
+    });
+
+    // the host picks, moves or takes back the co-host (memberId null); the co-host passes the role on or gives it up
+    on('room:cohost', (p) => {
+      const { room, member } = current();
+      const { made, ended } = room.setCoHost(member.id, p.memberId === null ? null : parseMemberId(p.memberId));
+      publish(room, made ? [room.note('room', COHOST_TEXT.made(made.name))] : ended ? [room.note('room', COHOST_TEXT.ended(ended.name))] : []);
     });
 
     on('room:end', () => {
@@ -1700,6 +1784,7 @@ export function registerHandlers(
       if (!user) throw new GameError('Log in to invite friends');
       if (room.cupMatch) throw new GameError(CUP_TEXT.roomLocked);
       const friendId = parseUserId(p.userId);
+      tapFriendAsk(user.id);
       if (!hooks.areFriends || !(await hooks.areFriends(user.id, friendId))) throw new GameError('You can only invite friends');
       // someone already in a room is never invited, whether it's this room or another one
       const theirRoom = rooms.roomOfUser(friendId);
@@ -1862,7 +1947,11 @@ export function registerHandlers(
     // the room's whole chat list, for someone who just came in or reconnected
     on('room:messages', () => {
       const { room } = current();
-      return { messages: room.messages };
+      // the newest lines up to a fixed size: a room filled with long lines can't be asked for again and again
+      let chars = 0;
+      let from = room.messages.length;
+      while (from > 0 && (chars += room.messages[from - 1].text.length + 80) <= CHAT_LIST_CHARS) from--;
+      return { messages: room.messages.slice(from) };
     });
 
     // an emoji flies from one person to another; everyone in the room sees it
@@ -2026,6 +2115,7 @@ export function registerHandlers(
       voice: cupVoice,
       voiceSync: cupVoiceSync,
       toSocket: (socketId, event, payload) => io.to(socketId).emit(event, payload),
+      codes: { open: () => codes.assertOpen(ip), miss: () => codes.miss(ip) },
     });
 
     // coins for a friend, picked in the friends list (userId) or in this room (memberId)
@@ -2080,9 +2170,6 @@ export function registerHandlers(
           hooks.markSeen?.(user.id).catch(() => {});
         }
       }
-      const left = (connections.get(ip) ?? 1) - 1;
-      if (left > 0) connections.set(ip, left);
-      else connections.delete(ip);
       if (pendingIn?.dropWatchRequests(socket.id)) broadcast(pendingIn);
       const room = detach();
       // a voter going offline may settle the remove vote
@@ -2090,6 +2177,43 @@ export function registerHandlers(
     };
   });
 
+  /** text waiting in a connection's queue: the engine's own list and the socket under it */
+  const queuedChars = (socket: Socket): number => {
+    const conn = socket.conn as unknown as { writeBuffer?: { data?: unknown }[]; transport?: { socket?: { bufferedAmount?: number } } };
+    const waiting = (conn.writeBuffer ?? []).reduce((n, p) => n + (typeof p.data === 'string' ? p.data.length : 0), 0);
+    return waiting + (conn.transport?.socket?.bufferedAmount ?? 0);
+  };
+  /** cuts a flooding connection; a network cut FLOOD_STRIKES.max times in a while waits before it may connect again */
+  const cutFlood = (socket: Socket, ip: string, now: number) => {
+    const f = floods.get(ip) ?? { times: [], until: 0 };
+    f.times = [...f.times.filter((t) => now - t < FLOOD_STRIKES.windowMs), now];
+    if (f.times.length >= FLOOD_STRIKES.max) f.until = now + FLOOD_STRIKES.blockMs;
+    floods.set(ip, f);
+    // closed at once, what waits for it thrown away: a polite goodbye would wait for a reader that never reads
+    socket.conn.close(true);
+  };
+  /** the server is full: a lobby nobody has touched for a while closes, and its people hear why */
+  const closeIdleLobby = (room: Room) => {
+    const kicked: RoomKickedEvent = { code: room.code, cup: IDLE_ROOM_TEXT };
+    for (const m of room.members) {
+      if (!m.socketId) continue;
+      io.sockets.sockets.get(m.socketId)?.leave(room.code);
+      io.to(m.socketId).emit('room:kicked', kicked);
+    }
+    // a save is queued now; it finds the room closed and deletes its saved copy
+    roomChanged(room);
+    room.members = [];
+    room.hostId = '';
+    rooms.remove(room);
+  };
+  // connections that take what the room sends but never read it
+  const queueTimer = setInterval(() => {
+    const now = Date.now();
+    for (const s of io.sockets.sockets.values()) if (queuedChars(s) > MAX_QUEUED_BYTES) s.conn.close(true);
+    for (const [ip, f] of floods) if (f.until <= now && f.times.every((t) => now - t >= FLOOD_STRIKES.windowMs)) floods.delete(ip);
+    for (const [ip, times] of connectedAt) if (times.every((t) => now - t >= 60_000)) connectedAt.delete(ip);
+  }, QUEUE_CHECK_MS);
+  queueTimer.unref();
   const timer = setInterval(() => {
     try {
       sweep();
@@ -2122,11 +2246,14 @@ export function registerHandlers(
     clock.prune();
     guard.prune();
     pins.sweep();
+    codes.sweep();
+    for (const [id, times] of friendAsks) if (times.every((t) => now - t >= FRIEND_ASKS.ms)) friendAsks.delete(id);
   };
   timer.unref();
   return {
     stop: () => {
       clearInterval(timer);
+      clearInterval(queueTimer);
       bots.stop();
       c7bots.stop();
       c7auto.stop();

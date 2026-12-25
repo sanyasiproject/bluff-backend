@@ -1848,6 +1848,10 @@ export interface RoomView {
   code: string;
   meId: string;
   hostId: string;
+  /** the co-host's member id (COHOST): one person the host picked who may choose the game and its rules in the lobby; null or missing: nobody */
+  coHostId?: string | null;
+  /** goes up with every change of the room's settings; apps send the one they saw with room:config, room:start and room:rematch (missing from older servers) */
+  configRev?: number;
   phase: Phase;
   config: GameConfig;
   /** coins each player pays when a game starts in this room now, on top of any stake; missing: free (cup matches, older servers) */
@@ -2977,6 +2981,7 @@ export interface PublicUser {
   /** an admin turned a password reset code on for this account (still usable): Profile shows Change password with the code (missing from older servers: off) */
   resetCodeOn?: boolean;
   /** when this account last asked the admins for a password change (ISO), null if never; another ask waits PASSWORD_REQUEST_EVERY_H (missing from older servers) */
+  /** since POST /api/me/contact: its last message to the admins of any kind; the next one may go PASSWORD_REQUEST_EVERY_H hours later */
   passwordRequestAt?: string | null;
   /** chosen avatar ("face.bg"); null shows the first letter */
   avatar: string | null;
@@ -3104,7 +3109,8 @@ export interface AdminUser extends PublicUser {
 export type AuditAction = 'coins' | 'make_admin' | 'update' | 'password' | 'gift' | 'settings' | 'shop' | 'friends' | 'delete';
 
 /** forgot password: an admin turns a 6-digit code on for one account; it lasts `hours`, and `tries` wrong codes end it */
-export const RESET_CODE = { digits: 6, hours: 24, tries: 5 } as const;
+/** since 2026-12-25 `tries` is per network (that network is then refused, the code stays); `maxTries` wrong codes in all end it */
+export const RESET_CODE = { digits: 6, hours: 24, tries: 5, maxTries: 50 } as const;
 
 /**
  * asking the admins for a password change: Profile → Settings (logged in: POST /api/me/password-request, no body) or the
@@ -3114,7 +3120,8 @@ export const RESET_CODE = { digits: 6, hours: 24, tries: 5 } as const;
  */
 export const PASSWORD_REQUEST_EVERY_H = 24;
 export const PASSWORD_REQUEST_TEXT = '🔑 Please help me change my password.';
-export const PASSWORD_FORGOT_TEXT = "🔑 I forgot my password and can't log in. Please help me reset it.";
+/** the logged-out ask: anyone can send it for any username, so it says so, and it has its own once-a-day mark on the account */
+export const PASSWORD_FORGOT_TEXT = "🔑 Password help, sent WITHOUT logging in (anyone who knows the username can send this): I forgot my password and can't log in.";
 export interface PasswordRequestBody {
   username: string;
 }
@@ -3123,6 +3130,29 @@ export interface PasswordRequestResponse {
   /** logged in only: when the next ask is possible (ISO) */
   nextAt?: string;
 }
+
+/**
+ * login tries per username (the lower-cased text typed, real account or not): `tries` wrong ones in `windowMin` minutes, then
+ * 429 LOGIN_GUARD_TEXT without a look at the password; a login clears it. `alertAt` tries that didn't log in on one IST day:
+ * the account gets LOGIN_ALERT_TEXT as a notice in its Support thread, once a day
+ */
+export const LOGIN_GUARD = { tries: 5, windowMin: 15, alertAt: 15 } as const;
+export const LOGIN_GUARD_TEXT = (minutes: number) => `Too many wrong tries for this account. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}`;
+export const LOGIN_ALERT_TEXT =
+  "⚠️ Someone tried to log in to your account many times today. If it wasn't you, change your password to a strong one: Profile → Settings → Change password.";
+
+/** POST /api/me/password (logged in): answers AuthResponse, a new login for this device; every other login of the account ends */
+export interface ChangePasswordBody {
+  current: string;
+  password: string;
+}
+export const PASSWORD_CHANGE_TEXT = {
+  wrong: 'Your current password is wrong',
+  same: 'Your new password must be different from the current one',
+  slow: 'Too many tries. Try again in 15 minutes',
+  again: 'Your password was just changed. Log in again',
+  audit: 'Password changed by the player',
+} as const;
 
 /** POST /api/admin/users/:id/reset-code body: on makes a new code (any old one ends), off deletes it */
 export interface AdminResetCodeBody {
@@ -3724,6 +3754,8 @@ export const VOTE_ERROR_TEXT = {
   watcher: 'Only players can start a vote',
   watcherVote: 'Only players can vote',
   hostTwo: 'The host can be voted out only when 3 or more people are playing',
+  /** since 2026-12-25 the host is never voted out, whatever the table */
+  hostNever: "The host can't be voted out",
   notWaiting: 'No vote is waiting for you',
   strictKick: "The host can't remove a player from this game while it runs",
   /** a ranked game (Room.ranked): only someone holding it up (RANK_KICK_WAIT_MS) */
@@ -3740,8 +3772,39 @@ export function canStartRemoveVote(view: Pick<RoomView, 'meId' | 'hostId' | 'pla
   if (!seated.some((p) => p.id === view.meId) && !mates.some((m) => m.id === view.meId)) return false;
   const target = view.players.find((p) => p.id === targetId) ?? mates.find((m) => m.id === targetId) ?? view.watchers.find((w) => w.id === targetId);
   if (!target || ('bot' in target && target.bot)) return false;
-  return targetId !== view.hostId || seated.length + mates.length >= REMOVE_VOTE.minPeople;
+  // the host is never voted out (VOTE_ERROR_TEXT.hostNever)
+  return targetId !== view.hostId;
 }
+
+/**
+ * the co-host: ONE person in the room, picked by the host (socket `room:cohost` with CoHostBody), who may choose the game and
+ * change its rules in the lobby with room:config, like the host, but never the settings in COHOST_LOCKED, never Start, bots, the
+ * PIN or other people. The co-host may pass the role to another person or give it up; the host may take it back or move it any
+ * time. It ends by itself when that person leaves, is removed or becomes the host. Never in a cup's match room.
+ * Two people changing settings at once: room:config carries the `rev` (RoomView.configRev) its sender saw; a change made on an
+ * older one by someone who isn't the last changer is refused with COHOST_TEXT.stale. Start and Play again carry `rev` too and
+ * are refused with COHOST_TEXT.staleStart when the settings changed since. Older apps send no rev and are never refused for it.
+ */
+export const COHOST = { name: 'Co-host', icon: '🎮', can: 'can pick the game and its rules' } as const;
+/** settings only the host changes */
+export const COHOST_LOCKED: readonly (keyof GameConfig)[] = ['stake', 'bets', 'botLevel', 'voice'];
+export interface CoHostBody {
+  /** who gets the role; null: nobody (the host takes it back, the co-host gives it up) */
+  memberId: string | null;
+}
+export const COHOST_TEXT = {
+  made: (name: string) => `🎮 ${name} is the co-host now: they can pick the game and its rules`,
+  ended: (name: string) => `${name} is no longer the co-host`,
+  hostOnly: 'Only the host can do this',
+  locked: 'Only the host can change the stake, bets, bots and voice',
+  notYours: 'Only the host or the co-host can change the game and its rules',
+  pick: 'Pick a person in this room',
+  cup: 'A cup match has no co-host',
+  stale: 'The settings just changed. Look again, then tap once more',
+  staleStart: 'The settings just changed. Check them, then tap Start again',
+} as const;
+/** may this member change the game and its rules now: the host, or the co-host (the app shows the controls; the server checks again) */
+export const canSetGame = (view: Pick<RoomView, 'meId' | 'hostId' | 'coHostId'>): boolean => view.meId === view.hostId || (!!view.coHostId && view.meId === view.coHostId);
 
 /** saved room settings per account: at most PRESETS_PER_GAME per game, names up to PRESET_NAME_MAX characters */
 export const PRESETS_PER_GAME = 5;
@@ -3986,6 +4049,39 @@ export interface SupportChatsResponse {
   chats: SupportChat[];
 }
 
+/**
+ * since 2026-12-25 a player never learns who the admins are: in place of a chat per admin they have ONE chat with the id
+ * SUPPORT_ID (username 'support', displayName SUPPORT_NAME, avatar null, admin true). Its thread (GET /api/friends/support/messages)
+ * merges what they sent the admins (each message once, `to: 'support'`), every admin's messages to them and the game's own
+ * notices (both `from: 'support'`); unread is `bySupport: { support: n }`; the `dm`, `dm:read` and `dm:deleted` events to their
+ * apps say 'support' where an admin's id would be. Admins keep their chat per player; their own 'support' chat holds only notices.
+ * A player writes with POST /api/me/contact: one message per account every PASSWORD_REQUEST_EVERY_H hours, whatever it is about
+ * (the old POST /api/me/password-request and the reply box POST /api/friends/support/messages count as the same message)
+ */
+export const SUPPORT_ID = 'support';
+export const SUPPORT_NAME = 'Support';
+export type ContactKind = 'password' | 'report' | 'other';
+export const CONTACT_KINDS: readonly ContactKind[] = ['password', 'report', 'other'];
+/** how each kind starts when the admins read it */
+export const CONTACT_START: Record<ContactKind, string> = { password: '🔑 Password help: ', report: '🚩 Report: ', other: '💬 Message: ' };
+/** shortest contact text, after trimming; the longest is DM_MAX_LENGTH */
+export const CONTACT_MIN_LENGTH = 3;
+export const CONTACT_TEXT = {
+  kind: 'Pick what your message is about',
+  short: `Write at least ${CONTACT_MIN_LENGTH} characters`,
+} as const;
+/** POST /api/me/contact body; text may be left out only for 'password' */
+export interface ContactBody {
+  kind: ContactKind;
+  text?: string;
+}
+/** POST /api/me/contact answer: when the next one may be sent (ISO) and the message as my Support thread shows it (null for an admin) */
+export interface ContactResponse {
+  ok: true;
+  nextAt: string;
+  message: DirectMessage | null;
+}
+
 /** socket event `dm:read`, sent to both people: reader read everything the other sent them */
 export interface DmReadEvent {
   reader: string;
@@ -4114,6 +4210,11 @@ export interface PassClaimAllResponse {
 
 /** messages a room keeps (the oldest go first) */
 export const ROOM_CHAT_MAX = 500;
+/** told to someone whose chat lines, emoji or seat moves come too fast */
+export const CHAT_SLOW_TEXT = 'Too many messages. Wait a few seconds';
+export const SEAT_SLOW_TEXT = 'Too many changes. Wait a few seconds';
+/** told to the people of a lobby that a full server closed */
+export const IDLE_ROOM_TEXT = 'This room was closed: the server is full and nobody had used it for a while';
 /** longest typed room message, in characters */
 export const ROOM_CHAT_LENGTH = 200;
 

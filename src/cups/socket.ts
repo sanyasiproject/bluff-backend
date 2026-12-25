@@ -10,6 +10,7 @@ import type { CupApp, CupSocketCtx, CupUser } from './model.js';
 import { memberOf } from './rooms.js';
 import { tableKey, type CupRunner } from './runner.js';
 import { CUP_TEXT } from './text.js';
+import { viewFor } from './view.js';
 import { cupVoiceRoom } from './voice.js';
 
 /** registers every cup:* event on one connection */
@@ -34,7 +35,18 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
   /** this connection follows the cup's cup:update from now on */
   const follow = (cup: CupView) => {
     void socket.join(`cup:${cup.id}`);
-    return { cup };
+    // who is online is for the people in the cup
+    return { cup: viewFor(cup, ctx.user?.id) };
+  };
+  /** a lookup by a cup's code: refused while this network guessed too many codes, and a code that is no cup counts as a guess */
+  const byCode = async <T>(look: () => Promise<T>): Promise<T> => {
+    ctx.codes?.open();
+    try {
+      return await look();
+    } catch (err) {
+      if (err instanceof GameError && err.message === CUP_TEXT.notFound) ctx.codes?.miss();
+      throw err;
+    }
   };
   const app = (): CupApp => ({
     games: Array.isArray(socket.data.games) ? [...(socket.data.games as string[])] : [],
@@ -111,7 +123,7 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
   // opening a cup page (and again after a reconnect: socket rooms are lost with the connection)
   on('cup:open', async (p) => {
     const { r } = both();
-    return follow(await r.open(parseCupCode(p.code)));
+    return follow(await byCode(() => r.open(parseCupCode(p.code))));
   });
 
   on('cup:close', (p) => {
@@ -121,7 +133,8 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
   // entry: the coins the app showed; a cup that costs more is refused
   on('cup:join', async (p) => {
     const { r, u } = both();
-    return follow(await r.join(await cupUser(u), parseCupCode(p.code), parseShownEntry(p.entry)));
+    const joiner = await cupUser(u);
+    return follow(await byCode(() => r.join(joiner, parseCupCode(p.code), parseShownEntry(p.entry))));
   });
 
   on('cup:leave', async (p) => {
@@ -157,7 +170,7 @@ export function registerCupHandlers(ctx: CupSocketCtx): void {
   // open cups: I want a game now (Play now), or not any more
   on('cup:queue', async (p) => {
     const { r, u } = both();
-    return { cup: await r.wantGame(u.id, parseCupId(p.id), parseFlag(p.on, 'Play now')) };
+    return { cup: viewFor(await r.wantGame(u.id, parseCupId(p.id), parseFlag(p.on, 'Play now')), u.id) };
   });
 
   // walkover: side gets the match (the others lose it), or absent: these sides lose it

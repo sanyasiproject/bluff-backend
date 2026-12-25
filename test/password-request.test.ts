@@ -8,9 +8,12 @@ import { createStore, type Store } from '../src/services/store.js';
 import { istTimeText } from '../src/services/users.js';
 import { SWITCH_TEXT } from '../src/switches.js';
 import {
+  CONTACT_START,
   PASSWORD_FORGOT_TEXT,
   PASSWORD_REQUEST_EVERY_H,
   PASSWORD_REQUEST_TEXT,
+  SUPPORT_ID,
+  SUPPORT_NAME,
   SUPPORT_OPEN_DAYS,
   type DirectMessage,
   type DmHistoryResponse,
@@ -164,8 +167,9 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     expect(await got(boss, p)).toHaveLength(1);
     expect(await got(boss, blocked)).toEqual([]);
     expect(await got(boss, gone)).toEqual([]);
-    // the same day limit as logged in
-    expect((await ask(p)).status).toBe(429);
+    // its own mark: a stranger's ask never uses up the owner's own message of the day
+    expect((await users().findOne({ _id: new ObjectId(p.id) }))?.passwordRequestAt).toBeUndefined();
+    expect((await ask(p)).status).toBe(200);
     // a username is needed
     for (const bad of [undefined, '', '   ', 7, 'x'.repeat(65)]) expect((await askOut(bad)).status, String(bad)).toBe(400);
   });
@@ -183,35 +187,35 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     }
   });
 
-  it('support chats: an admin writes to anyone any time; the player only while the chat is open', async () => {
+  it("support chats: an admin writes to anyone any time; a player never writes to an admin's id, started chat or not", async () => {
     const q = await account();
-    // not open yet: no ask and no admin message
-    expect((await send(q, boss)).status).toBe(403);
-    expect((await send(q, boss)).body.error).toBe('You can only message friends');
+    const stranger = await account();
+    const refused = async (to: Account) => {
+      const res = await send(q, to);
+      return [res.status, res.body];
+    };
+    expect(await refused(boss)).toEqual([403, { error: 'You can only message friends' }]);
     // an admin starts one
     expect((await send(boss, q, 'Hi, this is the admin')).status).toBe(201);
-    expect((await send(q, boss, 'Thanks!')).status).toBe(201);
-    // SUPPORT_OPEN_DAYS later it's closed for the player, never for the admin
+    // still exactly what a stranger's id answers
+    expect(await refused(boss)).toEqual(await refused(stranger));
+    // the player answers in the Support thread: the day's one message, passed on to every admin
+    const reply = await api().post('/api/friends/support/messages').set(bearer(q.token)).send({ text: 'Thanks!' });
+    expect(reply.status).toBe(201);
+    expect(reply.body.message).toMatchObject({ from: q.id, to: SUPPORT_ID, text: `${CONTACT_START.other}Thanks!` });
+    for (const a of [boss, helper]) expect((await got(a, q)).map((d) => d.text)).toEqual([`${CONTACT_START.other}Thanks!`]);
+    expect((await api().post('/api/friends/support/messages').set(bearer(q.token)).send({ text: 'One more' })).status).toBe(429);
+    // the admin's list still says whether the player's message or their own is within SUPPORT_OPEN_DAYS
     await ageMessages(boss, q, SUPPORT_OPEN_DAYS + 0.1);
-    const closed = await send(q, boss);
-    expect(closed.status).toBe(403);
-    expect(closed.body.error).toBe('This help chat has closed. Ask for help again from Settings');
-    expect((await chatWith(q, boss))?.open).toBe(false);
+    await ageAsk(q, SUPPORT_OPEN_DAYS + 0.1);
     expect((await chatWith(boss, q))?.open).toBe(false);
     expect((await send(boss, q, 'Still there?')).status).toBe(201);
-    expect((await send(q, boss, 'Yes')).status).toBe(201);
-    // the player's ask opens a chat with every admin for SUPPORT_OPEN_DAYS
-    const r = await account();
-    await ask(r).expect(200);
-    expect((await send(r, helper, 'It is me')).status).toBe(201);
-    await ageAsk(r, SUPPORT_OPEN_DAYS + 0.1);
-    expect((await send(r, helper)).status).toBe(403);
+    expect((await chatWith(boss, q))?.open).toBe(true);
     // two players who aren't friends still can't
-    expect((await send(q, r)).status).toBe(403);
-    expect((await send(q, r)).body.error).toBe('You can only message friends');
+    expect(await refused(stranger)).toEqual([403, { error: 'You can only message friends' }]);
   });
 
-  it('reading: the player once there is a message, the admin any time; marking read and deleting work', async () => {
+  it("reading: the admin any time; the player in the Support thread, never under an admin's id", async () => {
     const q = await account();
     const stranger = await account();
     // the same answer for an admin as for anyone else until they've written
@@ -221,13 +225,20 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     expect(toAdmin.status).toBe(403);
     expect((await history(boss, stranger)).status).toBe(200);
     const sent = (await send(boss, q, 'Your code is ready')).body.message as DirectMessage;
-    const h = (await history(q, boss).expect(200)).body as DmHistoryResponse;
-    expect(h.messages.map((m) => m.text)).toEqual(['Your code is ready']);
-    expect((await unread(q)).bySupport).toEqual({ [boss.id]: 1 });
+    // and after they've written too
+    const started = await history(q, boss);
+    expect([started.status, started.body]).toEqual([toPlayer.status, toPlayer.body]);
+    const h = (await api().get('/api/friends/support/messages').set(bearer(q.token)).expect(200)).body as DmHistoryResponse;
+    expect(h.messages).toEqual([{ id: sent.id, from: SUPPORT_ID, to: q.id, text: 'Your code is ready', at: sent.at, read: false }]);
+    expect((await unread(q)).bySupport).toEqual({ [SUPPORT_ID]: 1 });
+    // under the admin's id nothing is marked (204 as for any id); under 'support' it is
     expect((await api().post(`/api/friends/${boss.id}/messages/read`).set(bearer(q.token))).status).toBe(204);
+    expect((await unread(q)).bySupport).toEqual({ [SUPPORT_ID]: 1 });
+    expect((await api().post('/api/friends/support/messages/read').set(bearer(q.token))).status).toBe(204);
     expect((await unread(q)).bySupport).toEqual({});
     // only the sender deletes
-    expect((await api().post(`/api/friends/${boss.id}/messages/${sent.id}/delete`).set(bearer(q.token))).status).toBe(403);
+    expect((await api().post(`/api/friends/support/messages/${sent.id}/delete`).set(bearer(q.token))).status).toBe(403);
+    expect((await api().post(`/api/friends/${boss.id}/messages/${sent.id}/delete`).set(bearer(q.token))).status).toBe(404);
     expect((await api().post(`/api/friends/${q.id}/messages/${sent.id}/delete`).set(bearer(boss.token))).status).toBe(204);
   });
 
@@ -245,7 +256,7 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     expect(u.total).toBe(3);
     // the player sees the admins' replies the same way
     expect((await send(a, p, 'On it')).status).toBe(201);
-    expect((await unread(p))).toEqual({ total: 1, byFriend: {}, bySupport: { [a.id]: 1 } });
+    expect((await unread(p))).toEqual({ total: 1, byFriend: {}, bySupport: { [SUPPORT_ID]: 1 } });
     // two players who aren't friends: an old message from one never counts
     const x = await account();
     await messages().insertOne({ _id: new ObjectId(), pair: [x.id, p.id].sort().join('_'), from: new ObjectId(x.id), to: new ObjectId(p.id), text: 'old', at: new Date(), read: false });
@@ -269,11 +280,21 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     expect(c1).toMatchObject({ id: p1.id, username: p1.username, admin: false, unread: 1, open: true, last: { from: p1.id, text: PASSWORD_REQUEST_TEXT } });
     expect(c1.passwordRequestAt).not.toBeNull();
     expect(c2).toMatchObject({ id: p2.id, admin: false, unread: 0, open: true, passwordRequestAt: null, last: { from: a.id, text: 'Hello from the admin' } });
-    // the player's side: every admin, each marked as one
+    // the player's side: one Support chat and no admin in it; the day's message is used, so it isn't open
     const theirs = await support(p1);
-    expect(theirs.map((c) => c.id).sort()).toEqual(expect.arrayContaining([a.id, boss.id, helper.id]));
-    expect(theirs.every((c) => c.admin && c.open && c.passwordRequestAt === c1.passwordRequestAt && c.unread === 0)).toBe(true);
-    expect(theirs.some((c) => c.id === away.id)).toBe(false);
+    expect(theirs).toEqual([
+      {
+        id: SUPPORT_ID,
+        username: SUPPORT_ID,
+        displayName: SUPPORT_NAME,
+        avatar: null,
+        admin: true,
+        last: expect.objectContaining({ from: p1.id, to: SUPPORT_ID, text: PASSWORD_REQUEST_TEXT }),
+        unread: 0,
+        passwordRequestAt: c1.passwordRequestAt,
+        open: false,
+      },
+    ]);
     // an old request no longer shows as one
     await ageAsk(p1, SUPPORT_OPEN_DAYS + 1);
     expect(await chatWith(a, p1)).toMatchObject({ passwordRequestAt: null, open: false });

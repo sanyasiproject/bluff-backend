@@ -49,6 +49,12 @@ export interface GameModule<G extends PluggedGame = PluggedGame> {
   checkStart?(config: GameConfig, players: number): void;
   /** bots that think off the event loop (chess: a worker pool); the driver plays the move it resolves with if the turn is still the same */
   botThink?(game: G, botId: string, rand: () => number): Promise<unknown>;
+  /** botThink runs off the server's thread (chess workers), so it takes no turn in the server's think queue */
+  offThread?: boolean;
+  /** botThink's usual time on the server's thread in ms (carrom's slices); unset: a brain's usual budget */
+  thinkMs?: number;
+  /** what a botThink depends on; unset: turnKey. Chess: the position, so a draw offer starts no new think */
+  thinkKey?(game: G): string;
   /** the game runs its own clocks: no room turn timer and no stand-in moves */
   ownClock?: boolean;
   /** changes with every step: timers are keyed on it */

@@ -1,6 +1,7 @@
 import { TAPU_MANY, type BotLevel, type TapuMoveInput, type TapuView } from '../../types.js';
 import { TapuCore } from './core.js';
 import type { TapuGame } from './game.js';
+import { thinkMs } from '../thinkBudget.js';
 
 const WIN = 100_000;
 
@@ -203,7 +204,7 @@ export function decideView(v: TapuView, botId: string, level: BotLevel, rand: ()
   const rivals = pos.filter((p, k) => k > 0 && p >= 0).length;
   const paranoid = level === 'expert' && rivals > 1;
   const depth = paranoid ? TAPU_PARANOID.depth : lv.depth;
-  const ms = budgetMs ?? (paranoid ? TAPU_PARANOID.ms : lv.ms);
+  const ms = thinkMs(budgetMs ?? (paranoid ? TAPU_PARANOID.ms : lv.ms));
   const sinkStep = v.step === 'sink' && v.turnId === botId;
   const { best, scores } = searchBest(core, depth, ms, lv.nodes, sinkStep ? pos[0] : -1);
   let pick = best;

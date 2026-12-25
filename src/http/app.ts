@@ -1,6 +1,6 @@
 import { adminUsageRoutes, newBuildRoutes } from './routes/usage.js';
 import express, { type ErrorRequestHandler, type RequestHandler } from 'express';
-import { isAllowedOrigin } from '../config.js';
+import { API_PER_MINUTE, SIGNUPS_PER_HOUR, isAllowedOrigin } from '../config.js';
 import { GameError } from '../game.js';
 import type { AdminLive } from '../adminLive.js';
 import type { AdminRoomOps } from '../adminRooms.js';
@@ -11,7 +11,7 @@ import type { PlayerLook } from '../models.js';
 import type { Switches } from '../switches.js';
 import type { AppSettings } from '../types.js';
 import { ApiError } from './errors.js';
-import { rateLimit, userRateLimit } from './middleware.js';
+import { API_LIMIT_TEXT, rateLimit, signUpLimit, userRateLimit } from './middleware.js';
 import { adminRoutes } from './routes/admin.js';
 import { adminRoomRoutes } from './routes/adminRooms.js';
 import { authRoutes } from './routes/auth.js';
@@ -30,6 +30,10 @@ export interface ApiOptions {
   authAttempts?: number;
   /** logged-out password-change asks per IP per hour */
   passwordAsks?: number;
+  /** every /api route together, per IP per minute (default API_PER_MINUTE, or authAttempts when a test raised that higher) */
+  apiPerMinute?: number;
+  /** new accounts per IP per hour (default SIGNUPS_PER_HOUR, or authAttempts when a test raised that higher) */
+  signUps?: number;
   /** who is online, for the friends list */
   presence: Presence;
   /** live update to a user's open apps when their friends or requests change */
@@ -71,6 +75,8 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
   // Render puts one proxy in front; this makes req.ip the player's address for rate limits
   app.set('trust proxy', 1);
   app.use(cors);
+  // a backstop under every limit below: one network's calls to /api per minute, counted before a body is read
+  app.use('/api', rateLimit(opts.apiPerMinute ?? Math.max(API_PER_MINUTE, opts.authAttempts ?? 0), 60_000, API_LIMIT_TEXT));
   app.use(express.json({ limit: '10kb' }));
 
   app.get('/health', (_req, res) => {
@@ -92,12 +98,14 @@ export function createApi(store: Store | null, opts: ApiOptions): express.Expres
   if (store) {
     const limited = rateLimit(opts.authAttempts ?? 20, 15 * 60_000);
     const signOut = opts.onSignOut ?? (() => {});
+    // sign-ups: their own tries (not login's), and only so many new accounts per network an hour
+    const signUps = [rateLimit(opts.authAttempts ?? 20, 15 * 60_000), signUpLimit(opts.signUps ?? Math.max(SIGNUPS_PER_HOUR, opts.authAttempts ?? 0), 60 * 60_000)];
     // the other app (Wide ↔ Upright) opens with the same login and seat
     app.use('/api/auth/handoff', handoffRoutes(store, opts.roomOfUser ?? (() => null)));
-    app.use('/api/auth', authRoutes(store, limited, signOut, opts.onDirectMessage ?? (() => {}), rateLimit(opts.passwordAsks ?? 5, 60 * 60_000), opts.notifyFriends ?? (() => {})));
+    app.use('/api/auth', authRoutes(store, limited, signOut, opts.onDirectMessage ?? (() => {}), rateLimit(opts.passwordAsks ?? 5, 60 * 60_000), opts.notifyFriends ?? (() => {}), signUps));
     // cups: my cups (logged in) and a cup's card by code (logged out too, for invite links)
     app.use('/api', cupRoutes(store, opts.cups ?? (() => null)));
-    app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {}), opts.stakes, opts.onDirectMessage ?? (() => {})));
+    app.use('/api/me', meRoutes(store, opts.onLookChanged ?? (() => {}), opts.stakes, opts.onDirectMessage ?? (() => {}), signOut));
     // search, profiles and friend requests: 20 a minute per user, shared
     const social = userRateLimit(20, 60_000);
     app.use('/api/friends', friendRoutes(store, opts.presence, opts.notifyFriends ?? (() => {}), opts.roomOfUser ?? (() => null), social, opts.onDmCleared ?? (() => {})));

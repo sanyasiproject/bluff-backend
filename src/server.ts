@@ -41,6 +41,10 @@ export interface ServerDeps {
   authAttempts?: number;
   /** logged-out password-change asks per IP per hour (default 5) */
   passwordAsks?: number;
+  /** every /api route together, per IP per minute (default API_PER_MINUTE; follows authAttempts when that is higher) */
+  apiPerMinute?: number;
+  /** new accounts per IP per hour (default SIGNUPS_PER_HOUR; follows authAttempts when that is higher) */
+  signUps?: number;
   /** abuse limits per network; defaults suit production */
   limits?: Partial<RoomLimits & { connectionsPerIp: number }>;
   /** bots' thinking pace: 1 = human-like (tests use a small number) */
@@ -81,6 +85,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
     adminApiKey: deps.adminApiKey ?? '',
     authAttempts: deps.authAttempts,
     passwordAsks: deps.passwordAsks,
+    apiPerMinute: deps.apiPerMinute,
+    signUps: deps.signUps,
     presence,
     notifyFriends: (userId) => notifyFriends(userId),
     roomOfUser: (userId) => {
@@ -105,14 +111,15 @@ export function createBluffServer(deps: ServerDeps = {}) {
     adminRooms: () => handlers.adminRooms,
     cups: () => cups,
     // private messages reach every open app of both people
-    onDirectMessage: (msg) => {
-      for (const id of [...presence.socketsOf(msg.to), ...presence.socketsOf(msg.from)]) io.to(id).emit('dm', msg);
+    // with `only`: that account's apps alone (a player's copy says 'support' where an admin's id would be)
+    onDirectMessage: (msg, only) => {
+      for (const id of only ? presence.socketsOf(only) : [...presence.socketsOf(msg.to), ...presence.socketsOf(msg.from)]) io.to(id).emit('dm', msg);
     },
-    onDmRead: (event) => {
-      for (const id of [...presence.socketsOf(event.reader), ...presence.socketsOf(event.other)]) io.to(id).emit('dm:read', event);
+    onDmRead: (event, only) => {
+      for (const id of only ? presence.socketsOf(only) : [...presence.socketsOf(event.reader), ...presence.socketsOf(event.other)]) io.to(id).emit('dm:read', event);
     },
-    onDmDeleted: (event) => {
-      for (const id of [...presence.socketsOf(event.from), ...presence.socketsOf(event.to)]) io.to(id).emit('dm:deleted', event);
+    onDmDeleted: (event, only) => {
+      for (const id of only ? presence.socketsOf(only) : [...presence.socketsOf(event.from), ...presence.socketsOf(event.to)]) io.to(id).emit('dm:deleted', event);
     },
     onDmCleared: (event) => {
       for (const id of [...presence.socketsOf(event.by), ...presence.socketsOf(event.other)]) io.to(id).emit('dm:cleared', event);

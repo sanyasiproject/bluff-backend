@@ -1,6 +1,7 @@
 import type { BotLevel, JhoomarMoveInput } from '../../types.js';
 import { copyPos, fallsOf, legalOf, snipPos, tallyFell, type JPos } from './core.js';
 import type { JhoomarGame } from './game.js';
+import { thinkMs } from '../thinkBudget.js';
 
 /** by level: Normal snips at random now and then and adds noise to its haul; Hard looks one reply ahead; Expert two (searching up to ms) */
 export const JHOOMAR_BOT = {
@@ -200,7 +201,7 @@ export function hardMove(s: JhoomarPos, rand: () => number): number {
 /** Expert: two replies ahead (Best-Reply Search with pruning), deeper in Last cut, within its time */
 export function expertMove(s: JhoomarPos, rand: () => number): number {
   const moves = movesOf(s, s.me);
-  const deadline = Date.now() + JHOOMAR_BOT.expert.ms;
+  const deadline = Date.now() + thinkMs(JHOOMAR_BOT.expert.ms);
   if (s.teams) return pickBest(moves, (k) => teamSearch(play(s, s.me, k).next, 1, JHOOMAR_BOT.expert.depth - 1, -Infinity, Infinity, deadline), rand);
   if (s.lastcut) {
     const other = rivalsOf(s)[0];

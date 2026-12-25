@@ -36,11 +36,19 @@ export function prepareRestored(room: Room, now = Date.now()): void {
   room.feePaid ??= new Map();
   room.feeBack ??= null;
   room.give ??= 0;
+  // rooms saved before the chat and seat-move limits
+  room.activeAt ??= now;
+  r.chatTimes ??= new Map();
+  r.seatMoves ??= new Map();
   // rooms saved before cups: not a cup match
   room.cupMatch ??= null;
   // rooms saved before shared seats: nobody shares a seat
   room.seatTeams ??= new Map();
   room.seatLeft ??= new Map();
+  // rooms saved before the co-host: nobody has the role, and the settings start at version 0
+  room.coHostId ??= null;
+  room.configRev ??= 0;
+  r.configBy ??= null;
   // the wait for a move starts again with this server
   room.movedAt = new Date(now);
 }

@@ -51,39 +51,20 @@ describe('vote rules (room)', () => {
     expect(r.approveVote(a.id, true, 2)).toMatchObject({ outcome: 'passed', target: c });
   });
 
-  it('the host as target: 3+ seated, every other seated person says yes, no approval, the role moves on', () => {
+  it('the host is never the target of a vote, however many are seated', () => {
     const { r, ms } = room(['Host', 'Asha', 'Bina']);
     const [h, a, b] = ms;
+    expect(() => r.startVote(a.id, h.id, 0)).toThrow(VOTE_ERROR_TEXT.hostNever);
     r.setWatching(h.id, b.id, true);
-    // Bina watches: only 2 seated
-    expect(() => r.startVote(a.id, h.id, 0)).toThrow(VOTE_ERROR_TEXT.hostTwo);
-    r.setWatching(h.id, b.id, false);
-    r.startVote(a.id, h.id, 0);
-    expect(r.view(b.id).vote).toMatchObject({ hostTarget: true, needed: 2, yes: 1, canVote: true });
-    r.castVote(b.id, true);
-    expect(r.settleVote(1)).toMatchObject({ outcome: 'passed', target: h });
-    const out = r.voteOut(h.id);
-    expect(out).toMatchObject({ forfeit: false, newHost: a });
-    expect(r.hostId).toBe(a.id);
+    expect(() => r.startVote(a.id, h.id, 0)).toThrow(VOTE_ERROR_TEXT.hostNever);
+    expect(r.view(b.id).vote).toBeNull();
+    expect(r.hostId).toBe(h.id);
   });
 
   it('1v1: the host can never be voted out, and the host never starts a vote', () => {
     const { r, ms } = room(['Host', 'Asha']);
-    expect(() => r.startVote(ms[1].id, ms[0].id, 0)).toThrow(VOTE_ERROR_TEXT.hostTwo);
+    expect(() => r.startVote(ms[1].id, ms[0].id, 0)).toThrow(VOTE_ERROR_TEXT.hostNever);
     expect(() => r.startVote(ms[0].id, ms[1].id, 0)).toThrow(VOTE_ERROR_TEXT.hostStarts);
-  });
-
-  it('the host target: an offline third person neither counts for 3 nor lets one yes pass it', () => {
-    const { r, ms } = room(['Host', 'Asha', 'Bina']);
-    const [h, a, b] = ms;
-    b.socketId = null;
-    expect(() => r.startVote(a.id, h.id, 0)).toThrow(VOTE_ERROR_TEXT.hostTwo);
-    // Bina drops after the vote started: Asha's yes alone is not enough
-    b.socketId = 's2';
-    r.startVote(a.id, h.id, 0);
-    b.socketId = null;
-    expect(r.settleVote(1)).toMatchObject({ outcome: 'failed', target: h });
-    expect(r.hostId).toBe(h.id);
   });
 
   it('watchers never vote and never count, in the lobby or mid-game', () => {
@@ -344,15 +325,17 @@ describe('vote rules over sockets', () => {
   });
 
   it('watchers can neither start nor vote', async () => {
-    const { people, code } = await lobby(['Host', 'Asha', 'Bina'], '10.21.0.1');
+    // Chetan hasn't voted yet, so the vote stays open
+    const { people, code } = await lobby(['Host', 'Asha', 'Bina', 'Chetan'], '10.21.0.1');
     const [host, asha, bina] = people;
     const watcher = await client('10.21.0.2');
     expect(await send(watcher, 'room:join', { code, name: 'Wani', watch: true })).toMatchObject({ ok: true });
     await until(() => host.state?.watchers.length === 1);
     expect(await send(watcher, 'room:voteRemove', { target: bina.state!.meId })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.watcher });
-    expect(await send(asha, 'room:voteRemove', { target: host.state!.meId })).toEqual({ ok: true });
+    expect(await send(asha, 'room:voteRemove', { target: host.state!.meId })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.hostNever });
+    expect(await send(asha, 'room:voteRemove', { target: bina.state!.meId })).toEqual({ ok: true });
     await until(() => watcher.state?.vote != null);
-    expect(watcher.state!.vote).toMatchObject({ canVote: false, hostTarget: true, needed: 2 });
+    expect(watcher.state!.vote).toMatchObject({ canVote: false, hostTarget: false });
     expect(await send(watcher, 'room:vote', { yes: true })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.watcherVote });
   });
 
@@ -366,14 +349,14 @@ describe('vote rules over sockets', () => {
     expect(room.vote?.awaitingHost).toBe(true);
   });
 
-  it('the host voted out by everyone else: removed at once and the host role moves on', async () => {
-    const { people, code } = await lobby(['Host', 'Asha', 'Bina'], '10.22.0.1');
+  it('nobody can vote the host out: the vote never starts and the host stays', async () => {
+    const { people } = await lobby(['Host', 'Asha', 'Bina'], '10.22.0.1');
     const [host, asha, bina] = people;
-    expect(await send(asha, 'room:voteRemove', { target: host.state!.meId })).toEqual({ ok: true });
-    expect(await send(bina, 'room:vote', { yes: true })).toEqual({ ok: true });
-    await until(() => host.kicked.length === 1);
-    expect(host.kicked[0]).toEqual({ code, vote: true, banMin: 10 });
-    await until(() => asha.state?.hostId === asha.state?.meId && asha.notes.some((n) => n.text === '👑 Asha is the host now'));
+    expect(await send(asha, 'room:voteRemove', { target: host.state!.meId })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.hostNever });
+    expect(await send(bina, 'room:vote', { yes: true })).toMatchObject({ ok: false });
+    expect(host.kicked).toHaveLength(0);
+    expect(host.state!.vote).toBeNull();
+    expect(asha.state!.hostId).toBe(host.state!.meId);
   });
 
   it("rated chess: the host's Stop is their own loss, and the opponent can't be kicked", async () => {

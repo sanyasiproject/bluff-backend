@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { createHash, randomInt } from 'node:crypto';
 import { coinLedger } from './coinLedger.js';
 import { rescuesLeftOf } from './rescue.js';
 import { shopWearOf } from './shop.js';
@@ -26,6 +26,7 @@ import {
   loginRewardOf,
   NAME_CHANGE_DAYS,
   parseAvatar,
+  PASSWORD_CHANGE_TEXT,
   RESET_CODE,
   RESET_TEXT,
   type AdminResetCodeResponse,
@@ -106,7 +107,8 @@ export function toPublicUser(u: WithId<UserDoc>): PublicUser {
     // this season's standing (Bronze 0 before any ranked game) and earlier seasons
     rank: rankViewOf(u.ranked, undefined, undefined, seasonsPlayed(u)),
     nameChangeAt: nextNameChangeOf(u),
-    resetCodeOn: !!u.resetCode && u.resetCode.until.getTime() > Date.now() && u.resetCode.tries < RESET_CODE.tries,
+    // on until RESET_CODE.maxTries wrong codes in all (a single network is refused sooner, the code stays)
+    resetCodeOn: !!u.resetCode && u.resetCode.until.getTime() > Date.now() && u.resetCode.tries < RESET_CODE.maxTries,
     passwordRequestAt: u.passwordRequestAt?.toISOString() ?? null,
     loginStreak: loginStreakOf(u),
     spunToday: u.lastSpinDay === istDay(),
@@ -152,6 +154,9 @@ export function istTimeText(d: Date): string {
 
 /** what a reset code is hashed with: tied to the account, so one hash can't be tried on another */
 const codeSecret = (userId: ObjectId, code: string) => `${userId.toHexString()}:${code}`;
+
+/** a network's key in resetCode.nets: a short hash, so no address is stored and no dot ends up in a field name */
+const netKey = (net: string) => createHash('sha256').update(net).digest('hex').slice(0, 16);
 
 /** fields an admin can change on an account */
 export interface UserChanges {
@@ -465,22 +470,32 @@ export class UserService {
    * a player sets a new password with the admin's code. Every failure is the same text and about the same time;
    * a wrong code counts a try and the code ends at RESET_CODE.tries. Success logs out every device and logs in here
    */
-  async resetPassword(username: string, code: string, password: string, now = new Date()): Promise<AuthResponse> {
+  // since 2026-12-25: RESET_CODE.tries is per network (`net`, the rate limiter's client address): past it that network is
+  // refused with the same text and the code stays, so a stranger can't end it; RESET_CODE.maxTries wrong codes in all end it
+  async resetPassword(username: string, code: string, password: string, now = new Date(), net = ''): Promise<AuthResponse> {
     const user = /^\d{6}$/.test(code) ? await this.cols.users.findOne({ username }) : null;
     const rc = user?.resetCode;
-    const usable = !!user && !!rc && !user.blocked && !user.deletedAt && user.role !== 'admin' && rc.until > now && rc.tries < RESET_CODE.tries;
+    const usable = !!user && !!rc && !user.blocked && !user.deletedAt && user.role !== 'admin' && rc.until > now && rc.tries < RESET_CODE.maxTries;
     // the try is counted before the check, so guesses sent at once can't go past the limit; no code: the same write, matching nothing
     const zero = new ObjectId('000000000000000000000000');
+    const mine = `resetCode.nets.${netKey(net)}`;
     const counted = await this.cols.users.findOneAndUpdate(
-      { _id: usable ? user!._id : zero, 'resetCode.hash': usable ? rc!.hash : '', 'resetCode.tries': { $lt: RESET_CODE.tries }, 'resetCode.until': { $gt: now } },
-      { $inc: { 'resetCode.tries': 1 } },
+      {
+        _id: usable ? user!._id : zero,
+        'resetCode.hash': usable ? rc!.hash : '',
+        'resetCode.tries': { $lt: RESET_CODE.maxTries },
+        'resetCode.until': { $gt: now },
+        // this network's own tries so far (none yet matches too)
+        [mine]: { $not: { $gte: RESET_CODE.tries } },
+      },
+      { $inc: { 'resetCode.tries': 1, [mine]: 1 } },
       { returnDocument: 'after', projection: { resetCode: 1 } },
     );
     const ok = await verifyPassword(codeSecret(user?._id ?? zero, code), usable && counted ? rc!.hash : await this.dummyCodeHash);
     if (!usable || !user || !rc || !counted?.resetCode) throw new ApiError(400, RESET_TEXT.wrong);
     if (!ok) {
       // too many wrong tries: the code ends; the admin makes a new one
-      if (counted.resetCode.tries >= RESET_CODE.tries) {
+      if (counted.resetCode.tries >= RESET_CODE.maxTries) {
         await this.cols.users.updateOne({ _id: user._id, 'resetCode.hash': rc.hash }, { $unset: { resetCode: '' } });
       }
       throw new ApiError(400, RESET_TEXT.wrong);
@@ -492,7 +507,7 @@ export class UserService {
         'resetCode.hash': rc.hash,
         'resetCode.until': { $gt: now },
         // this try is already counted
-        'resetCode.tries': { $lte: RESET_CODE.tries },
+        'resetCode.tries': { $lte: RESET_CODE.maxTries },
         blocked: { $ne: true },
         deletedAt: { $exists: false },
       },
@@ -504,6 +519,39 @@ export class UserService {
     await this.cols.audit.insertOne({ _id: new ObjectId(), action: 'password', targetUserId: user._id, byUserId: user._id, via: 'player', detail: RESET_TEXT.audit, createdAt: now });
     const daily = await this.claimLoginBonus(done);
     return { token: await this.createSession(user._id), user: toPublicUser(daily.user), bonus: daily.bonus };
+  }
+
+  /**
+   * a player changes their own password, knowing the current one. One write guarded on the old hash, so two changes sent at once
+   * can't both pass; every login ends and this device gets a new one; a reset code still on goes too; logged in their history
+   */
+  async changePassword(userId: ObjectId, current: string, password: string, now = new Date()): Promise<AuthResponse> {
+    const user = await this.cols.users.findOne({ _id: userId });
+    const ok = await verifyPassword(current, user?.passwordHash ?? (await this.dummyHash));
+    if (!user || !ok) throw new ApiError(400, PASSWORD_CHANGE_TEXT.wrong);
+    if (password === current) throw new ApiError(400, PASSWORD_CHANGE_TEXT.same);
+    const done = await this.cols.users.findOneAndUpdate(
+      { _id: userId, passwordHash: user.passwordHash, blocked: { $ne: true }, deletedAt: { $exists: false } },
+      { $set: { passwordHash: await hashPassword(password) }, $unset: { resetCode: '' } },
+      { returnDocument: 'after' },
+    );
+    if (!done) throw new ApiError(409, PASSWORD_CHANGE_TEXT.again);
+    await this.cols.sessions.deleteMany({ userId });
+    await this.cols.audit.insertOne({ _id: new ObjectId(), action: 'password', targetUserId: userId, byUserId: userId, via: 'player', detail: PASSWORD_CHANGE_TEXT.audit, createdAt: now });
+    return { token: await this.createSession(userId), user: toPublicUser(done), bonus: 0 };
+  }
+
+  /**
+   * today's "many login tries" notice is due for this username: one guarded write, so it goes once an IST day.
+   * The same database work for a made-up username; null when there's no usable account or today's went already
+   */
+  async claimLoginAlert(username: string, today = istDay()): Promise<ObjectId | null> {
+    const claimed = await this.cols.users.findOneAndUpdate(
+      { username, blocked: { $ne: true }, deletedAt: { $exists: false }, loginAlertDay: { $ne: today } },
+      { $set: { loginAlertDay: today } },
+      { projection: { _id: 1 } },
+    );
+    return claimed?._id ?? null;
   }
 
   /**
@@ -524,6 +572,7 @@ export class UserService {
       $unset: {
         passwordHash: '', avatar: '', cardBack: '', tableTheme: '', habits: '', shop: '', giftsClaimed: '', cupPrizes: '', resetCode: '',
         tutorials: '', favGames: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '', passwordRequestAt: '', invite: '', friendSpin: '',
+        contactKind: '', forgotAskAt: '', loginAlertDay: '',
         gameFees: '', cupEntries: '',
       },
     });

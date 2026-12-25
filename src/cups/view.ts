@@ -82,6 +82,20 @@ export function viewOf(doc: CupDoc, online: (id: string) => boolean, here: (t: C
   };
 }
 
+/** in the cup: its host, or an entrant who hasn't left (they alone see who is online) */
+export const inCup = (c: { hostId: string; entrants: { id: string; left: boolean }[] }, accountId: string | null | undefined): boolean =>
+  !!accountId && (c.hostId === accountId || c.entrants.some((e) => e.id === accountId && !e.left));
+
+/** the view for a follower who isn't in the cup: nobody shown online or at a table */
+export const outsideView = (v: CupView): CupView => ({
+  ...v,
+  entrants: v.entrants.map((e) => ({ ...e, online: false })),
+  matches: v.matches.map((m) => ({ ...m, tables: m.tables.map((t) => ({ ...t, here: [] })) })),
+});
+
+/** the view as this account may see it */
+export const viewFor = (v: CupView, accountId: string | null | undefined): CupView => (inCup(v, accountId) ? v : outsideView(v));
+
 /** where an account stands: ready, playing, waiting, out, champion, lobby; null when not in it */
 export function mineOf(doc: CupDoc, accountId: string): CupCard['mine'] {
   const me = doc.entrants.find((e) => e.id === accountId);

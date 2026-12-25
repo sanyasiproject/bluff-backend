@@ -137,7 +137,7 @@ describe('remove vote over sockets', () => {
   it('the host is never voted out 1v1', async () => {
     const { people } = await lobby(['Host', 'Asha'], '10.5.0.1');
     expect(await send(people[0], 'room:addBot')).toEqual({ ok: true });
-    expect(await send(people[1], 'room:voteRemove', { target: people[0].state!.meId })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.hostTwo });
+    expect(await send(people[1], 'room:voteRemove', { target: people[0].state!.meId })).toEqual({ ok: false, error: VOTE_ERROR_TEXT.hostNever });
   });
 
   it('mid-game on a casual table the target forfeits through the leaving path, and the game plays on', async () => {

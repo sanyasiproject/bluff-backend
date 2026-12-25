@@ -9,6 +9,7 @@ import { skillOf } from './levels.js';
 import { BotMemory } from './memory.js';
 import type { BotMove, Personality, Rand, Read } from './models.js';
 import { drift, makePersonality, pickName, pickStyle } from './personality.js';
+import { thinkQueue } from '../games/thinkQueue.js';
 
 /** what the socket layer does with a bot's actions, the same as for a person's */
 export interface BotHooks {
@@ -189,7 +190,8 @@ export class BotDriver {
     const s = this.situation(room, seat);
     let move: BotMove;
     try {
-      move = chooseTurn(s, this.peekFor(room, seat, g));
+      // a Bluff decision is quick (well under a millisecond): it runs at once and is only counted
+      move = thinkQueue.now(() => chooseTurn(s, this.peekFor(room, seat, g)));
     } catch (err) {
       console.error('[bots] turn decision failed:', (err as Error).message);
       move = this.fallback(g, seat.id);
@@ -202,7 +204,7 @@ export class BotDriver {
   private maybeCall(room: Room, seat: Seat, g: Game, playId: string): void {
     seat.callTimer = null;
     if (!this.live(room, g) || g.lastPlay?.id !== playId || g.hand(seat.id).length === 0) return;
-    const call = decideCall(this.situation(room, seat), false, this.peekFor(room, seat, g));
+    const call = thinkQueue.now(() => decideCall(this.situation(room, seat), false, this.peekFor(room, seat, g)));
     if (call && g.lastPlay?.id === playId) this.apply(room, seat, g, { kind: 'call', cardIndex: call.cardIndex });
   }
 
@@ -236,7 +238,7 @@ export class BotDriver {
     if (!seat) return [];
     let move: BotMove;
     try {
-      move = chooseTurn(this.situation(room, seat), () => null);
+      move = thinkQueue.now(() => chooseTurn(this.situation(room, seat), () => null));
     } catch (err) {
       console.error('[bots] stand-in decision failed:', (err as Error).message);
       move = this.fallback(g, id);

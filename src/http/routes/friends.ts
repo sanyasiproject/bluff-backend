@@ -4,7 +4,7 @@ import type { Presence } from '../../presence.js';
 import type { Store } from '../../services/store.js';
 import type { FriendsResponse, FriendView, Phase } from '../../types.js';
 import { asPayload, parseFlag, parseSearch, parseUserId, parseUsername } from '../../validate.js';
-import { ah, currentUser, requireUser } from '../middleware.js';
+import { ah, currentUser, requireUser, userRateLimit } from '../middleware.js';
 import type { DmCleared } from './messages.js';
 
 /** tells a user's open apps that their friends or requests changed */
@@ -21,6 +21,10 @@ export function friendRoutes(store: Store, presence: Presence, notify: NotifyFri
   };
   const r = Router();
   r.use(requireUser(store));
+  // the list: 60 a minute per account, its own count
+  const listLimit = userRateLimit(60, 60_000, "You're opening your friends too fast. Wait a minute and try again");
+  // search: 30 a minute per account, on top of the shared count
+  const searchLimit = userRateLimit(30, 60_000, "You're searching too fast. Wait a minute and try again");
 
   /** live parts: online now, whether they're in my room, another room (and its stage), or free to invite */
   const live = (list: FriendView[], myRoom: string | null): FriendView[] =>
@@ -37,8 +41,12 @@ export function friendRoutes(store: Store, presence: Presence, notify: NotifyFri
       };
     });
 
+  /** requests either way: nothing live about someone who isn't my friend yet */
+  const still = (list: FriendView[]): FriendView[] => list.map((f) => ({ ...f, online: false, lastSeen: null, inRoom: null, roomPhase: null }));
+
   r.get(
     '/',
+    listLimit,
     ah(async (_req, res) => {
       const me = currentUser(res)._id;
       const lists = await store.friends.list(me);
@@ -46,8 +54,8 @@ export function friendRoutes(store: Store, presence: Presence, notify: NotifyFri
       const body: FriendsResponse = {
         // my favourites first, then online friends, then by name (the list comes sorted by favourite and name)
         friends: live(lists.friends, myRoom).sort((a, b) => Number(!!b.favourite) - Number(!!a.favourite) || Number(b.online) - Number(a.online)),
-        incoming: live(lists.incoming, myRoom),
-        outgoing: live(lists.outgoing, myRoom),
+        incoming: still(lists.incoming),
+        outgoing: still(lists.outgoing),
       };
       res.json(body);
     }),
@@ -56,6 +64,7 @@ export function friendRoutes(store: Store, presence: Presence, notify: NotifyFri
   r.get(
     '/search',
     limited,
+    searchLimit,
     ah(async (req, res) => {
       const players = await store.friends.search(currentUser(res)._id, parseSearch(req.query.q));
       // online status and last online time only for people who are already friends

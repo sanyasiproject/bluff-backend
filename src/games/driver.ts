@@ -5,6 +5,7 @@ import { chatSetOf, isPlugged, type ChatEvent, type GameKind } from '../types.js
 import { safe } from '../safe.js';
 import { moduleOf } from './registry.js';
 import type { GameModule, PluggedGame } from './module.js';
+import { ThinkDropped, thinkQueue } from './thinkQueue.js';
 
 /** what the socket layer does with a bot's or an automatic step, the same as with a person's */
 export interface PluggedHooks {
@@ -56,6 +57,8 @@ export class PluggedDriver {
   private steps = new Map<Room, { key: string; timer: Timer }>();
   private clocks = new Map<Room, { game: PluggedGame; timer: Timer; key?: string }>();
   private chatTimers = new Map<Room, Set<Timer>>();
+  /** the botThink on its way per room, and what it thinks about */
+  private thinks = new Map<Room, { g: PluggedGame; about: string }>();
 
   constructor(
     private readonly hooks: PluggedHooks,
@@ -79,7 +82,8 @@ export class PluggedDriver {
     const auto = mod.auto(g);
     if (auto) {
       this.schedule(room, key, auto.delayMs, () => {
-        const events = auto.run();
+        // on time (a timed step can't wait), but counted against the bots' share of the thread
+        const events = thinkQueue.now(() => auto.run());
         // a real-time game's step that changed nothing: plan the next one without sending views
         if (auto.quiet && events.length === 0) this.wake(room);
         else this.hooks.onMove(room, events);
@@ -89,9 +93,21 @@ export class PluggedDriver {
     const id = g.turnId;
     if (!id || !room.isBot(id)) return;
     if (mod.botThink) return this.think(room, key, g, mod, id);
-    const move = mod.botMove(g, id, g.config.botLevel, this.rand);
-    const [lo, hi] = (move as { type?: string }).type === 'roll' ? THINK.roll : THINK.move;
-    this.schedule(room, key, lo + this.rand() * (hi - lo), () => this.play(room, g, mod, id, move));
+    // the brain runs in the shared think queue, never inside a person's move; the bot's pause counts from now
+    const asked = Date.now();
+    const timer = setTimeout(() => {}, 0);
+    this.steps.set(room, { key, timer });
+    thinkQueue.post(room, () =>
+      safe(room, 'bot move', () => {
+        if (this.steps.get(room)?.timer !== timer || !this.live(room, g) || mod.turnKey(g) !== key) return;
+        const move = mod.botMove(g, id, g.config.botLevel, this.rand);
+        const [lo, hi] = (move as { type?: string }).type === 'roll' ? THINK.roll : THINK.move;
+        const pause = lo + this.rand() * (hi - lo);
+        // the time it waited and thought is part of its pause
+        const gone = this.speed > 0 ? (Date.now() - asked) / this.speed : pause;
+        this.schedule(room, key, Math.max(0, pause - gone), () => this.play(room, g, mod, id, move));
+      }),
+    );
   }
 
   /** every bot at the table may react to what just happened */
@@ -120,7 +136,8 @@ export class PluggedDriver {
     const p = pluggedOf(room);
     if (!p || p.g.over || p.g.turnId !== id || p.mod.auto(p.g)) return [];
     try {
-      return p.mod.move(p.g, id, p.mod.botMove(p.g, id, 'hard', this.rand));
+      // a stand-in can't wait in the queue: its think is only counted
+      return p.mod.move(p.g, id, thinkQueue.now(() => p.mod.botMove(p.g, id, 'hard', this.rand)));
     } catch (err) {
       if (!(err instanceof GameError)) console.error('[games] stand-in move failed:', err);
       return [];
@@ -129,6 +146,7 @@ export class PluggedDriver {
 
   forget(room: Room): void {
     this.cancel(room);
+    this.thinks.delete(room);
     const c = this.clocks.get(room);
     if (c) clearTimeout(c.timer);
     this.clocks.delete(room);
@@ -158,17 +176,38 @@ export class PluggedDriver {
 
   /** a bot that thinks off the event loop: its move lands only if the turn is still the one it thought about */
   private think(room: Room, key: string, g: PluggedGame, mod: GameModule<PluggedGame>, id: string): void {
+    // what the think depends on: an offer made or taken back (chess) starts no new one
+    const about = mod.thinkKey ? mod.thinkKey(g) : key;
+    const cur = this.thinks.get(room);
+    if (cur && cur.g === g && cur.about === about) return;
+    const mine = { g, about };
+    this.thinks.set(room, mine);
     const timer = setTimeout(() => {}, 0);
     this.steps.set(room, { key, timer });
-    mod.botThink!(g, id, this.rand).then(
-      (move) =>
+    /** true while no newer think of this room took its place */
+    const settle = (): boolean => {
+      if (this.steps.get(room)?.timer === timer) this.steps.delete(room);
+      if (this.thinks.get(room) !== mine) return false;
+      this.thinks.delete(room);
+      return true;
+    };
+    const still = () => this.live(room, g) && (mod.thinkKey ? mod.thinkKey(g) : mod.turnKey(g)) === about;
+    const ask = () => mod.botThink!(g, id, this.rand);
+    // thinks on the server's own thread (carrom's slices) take their turn in the shared queue
+    const queued = () => {
+      if (!still()) throw new ThinkDropped();
+      return ask();
+    };
+    (mod.offThread ? ask() : thinkQueue.run(room, queued, mod.thinkMs)).then(
+      (move) => {
+        if (!settle()) return;
         safe(room, 'bot think', () => {
-          if (this.steps.get(room)?.timer === timer) this.steps.delete(room);
-          if (!this.live(room, g) || mod.turnKey(g) !== key) return;
-          this.play(room, g, mod, id, move);
-        }),
+          if (still()) this.play(room, g, mod, id, move);
+        });
+      },
       (err: Error) => {
-        if (this.steps.get(room)?.timer === timer) this.steps.delete(room);
+        // replaced by a newer think: nothing went wrong
+        if (!settle() || err instanceof ThinkDropped) return;
         console.error('[games] bot think failed:', err.message);
       },
     );
@@ -236,5 +275,7 @@ export class PluggedDriver {
     const cur = this.steps.get(room);
     if (cur) clearTimeout(cur.timer);
     this.steps.delete(room);
+    // a think still waiting for its turn was for a moment that passed
+    thinkQueue.drop(room);
   }
 }

@@ -1,5 +1,6 @@
 import { gotiQuietLimit, type BotLevel, type GotiMoveInput } from '../../types.js';
 import type { GotiGame } from './game.js';
+import { thinkMs } from '../thinkBudget.js';
 import { captureMoves, legalMoves, play, positionKey, unplay, type GotiMove, type GotiRules, type Side } from './rules.js';
 
 const WIN = 1_000_000;
@@ -187,7 +188,7 @@ export function decide(g: GotiGame, botId: string, level: BotLevel, rand: () => 
   else if (level === 'normal') m = normalMove(g, side, rand);
   else {
     const lv = level === 'expert' ? GOTI_BOT.expert : GOTI_BOT.hard;
-    m = searchBest(g.cells, side, g.rules, lv.depth, budgetMs ?? lv.ms, lv.nodes, (x) => drawsNow(g, side, x)).move;
+    m = searchBest(g.cells, side, g.rules, lv.depth, thinkMs(budgetMs ?? lv.ms), lv.nodes, (x) => drawsNow(g, side, x)).move;
   }
   // a person's turn played by the timer shows as automatic
   return g.bots.has(botId) ? { type: 'move', path: [...m.path] } : { type: 'move', path: [...m.path], auto: true };

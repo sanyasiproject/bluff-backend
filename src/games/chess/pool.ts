@@ -1,10 +1,13 @@
 import { availableParallelism } from 'node:os';
 import { Worker } from 'node:worker_threads';
 import type { ThinkJob } from './think.js';
+import { THINK_RULES, thinkQueue } from '../thinkQueue.js';
 
 interface Pending {
   id: number;
   job: ThinkJob;
+  /** the game it thinks for: one think waits per owner */
+  owner?: object;
   resolve(uci: string): void;
   reject(err: Error): void;
 }
@@ -49,12 +52,25 @@ export class ChessBotPool {
     return this.slots.length;
   }
 
-  /** the bot's move in UCI */
-  think(job: ThinkJob): Promise<string> {
+  /** thinks waiting for a free worker (tests) */
+  get waiting(): number {
+    return this.queue.length;
+  }
+
+  /** the bot's move in UCI; owner (the game): its newer think replaces the one still waiting, which fails */
+  think(job: ThinkJob, owner?: object): Promise<string> {
     if (this.closed) return Promise.reject(new Error('chess bots stopped'));
-    if (this.broken) return import('./think.js').then((t) => t.thinkMove(job));
+    // no workers: on the server's thread, so in the shared think queue and within the time it allows
+    if (this.broken) return import('./think.js').then((t) => thinkQueue.run(owner ?? job, (capMs) => t.thinkMove({ ...job, maxMs: Math.min(job.maxMs, capMs, THINK_RULES.fullMs) })));
     return new Promise((resolve, reject) => {
-      this.queue.push({ id: ++this.seq, job, resolve, reject });
+      const next: Pending = { id: ++this.seq, job, owner, resolve, reject };
+      const i = owner ? this.queue.findIndex((p) => p.owner === owner) : -1;
+      if (i < 0) this.queue.push(next);
+      else {
+        // same place in line: toggling an offer or a takeback never adds to the queue
+        const [old] = this.queue.splice(i, 1, next);
+        old.reject(new Error('chess think replaced'));
+      }
       this.pump();
     });
   }
@@ -99,7 +115,7 @@ export class ChessBotPool {
       this.broken = true;
       const waiting = this.queue;
       this.queue = [];
-      for (const p of waiting) this.think(p.job).then(p.resolve, p.reject);
+      for (const p of waiting) this.think(p.job, p.owner).then(p.resolve, p.reject);
       return null;
     }
     const slot: Slot = { worker, busy: null, timer: null, idle: null };

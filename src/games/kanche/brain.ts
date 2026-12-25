@@ -12,6 +12,7 @@ import {
   type KancheMoveInput,
 } from '../../types.js';
 import { biggestLocked, type KancheGame } from './game.js';
+import { thinkMs } from '../thinkBudget.js';
 
 /** the tray as bots see it (plain copies, never the game's own arrays) */
 export interface KState {
@@ -310,7 +311,7 @@ export function decide(g: KancheGame, botId: string, level: BotLevel, rand: () =
       ? normalTurn(ctx, s, me, scores, placedAlready, rand)
       : level === 'hard'
         ? hardTurn(ctx, root, me, placedAlready)
-        : expertTurn(ctx, root, me, placedAlready, g.round >= g.supply - 1, budgetMs);
+        : expertTurn(ctx, root, me, placedAlready, g.round >= g.supply - 1, thinkMs(budgetMs));
   if (placedAlready) return { type: 'tilt', dir: t.dir };
   return { type: 'turn', cell: t.cell, dir: t.dir };
 }

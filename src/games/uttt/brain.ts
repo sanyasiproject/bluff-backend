@@ -1,6 +1,7 @@
 import { UTTT_LINES, type BotLevel, type UtttMoveInput } from '../../types.js';
 import { other, UtttCore, type Side } from './core.js';
 import type { UtttGame } from './game.js';
+import { thinkMs } from '../thinkBudget.js';
 
 const WIN = 100_000;
 // board weights: the centre counts most, then corners
@@ -142,7 +143,7 @@ export const UTTT_BOT = {
 
 export function decide(g: UtttGame, _botId: string, level: BotLevel, rand: () => number, budgetMs?: number): UtttMoveInput {
   const lv = UTTT_BOT[level] ?? UTTT_BOT.hard;
-  const { move, scores } = searchBest(g.core, lv.depth, budgetMs ?? lv.ms);
+  const { move, scores } = searchBest(g.core, lv.depth, thinkMs(budgetMs ?? lv.ms));
   let pick = move;
   if (lv.noise > 0 && scores.size > 1) {
     // noisy levels pick among close moves, never throwing away a win

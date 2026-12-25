@@ -90,6 +90,8 @@ export function assertCanStartVote(members: Member[], seats: VoteSeats, vote: Re
   const target = members.find((m) => m.id === targetId);
   if (!target) throw new GameError('That player is not in this room');
   if (target.bot) throw new GameError('Only the host can remove a bot');
+  // the host is never voted out: the rule below is kept, but no vote on the host starts any more
+  if (targetId === seats.hostId) throw new GameError(VOTE_ERROR_TEXT.hostNever);
   // the host only with minPeople+ connected seated people; offline ones can't vote, so they don't count
   if (targetId === seats.hostId && seats.seated.filter((m) => !m.bot && m.socketId !== null).length < REMOVE_VOTE.minPeople) throw new GameError(VOTE_ERROR_TEXT.hostTwo);
   if (vote) throw new GameError('A vote is already running');

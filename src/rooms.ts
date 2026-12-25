@@ -68,6 +68,10 @@ import {
   FEE_BACK_SEC,
   paidChoices,
   THROW_BACK_MS,
+  CHAT_SLOW_TEXT,
+  SEAT_SLOW_TEXT,
+  COHOST_LOCKED,
+  COHOST_TEXT,
 } from './types.js';
 
 /** a throw back may arrive this much later than the app's own countdown (a slow phone) */
@@ -92,6 +96,11 @@ const LOBBY_GRACE_MS = 2 * 60_000;
 const ROOM_IDLE_MS = 30 * 60_000;
 /** minimum gap between one person's chat messages */
 const CHAT_GAP_MS = 700;
+/** chat lines, emoji and throws one person may send in a short while, and in a minute */
+const CHAT_BURST = { max: 5, ms: 10_000 };
+const CHAT_PER_MIN = 20;
+/** seat moves (watching, swaps) one person may make in a short while: each one is told to the whole room */
+const SEAT_MOVES = { max: 4, ms: 10_000 };
 /** people waiting for the host to let them watch */
 const MAX_WATCH_REQUESTS = 10;
 /** after asking to watch, or being turned down, wait this long before asking again */
@@ -144,6 +153,12 @@ const accountSide = (account: MemberAccount | null) => ({
 export class Room {
   members: Member[] = [];
   hostId = '';
+  /** the co-host's member id (COHOST): may pick the game and its rules in the lobby; null: nobody */
+  coHostId: string | null = null;
+  /** goes up with every change of the settings; apps send back the one they saw */
+  configRev = 0;
+  /** who made the last settings change (member id); null: the server did, or nobody yet */
+  private configBy: string | null = null;
   config: GameConfig = { game: 'bluff', decks: 1, bluffRule: 'one', stake: 0, peeks: 0, bets: false, teams: false, pairs: false, handSize: 7, maxPicks: 1, stack7: true, botLevel: 'expert', saza: false, secretLies: false, voice: true, kismat: false, seedhi: false, turnTimer: false, turnSec: 30, shields: 0, c7Power: false, rangPicks: 1, rangStack: true, rangChallenge: true, rangSwap: false, rangForce: false, rangHand: 7, rangMissed: 2, rangDoubles: false, rangTime: 0 };
   /** game over with Saza on: the loser's new badge, which the winner may swap until the room goes back to the lobby */
   sazaPick: { loserId: string; winnerId: string } | null = null;
@@ -191,8 +206,13 @@ export class Room {
   private askedAt = new Map<string, number>();
   /** network that created the room, for the per-network room limit */
   creatorIp = '';
+  /** when someone in the room last did anything, for closing forgotten lobbies on a full server */
+  activeAt = Date.now();
   private announceSeq = 0;
   private lastChat = new Map<string, number>();
+  /** each person's chat taps and seat moves of the last minute */
+  private chatTimes = new Map<string, number[]>();
+  private seatMoves = new Map<string, number[]>();
   /** when the last paid sound and big message went out, so they never pile up (missing: none yet) */
   soundAt?: number;
   bigAt?: number;
@@ -442,6 +462,8 @@ export class Room {
     }
     this.members = this.members.filter((m) => m.id !== id);
     this.lastChat.delete(id);
+    this.chatTimes.delete(id);
+    this.seatMoves.delete(id);
     this.hits?.delete(id);
     this.forgetSwaps(id);
     if (this.phase === 'lobby') this.fillSeats();
@@ -450,6 +472,7 @@ export class Room {
       const people = this.members.filter((m) => !m.bot);
       this.hostId = (people.find((m) => !m.watching) ?? people[0])?.id ?? '';
     }
+    this.endCoHost();
     return events;
   }
 
@@ -489,6 +512,9 @@ export class Room {
     const { cap } = this.stakeCap();
     if (this.config.stake <= cap) return false;
     this.config = { ...this.config, stake: cap, bets: cap > 0 && this.config.bets };
+    // the server's own change: everyone looks again before changing or starting
+    this.configRev++;
+    this.configBy = null;
     return true;
   }
 
@@ -600,9 +626,12 @@ export class Room {
     }
     this.members = this.members.filter((m) => m.id !== targetId);
     this.lastChat.delete(targetId);
+    this.chatTimes.delete(targetId);
+    this.seatMoves.delete(targetId);
     this.hits?.delete(targetId);
     this.forgetSwaps(targetId);
     if (this.phase === 'lobby') this.fillSeats();
+    this.endCoHost();
     return { kicked: target, events };
   }
 
@@ -654,7 +683,34 @@ export class Room {
     // the old host was about to start anyway
     this.member(by).ready = true;
     this.hostId = target.id;
+    this.endCoHost();
     return target;
+  }
+
+  /** the host gives the co-host role, moves it or takes it back (null); the co-host passes it on or gives it up. made: who has it now; ended: who lost it with nobody taking over */
+  setCoHost(by: string, targetId: string | null): { made: Member | null; ended: Member | null } {
+    if (this.cupMatch) throw new GameError(COHOST_TEXT.cup);
+    if (by !== this.hostId && (!this.coHostId || by !== this.coHostId)) throw new GameError(COHOST_TEXT.hostOnly);
+    if (this.phase === 'playing') throw new GameError('The co-host can only change between games');
+    const was = this.members.find((m) => m.id === this.coHostId) ?? null;
+    const target = targetId === null ? null : (this.members.find((m) => m.id === targetId) ?? null);
+    // a person here who isn't the host, a bot or the one asking
+    if (targetId !== null && (!target || target.bot || target.id === by || target.id === this.hostId)) throw new GameError(COHOST_TEXT.pick);
+    if ((target?.id ?? null) === this.coHostId) return { made: null, ended: null };
+    // told to the whole room, so it shares the seat-move limit
+    this.tapSeatMove(by);
+    this.coHostId = target?.id ?? null;
+    return { made: target, ended: target ? null : was };
+  }
+
+  /** has the settings version this app saw (null: an older app) fallen behind a change its sender didn't make */
+  staleFor(by: string, rev: number | null): boolean {
+    return rev !== null && rev < this.configRev && by !== this.configBy;
+  }
+
+  /** the co-host role ends when that person is gone or became the host */
+  private endCoHost(): void {
+    if (this.coHostId && (this.coHostId === this.hostId || !this.members.some((m) => m.id === this.coHostId))) this.coHostId = null;
   }
 
   /** in the lobby anyone can sit out and watch, or take a free seat again; the host can move anyone */
@@ -710,11 +766,18 @@ export class Room {
   }
 
   /** returns whether the stake came down because the bots' level (or the game) changed, and whether people must say they're ready again */
-  setConfig(by: string, config: GameConfig): { stakeLowered: boolean; readyAgain: boolean } {
+  setConfig(by: string, config: GameConfig, rev: number | null = null): { stakeLowered: boolean; readyAgain: boolean } {
     this.assertNotCup();
-    this.assertHost(by);
+    // the co-host may change everything but COHOST_LOCKED; with one in the room, anyone else is told about both roles
+    const coHost = this.coHostId !== null && by === this.coHostId;
+    if (!coHost && by !== this.hostId && this.coHostId) throw new GameError(COHOST_TEXT.notYours);
+    if (!coHost) this.assertHost(by);
     this.assertNotStarting();
     if (this.phase !== 'lobby') throw new GameError('Settings can only change in the lobby');
+    // rev: the settings version the sender saw (null: an older app); behind someone else's change, they look again first
+    const behind = rev !== null && rev < this.configRev;
+    if (behind && by !== this.configBy) throw new GameError(COHOST_TEXT.stale);
+    if (coHost && COHOST_LOCKED.some((k) => config[k] !== this.config[k])) throw new GameError(behind ? COHOST_TEXT.stale : COHOST_TEXT.locked);
     // picking a stake above what the bots allow is refused; picking a lower bot level brings the stake down with it
     const sameBots = stakeLevelOf(config) === stakeLevelOf(this.config);
     if (this.seatBots().length > 0 && sameBots && config.stake > botStakeCap(config)) throw new GameError(botStakeText(config));
@@ -727,6 +790,7 @@ export class Room {
       throw new GameError(`${why}. Move ${this.players().length - cap} to watching first`);
     }
     const before = this.config;
+    const revBefore = this.configRev;
     this.config = config;
     // back to a game with more seats (or shared seats on): people waiting for one sit down
     if (cap > this.seatCapFor(before)) this.fillSeats();
@@ -735,6 +799,9 @@ export class Room {
     // Saza switched off: every badge comes off
     if (!config.saza) for (const m of this.members) m.saza = null;
     const stakeLowered = this.capStake();
+    // one step per change, and its maker may tap on from a screen a moment behind
+    this.configRev = revBefore + 1;
+    this.configBy = by;
     // a new stake, a different game or a twist on or off: everyone agrees again before the host can start
     const changed =
       this.config.stake !== before.stake ||
@@ -1453,7 +1520,19 @@ export class Room {
   tapChat(by: string): void {
     const now = Date.now();
     if (now - (this.lastChat.get(by) ?? 0) < CHAT_GAP_MS) throw new GameError('Slow down');
+    // a burst and a minute's worth: nobody fills everyone's screen
+    const times = (this.chatTimes.get(by) ?? []).filter((t) => now - t < 60_000);
+    if (times.length >= CHAT_PER_MIN || times.filter((t) => now - t < CHAT_BURST.ms).length >= CHAT_BURST.max) throw new GameError(CHAT_SLOW_TEXT);
+    this.chatTimes.set(by, [...times, now]);
     this.lastChat.set(by, now);
+  }
+
+  /** moving to watching or back and asking for a swap are told to the whole room: a few in a short while, no more */
+  tapSeatMove(by: string): void {
+    const now = Date.now();
+    const times = (this.seatMoves.get(by) ?? []).filter((t) => now - t < SEAT_MOVES.ms);
+    if (times.length >= SEAT_MOVES.max) throw new GameError(SEAT_SLOW_TEXT);
+    this.seatMoves.set(by, [...times, now]);
   }
 
   chat(by: string, kind: ChatKind, index: number, on?: 'pile'): ChatEvent {
@@ -1620,6 +1699,8 @@ export class Room {
       code: this.code,
       meId,
       hostId: this.hostId,
+      coHostId: this.coHostId,
+      configRev: this.configRev,
       phase: this.phase,
       config: g?.config ?? this.config,
       ...(g && this.config.stake !== g.config.stake && { nextStake: this.config.stake }),
@@ -2281,6 +2362,21 @@ export class RoomManager {
 
   get size(): number {
     return this.rooms.size;
+  }
+
+  /** no room can be made right now */
+  get full(): boolean {
+    return this.rooms.size >= MAX_ROOMS;
+  }
+
+  /** the lobby (never a cup's room) untouched for longest, last touched before that time; null: none */
+  idlest(before: number): Room | null {
+    let found: Room | null = null;
+    for (const room of this.rooms.values()) {
+      if (room.phase !== 'lobby' || room.cupMatch || room.activeAt >= before) continue;
+      if (!found || room.activeAt < found.activeAt) found = room;
+    }
+    return found;
   }
 
   /** a room restored after a restart (src/persist) joins the open rooms */

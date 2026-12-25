@@ -27,6 +27,11 @@ export const DEFAULT_COINS = intEnv('DEFAULT_COINS', 1000);
 /** how long a login token stays valid */
 export const SESSION_TTL_DAYS = intEnv('SESSION_TTL_DAYS', 30) || 30;
 
+/** every /api route together: requests one network may send per minute */
+export const API_PER_MINUTE = intEnv('API_PER_MINUTE', 300) || 300;
+/** new accounts one network may make per hour */
+export const SIGNUPS_PER_HOUR = intEnv('SIGNUPS_PER_HOUR', 10) || 10;
+
 /** secret for making the first admin (header X-Admin-Key); empty disables that route */
 export const ADMIN_API_KEY = process.env.ADMIN_API_KEY?.trim() ?? '';
 

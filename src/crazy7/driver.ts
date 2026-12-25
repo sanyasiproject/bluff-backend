@@ -7,6 +7,7 @@ import type { Crazy7Action, Crazy7Personality, Rand } from './bot-models.js';
 import { decide, fallback, makePersonality, pickStyle, seatView } from './brain.js';
 import type { Crazy7Game } from './game.js';
 import { Crazy7Memory } from './memory.js';
+import { thinkQueue } from '../games/thinkQueue.js';
 
 /** what the socket layer does with a bot's moves, the same as with a person's */
 export interface Crazy7BotHooks {
@@ -110,7 +111,8 @@ export class Crazy7Bots {
       if (seat.key === key) continue;
       this.clearTurn(seat);
       seat.key = key;
-      seat.timer = setTimeout(() => safe(room, 'crazy7 bot turn', () => this.turn(room, seat, g, key)), this.thinkMs(seat, g, room));
+      // its pause over, the search takes its turn in the shared think queue
+      seat.timer = setTimeout(() => thinkQueue.post(seat, (capMs) => safe(room, 'crazy7 bot turn', () => this.turn(room, seat, g, key, capMs)), seat.me.budgetMs), this.thinkMs(seat, g, room));
     }
   }
 
@@ -133,7 +135,7 @@ export class Crazy7Bots {
     for (const room of [...this.tables.keys()]) this.forget(room);
   }
 
-  private turn(room: Room, seat: Seat, g: Crazy7Game, key: string): void {
+  private turn(room: Room, seat: Seat, g: Crazy7Game, key: string, capMs = Infinity): void {
     seat.timer = null;
     // planned for this moment only; whatever happens next gets planned afresh
     seat.key = null;
@@ -144,7 +146,7 @@ export class Crazy7Bots {
     mem.sync(view.c7);
     let action: Crazy7Action;
     try {
-      action = decide({ view, mem, me: seat.me, rand: this.rand });
+      action = decide({ view, mem, me: seat.me, rand: this.rand, budgetMs: Math.min(seat.me.budgetMs, capMs) });
     } catch (err) {
       console.error('[crazy7 bots] decision failed:', (err as Error).message);
       action = fallback(view);
@@ -264,7 +266,8 @@ export class Crazy7Bots {
     mem.sync(view.c7);
     let action: Crazy7Action;
     try {
-      action = decide({ view, mem, me: seat.me, rand: this.rand });
+      // a stand-in can't wait in the queue: its think is only counted
+      action = thinkQueue.now(() => decide({ view, mem, me: seat.me, rand: this.rand }));
     } catch (err) {
       console.error('[crazy7 bots] stand-in decision failed:', (err as Error).message);
       action = fallback(view);
@@ -331,6 +334,7 @@ export class Crazy7Bots {
     if (seat.timer) clearTimeout(seat.timer);
     seat.timer = null;
     seat.key = null;
+    thinkQueue.drop(seat);
   }
 
   private cancel(seat: Seat): void {

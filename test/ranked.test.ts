@@ -1075,10 +1075,10 @@ describe.skipIf(!MONGO)('ranked (MongoDB)', () => {
     const [st, pa, qa] = [await account(), await account(), await account()];
     for (const a of [st, pa, qa]) await setRank(a, { points: 500, floor: 300 });
     const table = [{ memberId: 'st', userId: st.id }, { memberId: 'pa', userId: pa.id }, { memberId: 'qa', userId: qa.id }];
-    for (const [seconds, stoppedBy] of [[14, 'st'], [90, null]] as const) {
-      const none = await play(table, { seconds, stoppedBy, game: 'ludo' });
-      expect(table.map((t) => none.get(t.memberId)!.rank)).toEqual([null, null, null]);
-    }
+    // stopped before 15 s with no coins in it: not kept at all, so nothing comes back
+    expect((await play(table, { seconds: 14, stoppedBy: 'st', game: 'ludo' })).size).toBe(0);
+    const none = await play(table, { seconds: 90, stoppedBy: null, game: 'ludo' });
+    expect(table.map((t) => none.get(t.memberId)!.rank)).toEqual([null, null, null]);
     expect(await rankDoc(st)).toMatchObject({ points: 500, games: 0 });
     const res = await play(table, { seconds: 15, stoppedBy: 'st', game: 'ludo' });
     expect(res.get('st')!.rank!.after).toBeLessThan(500);

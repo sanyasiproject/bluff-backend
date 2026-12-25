@@ -127,4 +127,6 @@ export interface CupSocketCtx {
   voiceSync: (cupIds: string[]) => void;
   /** one event to one connection */
   toSocket: (socketId: string, event: string, payload: object) => void;
+  /** wrong codes of this connection's network count here: refused while it is locked (the same count as room codes) */
+  codes?: { open: () => void; miss: () => void };
 }

@@ -58,9 +58,9 @@ describe('room PIN', () => {
 });
 
 describe('remove vote (room)', () => {
-  it('the host is never voted out with fewer than 3 seated people; bots do not count', () => {
+  it('the host is never voted out, with bots at the table or not', () => {
     const { r, ms } = room(['Host', 'Asha'], 2);
-    expect(() => r.startVote(ms[1].id, ms[0].id, 0)).toThrow(VOTE_ERROR_TEXT.hostTwo);
+    expect(() => r.startVote(ms[1].id, ms[0].id, 0)).toThrow(VOTE_ERROR_TEXT.hostNever);
     expect(() => r.startVote(ms[0].id, ms[1].id, 0)).toThrow(VOTE_ERROR_TEXT.hostStarts);
   });
 

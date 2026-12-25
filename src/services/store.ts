@@ -24,6 +24,7 @@ import { StakeEscrow } from './escrow.js';
 import { GameFees } from './gameFees.js';
 import { RescueService } from './rescue.js';
 import { SpinService } from './spin.js';
+import { SupportService } from './support.js';
 import { UserService, type UserServiceOptions } from './users.js';
 import { readDbSpace } from './dbSpace.js';
 import type { RenderKey } from './renderUsage.js';
@@ -42,6 +43,8 @@ export interface Store {
   ranked: RankedService;
   friends: FriendService;
   messages: MessageService;
+  /** a player's one Support thread in place of a chat per admin, and the game's own notices */
+  support: SupportService;
   settings: SettingsService;
   shop: ShopService;
   /** staked games' stakes held from the start until the game is saved */
@@ -98,6 +101,10 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
   const rivals = new RivalService(cols);
   const users = new UserService(cols, opts);
   const invites = new InviteService(cols);
+  const messages = new MessageService(cols, friends);
+  const support = new SupportService(cols, friends, messages);
+  // support chats from before the one Support thread show in each player's thread, in the background
+  void support.backfill().catch((err: Error) => console.error('[support] thread backfill failed:', err.message));
   // accounts from before name search used nameWords get them, in the background
   void users.backfillNameWords().catch((err: Error) => console.error('[users] name words backfill failed:', err.message));
   // games saved before the head-to-head totals existed are added once, in the background
@@ -121,7 +128,8 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     rivals,
     ranked,
     friends,
-    messages: new MessageService(cols, friends),
+    messages,
+    support,
     settings,
     shop: new ShopService(cols),
     escrow: new StakeEscrow(cols),

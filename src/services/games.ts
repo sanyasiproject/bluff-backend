@@ -109,6 +109,9 @@ export class GameRecorder {
   }
 
   async save(record: GameRecord): Promise<CoinResult[]> {
+    // a stopped game with no coins in it that was over at once, or that no account played, changes nothing: it isn't kept, so a start-stop loop can't fill the database
+    const idle = record.status === 'ended_early' && record.config.stake === 0 && !record.held && !record.fees && !record.stakesLost;
+    if (idle && (record.endedAt.getTime() - record.startedAt.getTime() < MIN_REWARD_GAME_SEC * 1000 || !record.players.some((p) => p.userId))) return [];
     // one game settles once: the first save claims its id, another copy of it (a deploy overlap) is skipped
     const gameOid = record.gameId && ObjectId.isValid(record.gameId) ? new ObjectId(record.gameId) : null;
     if (gameOid) {

@@ -13,10 +13,14 @@ export const chessModule: GameModule<ChessTable> = {
     const left = g.timeLeft(g.colorOf(botId)!);
     const started = Date.now();
     const ply = g.uci.length;
-    const uci = await chessBots().think(job);
+    // one think waits per game: a newer position takes its place in the pool
+    const uci = await chessBots().think(job, g);
     // never instant: a short pause, shorter as the bot's clock runs down
     const pause = Math.min(CHESS_TIMING.botMinMs, left === null ? Infinity : left / 40) - (Date.now() - started);
     if (pause > 0) await new Promise((r) => setTimeout(r, pause));
     return { type: 'move', uci, ply };
   },
+  offThread: true,
+  // the moves so far and a takeback asked for: draw offers come and go without a new think
+  thinkKey: (g) => `${g.uci.join(' ')}|${g.takebackOffer ?? ''}`,
 };

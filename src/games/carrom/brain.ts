@@ -2,6 +2,7 @@ import { CARROM, PHYS, POCKETS, launchOf, nearestFit, simulate, strikerFits, toL
 import type { BotLevel, CarromMoveInput, CarromMode } from '../../types.js';
 import { resolveShot, type QueenState } from './rules.js';
 import { gauss } from '../../rand.js'; // bots may use trig, the physics may not
+import { thinkMs } from '../thinkBudget.js';
 
 /** what a bot knows: the public table */
 export interface CarromSeat {
@@ -152,12 +153,14 @@ const yieldNow = (): Promise<void> => {
 /** the full think, in short slices so the event loop stays free; stops early past `budgetMs` */
 export async function decide(s: CarromSeat, level: BotLevel, rand: () => number, budgetMs = 400): Promise<CarromMoveInput> {
   const cands = candidates(s, level, rand);
+  // less time while the server's think queue is crowded
+  const budget = thinkMs(budgetMs);
   const t0 = Date.now();
   const scored: { m: CarromMoveInput; score: number }[] = [];
   let slice = Date.now();
   for (const m of cands) {
     scored.push({ m, score: scoreShot(s, m) });
-    if (Date.now() - t0 > budgetMs) break;
+    if (Date.now() - t0 > budget) break;
     if (Date.now() - slice > 8) {
       await yieldNow();
       slice = Date.now();

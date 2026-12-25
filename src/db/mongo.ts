@@ -73,6 +73,8 @@ export async function connectMongo(uri: string, names: DbNames, onCommand?: () =
     cols.messages.createIndex({ to: 1, read: 1 }),
     // each account's sent messages by time (support chats list)
     cols.messages.createIndex({ from: 1, at: -1 }),
+    // a player's one Support thread by time (only messages that belong to one)
+    cols.messages.createIndex({ sup: 1, at: -1 }, { sparse: true }),
     // MongoDB deletes private messages older than DM_KEEP_DAYS by itself
     ensureTtl(db, cols.messages.collectionName, 'at', DM_KEEP_DAYS * 86_400),
     // each account's presets per game, one per name

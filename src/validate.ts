@@ -43,6 +43,7 @@ import {
   type CupSettings,
 } from './types.js';
 import { DM_MAX_LENGTH, GAME_LOOKS, MAX_SEATS_STRICT, type GameLookChoice, type GameLooks } from './types.js';
+import { CONTACT_KINDS, CONTACT_MIN_LENGTH, CONTACT_TEXT, type ContactKind } from './types.js';
 
 export type Payload = Record<string, unknown>;
 
@@ -223,6 +224,13 @@ export function parseSide(value: unknown): number {
 export function parseMemberId(value: unknown): string {
   if (typeof value !== 'string' || !/^[a-f0-9]{12}$/.test(value)) throw new GameError('Invalid player');
   return value;
+}
+
+/** the settings version an app saw (RoomView.configRev); null when it sends none (older apps) */
+export function parseRev(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (!Number.isInteger(value) || (value as number) < 0) throw new GameError('Invalid settings');
+  return value as number;
 }
 
 /** account id (MongoDB ObjectId, 24 hex chars) */
@@ -428,6 +436,21 @@ export function parseDmText(value: unknown): string {
   const text = typeof value === 'string' ? value.replace(/[^\P{Cc}\n]/gu, '').trim() : '';
   if (!text) throw new GameError('Type a message first');
   if ([...text].length > DM_MAX_LENGTH) throw new GameError(`Messages can be up to ${DM_MAX_LENGTH} characters`);
+  return text;
+}
+
+/** what a message to the admins is about */
+export function parseContactKind(value: unknown): ContactKind {
+  const kind = CONTACT_KINDS.find((k) => k === value);
+  if (!kind) throw new GameError(CONTACT_TEXT.kind);
+  return kind;
+}
+
+/** a message to the admins: cleaned like a private message, CONTACT_MIN_LENGTH to DM_MAX_LENGTH characters; '' when left out and that's allowed */
+export function parseContactText(value: unknown, optional = false): string {
+  if (optional && (value === undefined || value === null || (typeof value === 'string' && !value.trim()))) return '';
+  const text = parseDmText(value);
+  if ([...text].length < CONTACT_MIN_LENGTH) throw new GameError(CONTACT_TEXT.short);
   return text;
 }
 
