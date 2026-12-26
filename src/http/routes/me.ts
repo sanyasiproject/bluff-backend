@@ -61,6 +61,7 @@ export function meRoutes(
   const pinLimit = userRateLimit(20, 60_000);
   // tries at the current password: 5 per 15 minutes per account
   // messages to the admins: the day's one is claimed in the database; this only stops a script hammering it
+  // since 2026-12-26 the day's CONTACT_PER_DAY are counted there
   const contactLimit = userRateLimit(10, 60_000);
 
   // opening the app counts as the day's login, so the daily bonus is paid here too
@@ -209,6 +210,7 @@ export function meRoutes(
 
   // asks every admin for a password change: a private message from this account, once every PASSWORD_REQUEST_EVERY_H hours
   // the same daily message as POST /contact with kind 'password' (older apps still call this)
+  // now one of the day's CONTACT_PER_DAY, counted with /contact and the Support reply box
   r.post(
     '/password-request',
     ah(async (_req, res) => {
@@ -220,6 +222,7 @@ export function meRoutes(
   );
 
   // one message to the admins, whatever it is about, once every PASSWORD_REQUEST_EVERY_H hours per account; the player never sees who gets it
+  // since 2026-12-26: CONTACT_PER_DAY an IST day; the answer says how many are left
   r.post(
     '/contact',
     contactLimit,

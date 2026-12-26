@@ -1,10 +1,12 @@
 import { ObjectId, type WithId } from 'mongodb';
+import { istDay, nextIstDay } from '../days.js';
 import type { Collections, MessageDoc, UserDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
 import {
+  CONTACT_LIMIT_TEXT,
+  CONTACT_PER_DAY,
   CONTACT_START,
   DM_PAGE_SIZE,
-  PASSWORD_REQUEST_EVERY_H,
   PASSWORD_REQUEST_TEXT,
   SUPPORT_ID,
   SUPPORT_NAME,
@@ -18,11 +20,10 @@ import {
 } from '../types.js';
 import type { FriendService } from './friends.js';
 import { pairOf, passwordAskOf, supportView, SYSTEM_ID, type Live, type MessageService } from './messages.js';
-
-const HOUR_MS = 3_600_000;
+import { contactLeftOf } from './users.js';
 
 /** what a Support thread shows once: a passed-on message by its shared id (older ones: same time and text), anything else by itself */
-const keyOf = (me: ObjectId, m: MessageDoc): string =>
+export const keyOf = (me: ObjectId, m: MessageDoc): string =>
   !m.from.equals(me) ? m._id.toHexString() : m.fan ? m.fan.toHexString() : `${m.at.getTime()}|${m.text}`;
 
 /**
@@ -41,10 +42,24 @@ export class SupportService {
    * one message from an account to every admin, at most one every PASSWORD_REQUEST_EVERY_H hours whatever it is about
    * (429 with the time when too soon); text is already checked and masked, '' only for a password ask
    */
+  // since 2026-12-26: CONTACT_PER_DAY an IST day (429 CONTACT_LIMIT_TEXT past it); `nextAt` is now while some are left
   async contact(from: ObjectId, kind: ContactKind, text: string, now = new Date()): Promise<ContactResponse & { live: Live<DirectMessage>[] }> {
-    if (!(await this.messages.claimPasswordRequest({ id: from }, now, kind))) throw await this.messages.passwordRequestWait(from);
+    const left = await this.claimContact(from, kind, now);
+    if (left === null) throw new ApiError(429, CONTACT_LIMIT_TEXT);
     const sent = await this.messages.sendPasswordRequest(from, text ? CONTACT_START[kind] + text : PASSWORD_REQUEST_TEXT, now);
-    return { ok: true, nextAt: new Date(now.getTime() + PASSWORD_REQUEST_EVERY_H * HOUR_MS).toISOString(), message: sent.mine, live: sent.live };
+    return { ok: true, nextAt: (left > 0 ? now : nextIstDay(now)).toISOString(), message: sent.mine, live: sent.live, left };
+  }
+
+  /** counts one more message to the admins for this IST day in ONE guarded write; how many are left after it, null when the day's are used up */
+  private async claimContact(from: ObjectId, kind: ContactKind, now: Date): Promise<number | null> {
+    const today = istDay(now);
+    const claimed = await this.cols.users.findOneAndUpdate(
+      { _id: from, blocked: { $ne: true }, deletedAt: { $exists: false }, $or: [{ contactDay: { $ne: today } }, { contactCount: { $lt: CONTACT_PER_DAY } }] },
+      // a new day starts at 1; the last message's time and kind stay as the apps and the 🔑 tag read them
+      [{ $set: { contactCount: { $cond: [{ $eq: ['$contactDay', today] }, { $add: ['$contactCount', 1] }, 1] }, contactDay: today, passwordRequestAt: now, contactKind: kind } }],
+      { returnDocument: 'after', projection: { contactCount: 1 } },
+    );
+    return claimed ? Math.max(0, CONTACT_PER_DAY - (claimed.contactCount ?? CONTACT_PER_DAY)) : null;
   }
 
   /** a message from the game itself to one account: stored so no admin sees it, shown in that account's Support thread, counted as unread */
@@ -78,7 +93,6 @@ export class SupportService {
     const last = await this.cols.messages.find({ sup: user._id }).sort({ at: -1, _id: -1 }).limit(1).next();
     if (!last) return [];
     const unread = await this.cols.messages.countDocuments({ sup: user._id, to: user._id, read: false });
-    const asked = user.passwordRequestAt?.getTime() ?? 0;
     return [
       {
         id: SUPPORT_ID,
@@ -89,7 +103,8 @@ export class SupportService {
         last: supportView(user._id, last),
         unread,
         passwordRequestAt: passwordAskOf(user, now),
-        open: user.role !== 'admin' && asked <= now.getTime() - PASSWORD_REQUEST_EVERY_H * HOUR_MS,
+        // now: while some of the day's CONTACT_PER_DAY messages are left
+        open: user.role !== 'admin' && contactLeftOf(user, now) > 0,
       },
     ];
   }

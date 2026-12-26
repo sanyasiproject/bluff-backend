@@ -4,13 +4,14 @@ import { io as connect, type Socket } from 'socket.io-client';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createBluffServer } from '../src/server.js';
+import { istDay } from '../src/days.js';
 import { createStore, type Store } from '../src/services/store.js';
-import { istTimeText } from '../src/services/users.js';
 import { SWITCH_TEXT } from '../src/switches.js';
 import {
+  CONTACT_LIMIT_TEXT,
+  CONTACT_PER_DAY,
   CONTACT_START,
   PASSWORD_FORGOT_TEXT,
-  PASSWORD_REQUEST_EVERY_H,
   PASSWORD_REQUEST_TEXT,
   SUPPORT_ID,
   SUPPORT_NAME,
@@ -103,7 +104,7 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     await c.close();
   });
 
-  it('logged in: every admin gets one message from the player, live too; the next ask waits PASSWORD_REQUEST_EVERY_H hours', async () => {
+  it('logged in: every admin gets one message from the player, live too; CONTACT_PER_DAY asks an IST day', async () => {
     const p = await account();
     const phone = connect(url, { transports: ['websocket'], forceNew: true, auth: { token: boss.token } });
     sockets.push(phone);
@@ -113,8 +114,9 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     const res = await ask(p).expect(200);
     expect(res.body.ok).toBe(true);
     const nextAt = new Date(res.body.nextAt as string).getTime();
-    expect(nextAt).toBeGreaterThanOrEqual(before + PASSWORD_REQUEST_EVERY_H * 3_600_000);
-    expect(nextAt).toBeLessThan(Date.now() + PASSWORD_REQUEST_EVERY_H * 3_600_000 + 1000);
+    // some of the day's asks are left: the next one may go now
+    expect(nextAt).toBeGreaterThanOrEqual(before);
+    expect(nextAt).toBeLessThanOrEqual(Date.now());
     for (const a of [boss, helper]) {
       const docs = await got(a, p);
       expect(docs.map((d) => [d.text, d.read])).toEqual([[PASSWORD_REQUEST_TEXT, false]]);
@@ -125,12 +127,14 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     const me = (await api().get('/api/me').set(bearer(p.token)).expect(200)).body.user as PublicUser;
     const at = new Date(me.passwordRequestAt!).getTime();
     expect(at).toBeGreaterThanOrEqual(before - 1000);
-    // too soon
+    // the day's asks used up
+    expect(me.contactLeft).toBe(CONTACT_PER_DAY - 1);
+    await users().updateOne({ _id: new ObjectId(p.id) }, { $set: { contactCount: CONTACT_PER_DAY } });
     const again = await ask(p).expect(429);
-    expect(again.body.error).toBe(`You asked already. Try again after ${istTimeText(new Date(at + PASSWORD_REQUEST_EVERY_H * 3_600_000))}`);
+    expect(again.body.error).toBe(CONTACT_LIMIT_TEXT);
     expect(await got(boss, p)).toHaveLength(1);
     // a day later it works again
-    await ageAsk(p, 1.01);
+    await users().updateOne({ _id: new ObjectId(p.id) }, { $set: { contactDay: istDay(new Date(Date.now() - DAY)) } });
     await ask(p).expect(200);
     expect(await got(boss, p)).toHaveLength(2);
     // no account, no ask
@@ -199,11 +203,12 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     expect((await send(boss, q, 'Hi, this is the admin')).status).toBe(201);
     // still exactly what a stranger's id answers
     expect(await refused(boss)).toEqual(await refused(stranger));
-    // the player answers in the Support thread: the day's one message, passed on to every admin
+    // the player answers in the Support thread: one of the day's messages, passed on to every admin
     const reply = await api().post('/api/friends/support/messages').set(bearer(q.token)).send({ text: 'Thanks!' });
     expect(reply.status).toBe(201);
     expect(reply.body.message).toMatchObject({ from: q.id, to: SUPPORT_ID, text: `${CONTACT_START.other}Thanks!` });
     for (const a of [boss, helper]) expect((await got(a, q)).map((d) => d.text)).toEqual([`${CONTACT_START.other}Thanks!`]);
+    await users().updateOne({ _id: new ObjectId(q.id) }, { $set: { contactCount: CONTACT_PER_DAY } });
     expect((await api().post('/api/friends/support/messages').set(bearer(q.token)).send({ text: 'One more' })).status).toBe(429);
     // the admin's list still says whether the player's message or their own is within SUPPORT_OPEN_DAYS
     await ageMessages(boss, q, SUPPORT_OPEN_DAYS + 0.1);
@@ -280,7 +285,7 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
     expect(c1).toMatchObject({ id: p1.id, username: p1.username, admin: false, unread: 1, open: true, last: { from: p1.id, text: PASSWORD_REQUEST_TEXT } });
     expect(c1.passwordRequestAt).not.toBeNull();
     expect(c2).toMatchObject({ id: p2.id, admin: false, unread: 0, open: true, passwordRequestAt: null, last: { from: a.id, text: 'Hello from the admin' } });
-    // the player's side: one Support chat and no admin in it; the day's message is used, so it isn't open
+    // the player's side: one Support chat and no admin in it; some of the day's messages are left, so it is open
     const theirs = await support(p1);
     expect(theirs).toEqual([
       {
@@ -292,7 +297,7 @@ describe.skipIf(!MONGO)('asking the admins for a password change, and support ch
         last: expect.objectContaining({ from: p1.id, to: SUPPORT_ID, text: PASSWORD_REQUEST_TEXT }),
         unread: 0,
         passwordRequestAt: c1.passwordRequestAt,
-        open: false,
+        open: true,
       },
     ]);
     // an old request no longer shows as one

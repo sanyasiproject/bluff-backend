@@ -9,10 +9,12 @@ import { parseGiftRequest } from '../../services/gifts.js';
 import type { SettingsChange } from '../../services/settings.js';
 import type { UserChanges } from '../../services/users.js';
 import { parseSettingsPatch } from '../../switches.js';
-import { ANALYTICS_DAYS, BLOCKED_NAME_WARNING, DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, GAME_PAGE_SIZE, type AdminResetCodeResponse, type AdminUser, type AdminUserChangeResponse, type AdminSettingsResponse, type AdminStats, type AdminUserDetail, type AnalyticsDays, type AppSettings, type AdminFriendsResponse, type GamePage } from '../../types.js';
+import { ANALYTICS_DAYS, BLOCKED_NAME_WARNING, DEFAULT_CARD_BACK, DEFAULT_TABLE_THEME, GAME_PAGE_SIZE, type AdminQueriesResponse, type AdminQueryThreadResponse, type AdminResetCodeResponse, type AdminUser, type AdminUserChangeResponse, type AdminSettingsResponse, type AdminStats, type AdminUserDetail, type AnalyticsDays, type AppSettings, type AdminFriendsResponse, type GamePage } from '../../types.js';
 import {
   asPayload,
+  parseBefore,
   parseCoinAmount,
+  parseDmText,
   parseFlag,
   parseGameFilter,
   parseName,
@@ -24,9 +26,9 @@ import {
   parseUsername,
 } from '../../validate.js';
 import { ApiError } from '../errors.js';
-import { ah, bearerToken, currentUser, requireAdmin, type rateLimit } from '../middleware.js';
+import { ah, bearerToken, currentUser, requireAdmin, userRateLimit, type rateLimit } from '../middleware.js';
 import type { NotifyFriends } from './friends.js';
-import type { DmCleared } from './messages.js';
+import { DM_PER_MINUTE, type DeliverDm, type DmCleared } from './messages.js';
 
 const actorOf = (res: Response): Actor => ({ userId: currentUser(res)._id, via: 'admin' });
 
@@ -58,6 +60,8 @@ export function adminRoutes(
   isOnline: (userId: string) => boolean = () => false,
   /** the accounts online now, so the users list can put them first */
   onlineIds: () => string[] = () => [],
+  /** an admin's answer from Queries goes live like any message (the player's copy says 'support') */
+  deliver: DeliverDm = () => {},
 ): Router {
   const r = Router();
   /** an admin user with the live parts: online now, and no last-seen time while online */
@@ -402,6 +406,43 @@ export function adminRoutes(
       const b = asPayload(req.body);
       const user = await store.users.adjustCoins(String(req.params.id), parseCoinAmount(b.amount), parseReason(b.reason), actorOf(res));
       res.json({ user });
+    }),
+  );
+
+  // Queries: the one inbox all admins share, a thread per player who wrote in (or got a notice), newest first
+  r.get(
+    '/queries',
+    ...admin,
+    ah(async (req, res) => {
+      const body: AdminQueriesResponse = await store.queries.list(parseBefore(req.query.before));
+      res.set('Cache-Control', 'no-store');
+      res.json(body);
+    }),
+  );
+
+  // one player's thread, oldest first: what they wrote once, every admin's answers by name, the game's notices
+  r.get(
+    '/queries/:userId',
+    ...admin,
+    ah(async (req, res) => {
+      const body: AdminQueryThreadResponse = await store.queries.thread(pathId(req.params.userId), parseBefore(req.query.before));
+      res.set('Cache-Control', 'no-store');
+      res.json(body);
+    }),
+  );
+
+  // any admin answers; the player hears it from 'support', and it shows in every admin's Queries
+  const replyLimit = userRateLimit(DM_PER_MINUTE, 60_000, "You're sending messages too fast. Wait a minute and try again");
+  r.post(
+    '/queries/:userId/reply',
+    ...admin,
+    replyLimit,
+    ah(async (req, res) => {
+      // blocked words are saved and sent as ***
+      const text = store.settings.switches.words.mask(parseDmText(asPayload(req.body).text));
+      const { message, live } = await store.queries.reply(currentUser(res), pathId(req.params.userId), text);
+      for (const l of live) deliver(l.body, l.to);
+      res.status(201).json({ message });
     }),
   );
 

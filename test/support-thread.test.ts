@@ -3,17 +3,18 @@ import { MongoClient, ObjectId } from 'mongodb';
 import { io as connect, type Socket } from 'socket.io-client';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { istDay } from '../src/days.js';
 import type { MessageDoc } from '../src/db/documents.js';
 import { createBluffServer } from '../src/server.js';
 import { SYSTEM_ID } from '../src/services/messages.js';
 import { createStore, type Store } from '../src/services/store.js';
-import { istTimeText } from '../src/services/users.js';
 import {
+  CONTACT_LIMIT_TEXT,
+  CONTACT_PER_DAY,
   CONTACT_START,
   CONTACT_TEXT,
   DM_MAX_LENGTH,
   DM_PAGE_SIZE,
-  PASSWORD_REQUEST_EVERY_H,
   PASSWORD_REQUEST_TEXT,
   SUPPORT_ID,
   SUPPORT_NAME,
@@ -77,8 +78,8 @@ describe.skipIf(!MONGO)('the one Support thread: a player writes to the admins a
     expect((await api().post('/api/friends/request').set(bearer(a.token)).send({ username: b.username })).body.result).toBe('sent');
     expect((await api().post(`/api/friends/${a.id}/accept`).set(bearer(b.token))).status).toBe(204);
   }
-  /** moves an account's last message to the admins back in time */
-  const ageAsk = (a: Account, days: number) => users().updateOne({ _id: new ObjectId(a.id) }, { $set: { passwordRequestAt: new Date(Date.now() - days * DAY) } });
+  /** sets how many of today's messages to the admins an account has left */
+  const leftToday = (a: Account, left: number) => users().updateOne({ _id: new ObjectId(a.id) }, { $set: { contactDay: istDay(), contactCount: CONTACT_PER_DAY - left } });
   /** an open app of this account, and every dm event it hears */
   async function phone(a: Account): Promise<{ heard: [string, unknown][] }> {
     const s = connect(url, { transports: ['websocket'], forceNew: true, auth: { token: a.token } });
@@ -126,30 +127,33 @@ describe.skipIf(!MONGO)('the one Support thread: a player writes to the admins a
     await c.close();
   });
 
-  it('one message to the admins per account every 24 hours, whatever it is about; the old ask and the reply box are the same message', async () => {
+  it('CONTACT_PER_DAY messages to the admins per account an IST day, whatever they are about; the old ask and the reply box count with them', async () => {
     const p = await account();
     const before = Date.now();
     const first = await contact(p, 'report', 'Someone is cheating in my room');
     expect(first.status).toBe(200);
     const body = first.body as ContactResponse;
     expect(body.ok).toBe(true);
-    expect(new Date(body.nextAt).getTime()).toBeGreaterThanOrEqual(before + PASSWORD_REQUEST_EVERY_H * 3_600_000);
+    // some are left today: the next one may go now
+    expect(new Date(body.nextAt).getTime()).toBeGreaterThanOrEqual(before);
+    expect(new Date(body.nextAt).getTime()).toBeLessThanOrEqual(Date.now());
+    expect(body.left).toBe(CONTACT_PER_DAY - 1);
     expect(body.message).toMatchObject({ from: p.id, to: SUPPORT_ID, text: `${CONTACT_START.report}Someone is cheating in my room`, read: false });
     // every admin got it once, with a clear start
     for (const a of [boss, helper]) expect((await got(a, p)).map((d) => d.text)).toEqual(['🚩 Report: Someone is cheating in my room']);
-    // too soon, for every kind and through every door
-    const at = (await users().findOne({ _id: new ObjectId(p.id) }))!.passwordRequestAt!;
-    const wait = { error: `You asked already. Try again after ${istTimeText(new Date(at.getTime() + PASSWORD_REQUEST_EVERY_H * 3_600_000))}` };
+    // the day's messages used up: refused for every kind and through every door
+    await leftToday(p, 0);
+    const wait = { error: CONTACT_LIMIT_TEXT };
     for (const res of [await contact(p, 'other', 'One more thing'), await contact(p, 'password'), await oldAsk(p), await send(p, SUPPORT_ID, 'And another')]) {
       expect([res.status, res.body]).toEqual([429, wait]);
     }
     expect(await got(boss, p)).toHaveLength(1);
-    // a day later the old ask works, and it is the day's message for the new route too
-    await ageAsk(p, 1.01);
+    // with one left the old ask works, and it counts for the new route too
+    await leftToday(p, 1);
     expect((await oldAsk(p)).body).toMatchObject({ ok: true });
     expect((await contact(p, 'other', 'One more thing')).status).toBe(429);
     // and the reply box of the Support thread
-    await ageAsk(p, 1.01);
+    await leftToday(p, 1);
     const reply = await send(p, SUPPORT_ID, 'From the reply box');
     expect(reply.status).toBe(201);
     expect(reply.body.message).toMatchObject({ from: p.id, to: SUPPORT_ID, text: '💬 Message: From the reply box' });
@@ -227,9 +231,9 @@ describe.skipIf(!MONGO)('the one Support thread: a player writes to the admins a
       admin: true,
       last: { ...fromHelper, from: SUPPORT_ID },
       unread: 2,
-      // not a password ask, and the day's message is used
+      // not a password ask; some of the day's messages are left
       passwordRequestAt: null,
-      open: false,
+      open: true,
     };
     expect(list).toEqual([chat]);
     const u = await unread(p);

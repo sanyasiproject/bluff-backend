@@ -138,7 +138,8 @@ describe.skipIf(!MONGO)("a stranger can't burn a reset code or the owner's daily
     const mine = await api().post('/api/me/password-request').set(bearer(p.token)).send();
     expect(mine.status).toBe(200);
     expect((await adminGot(p)).map((d) => d.text)).toEqual([PASSWORD_FORGOT_TEXT, PASSWORD_REQUEST_TEXT]);
-    expect((await api().post('/api/me/password-request').set(bearer(p.token)).send()).status).toBe(429);
+    // only the owner's own ask counted against the day's messages
+    expect((await userDoc(p))?.contactCount).toBe(1);
     // and the owner's message doesn't use up the logged-out one: a day after the last, it goes again
     await cols().users.updateOne({ _id: new ObjectId(p.id) }, { $set: { forgotAskAt: new Date(Date.now() - 1.01 * DAY) } });
     expect((await askOut(p.username)).body).toEqual({ ok: true });

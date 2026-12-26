@@ -2985,6 +2985,8 @@ export interface PublicUser {
   /** when this account last asked the admins for a password change (ISO), null if never; another ask waits PASSWORD_REQUEST_EVERY_H (missing from older servers) */
   /** since POST /api/me/contact: its last message to the admins of any kind; the next one may go PASSWORD_REQUEST_EVERY_H hours later */
   passwordRequestAt?: string | null;
+  /** messages to the admins this account may still send today, 0 to CONTACT_PER_DAY (missing from older servers) */
+  contactLeft?: number;
   /** chosen avatar ("face.bg"); null shows the first letter */
   avatar: string | null;
   /** chosen card back (CARD_BACKS id); null until picked (shown as the classic back) */
@@ -3141,7 +3143,7 @@ export interface PasswordRequestResponse {
 export const LOGIN_GUARD = { tries: 5, windowMin: 15, alertAt: 15 } as const;
 export const LOGIN_GUARD_TEXT = (minutes: number) => `Too many wrong tries for this account. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}`;
 export const LOGIN_ALERT_TEXT =
-  "⚠️ Someone tried to log in to your account many times today. If it wasn't you, ask the admins for a password reset code: Profile → Settings → Contact admin → Password help.";
+  "⚠️ Someone tried to log in to your account many times today. If it wasn't you, ask the admins for a reset code: Profile → Settings → Request password change.";
 
 /** POST /api/admin/users/:id/reset-code body: on makes a new code (any old one ends), off deletes it */
 export interface AdminResetCodeBody {
@@ -4096,6 +4098,72 @@ export interface ContactResponse {
   ok: true;
   nextAt: string;
   message: DirectMessage | null;
+  /** messages to the admins this account may still send today (CONTACT_PER_DAY; missing from older servers) */
+  left?: number;
+}
+
+/**
+ * since 2026-12-26 a player may write to the admins CONTACT_PER_DAY times an IST day, whatever it is about: POST /api/me/contact
+ * (a password request is kind 'password'), the old POST /api/me/password-request and a reply in their Support chat
+ * (POST /api/friends/support/messages) all count together. PublicUser.contactLeft says how many are left today; past the limit
+ * the answer is 429 CONTACT_LIMIT_TEXT. The logged-out "forgot password" ask keeps its own once in PASSWORD_REQUEST_EVERY_H hours.
+ *
+ * Everything players write lands in ONE inbox shared by all admins, Admin → Queries: one thread per player with the player's
+ * details, what they wrote (each message once), every admin's answers with that admin's name, and the game's own notices.
+ * Any admin answers from there; the player sees the answer from "Support", never the admin's name.
+ *   GET  /api/admin/queries?before=<ISO>            → AdminQueriesResponse (newest first, ADMIN_QUERIES_PAGE a page)
+ *   GET  /api/admin/queries/:userId?before=<ISO>    → AdminQueryThreadResponse (oldest first, DM_PAGE_SIZE a page)
+ *   POST /api/admin/queries/:userId/reply  AdminQueryReplyBody → { message: AdminQueryMessage }
+ * `waiting`: the last word in the thread is the player's, so somebody should answer. When a player writes or an admin answers,
+ * every admin's open apps get the socket event ADMIN_QUERIES_EVENT (no data: fetch again).
+ */
+export const CONTACT_PER_DAY = 5;
+export const CONTACT_LIMIT_TEXT = `You can write to the admins ${CONTACT_PER_DAY} times a day. Try again tomorrow`;
+export const ADMIN_QUERIES_PAGE = 30;
+export const ADMIN_QUERIES_EVENT = 'admin:queries';
+export interface AdminQueryUser {
+  id: string;
+  username: string;
+  displayName: string;
+  avatar: string | null;
+  level: number;
+  coins: number;
+  /** when the account was made (ISO) */
+  createdAt: string;
+  blocked: boolean;
+  /** an admin's reset code is on for this account right now */
+  resetCode: boolean;
+}
+export interface AdminQueryMessage {
+  id: string;
+  /** the player, an admin (adminName says who) or the game's own notice */
+  from: 'player' | 'admin' | 'game';
+  adminName: string | null;
+  text: string;
+  /** ISO */
+  at: string;
+}
+export interface AdminQuery {
+  user: AdminQueryUser;
+  last: AdminQueryMessage;
+  /** the player wrote last: nobody has answered yet */
+  waiting: boolean;
+  /** what the player's last message was about; null when it can't be told (a plain reply) */
+  kind: ContactKind | null;
+}
+export interface AdminQueriesResponse {
+  queries: AdminQuery[];
+  /** threads waiting for an answer, over all pages */
+  waiting: number;
+  more: boolean;
+}
+export interface AdminQueryThreadResponse {
+  user: AdminQueryUser;
+  messages: AdminQueryMessage[];
+  more: boolean;
+}
+export interface AdminQueryReplyBody {
+  text: string;
 }
 
 /** socket event `dm:read`, sent to both people: reader read everything the other sent them */

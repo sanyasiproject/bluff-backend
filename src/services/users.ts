@@ -14,6 +14,7 @@ import { rankBadgeOf, rankViewOf, seasonsPlayed } from './ranked.js';
 import { featuredCupsOf, parseFeaturedKeys } from '../cups/featured.js';
 import {
   cardBackOf,
+  CONTACT_PER_DAY,
   DAILY_GIFT_LIMIT,
   DELETE_TEXT,
   DELETED_NAME,
@@ -88,6 +89,10 @@ export function nextNameChangeOf(u: Pick<UserDoc, 'nameChangedAt' | 'role'>, now
   return at > now ? new Date(at).toISOString() : null;
 }
 
+/** messages to the admins an account may still send on this IST day */
+export const contactLeftOf = (u: Pick<UserDoc, 'contactDay' | 'contactCount'>, now = new Date()): number =>
+  u.contactDay === istDay(now) ? Math.max(0, CONTACT_PER_DAY - (u.contactCount ?? 0)) : CONTACT_PER_DAY;
+
 export function toPublicUser(u: WithId<UserDoc>): PublicUser {
   return {
     id: u._id.toHexString(),
@@ -109,6 +114,7 @@ export function toPublicUser(u: WithId<UserDoc>): PublicUser {
     // on until RESET_CODE.maxTries wrong codes in all (a single network is refused sooner, the code stays)
     resetCodeOn: !!u.resetCode && u.resetCode.until.getTime() > Date.now() && u.resetCode.tries < RESET_CODE.maxTries,
     passwordRequestAt: u.passwordRequestAt?.toISOString() ?? null,
+    contactLeft: contactLeftOf(u),
     loginStreak: loginStreakOf(u),
     spunToday: u.lastSpinDay === istDay(),
     friendSpins: u.friendSpin?.waiting ?? 0,
@@ -552,6 +558,7 @@ export class UserService {
         passwordHash: '', avatar: '', cardBack: '', tableTheme: '', habits: '', shop: '', giftsClaimed: '', cupPrizes: '', resetCode: '',
         tutorials: '', favGames: '', friendBan: '', friendBlocks: '', leagueHidden: '', nameChangedAt: '', passwordRequestAt: '', invite: '', friendSpin: '',
         contactKind: '', forgotAskAt: '', loginAlertDay: '',
+        contactDay: '', contactCount: '',
         gameFees: '', cupEntries: '',
       },
     });

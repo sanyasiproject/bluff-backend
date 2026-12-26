@@ -130,6 +130,9 @@ export interface UserDoc {
   /** since the one Support thread: its last message to the admins of any kind (POST /api/me/contact), and what that was about */
   passwordRequestAt?: Date;
   contactKind?: ContactKind;
+  /** the IST day contactCount counts, and the messages sent to the admins on it (at most CONTACT_PER_DAY) */
+  contactDay?: string;
+  contactCount?: number;
   /** the last logged-out "forgot password" ask for this username: its own once-a-day mark, since anyone can send it */
   forgotAskAt?: Date;
   /** the IST day the "many login tries" notice last went to this account (once a day) */

@@ -71,6 +71,9 @@ export class MessageService {
     private readonly friends: FriendService,
   ) {}
 
+  /** the admins' shared inbox (Admin → Queries) changed: a player wrote or an admin answered; set by the server */
+  onQueries: () => void = () => {};
+
   /** saves a message from me to a friend or in a support chat (an admin any time, the player while it's open); text is already checked */
   // since the one Support thread: a player never writes to an admin's id (POST /api/me/contact passes it on), and `live` says who hears what
   async send(me: string, friendId: string, text: string): Promise<{ message: DirectMessage; live: Live<DirectMessage>[] }> {
@@ -90,6 +93,7 @@ export class MessageService {
     const doc: MessageDoc = { _id: new ObjectId(), pair: pairOf(me, friendId), from: new ObjectId(me), to: to._id, text, at: new Date(), read: false, ...(sup && { sup }) };
     await this.cols.messages.insertOne(doc);
     await this.prune(doc.pair);
+    if (sup) this.onQueries();
     const message = messageView(doc);
     // the player's apps get it from 'support', never from this admin's id
     return { message, live: [{ to: me, body: message }, { to: friendId, body: sup ? supportView(sup, doc) : message }] };
@@ -275,6 +279,7 @@ export class MessageService {
     }));
     await this.cols.messages.insertMany(docs);
     for (const d of docs) await this.prune(d.pair);
+    if (player) this.onQueries();
     const live: Live<DirectMessage>[] = docs.map((d) => ({ to: d.to.toHexString(), body: messageView(d) }));
     // the sender's own apps: a player hears it once, an admin once per chat as before
     if (mine) live.push({ to: me, body: mine });

@@ -12,7 +12,7 @@ import { DEFAULT_ROOM_LIMITS, RoomManager, type RoomLimits } from './rooms.js';
 import { friendSpinNotice } from './services/invites.js';
 import type { Store } from './services/store.js';
 import type { PlayerLook } from './models.js';
-import { SETTINGS_EVENT, type AppSettings } from './types.js';
+import { ADMIN_QUERIES_EVENT, SETTINGS_EVENT, type AppSettings } from './types.js';
 import { Switches } from './switches.js';
 import { giftLeftOf } from './services/users.js';
 import { MAX_CONNECTIONS_PER_IP, registerHandlers, type OnlineAlertTimes } from './socket.js';
@@ -282,6 +282,12 @@ export function createBluffServer(deps: ServerDeps = {}) {
       if (open.length > 0 || !store.push.ready || !store.settings.pushInvites) return;
       void store.push.sendNotice(userId, friendSpinNotice(event), 86_400).catch((err: Error) => console.error('[invites] push:', err.message));
     };
+    // a player wrote to the admins or an admin answered: every admin with the app open reads Queries again (roles read now, never kept)
+    store.messages.onQueries = () =>
+      void store.queries
+        .adminsAmong(presence.ids())
+        .then((admins) => admins.forEach((a) => presence.socketsOf(a).forEach((id) => io.to(id).emit(ADMIN_QUERIES_EVENT))))
+        .catch((err: Error) => console.error('[queries] could not tell the admins:', err.message));
     const runner = new CupRunner({
       io,
       rooms,

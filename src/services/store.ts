@@ -18,6 +18,7 @@ import { RivalService } from './rivals.js';
 import { SeasonPassService } from './seasonPass.js';
 import { PresetService } from './presets.js';
 import { PushService, type PushOptions } from './push.js';
+import { QueryService } from './queries.js';
 import { SettingsService } from './settings.js';
 import { ShopService } from './shop.js';
 import { StakeEscrow } from './escrow.js';
@@ -45,6 +46,8 @@ export interface Store {
   messages: MessageService;
   /** a player's one Support thread in place of a chat per admin, and the game's own notices */
   support: SupportService;
+  /** Admin → Queries: the one inbox all admins share (services/queries.ts) */
+  queries: QueryService;
   settings: SettingsService;
   shop: ShopService;
   /** staked games' stakes held from the start until the game is saved */
@@ -130,6 +133,7 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
     friends,
     messages,
     support,
+    queries: new QueryService(cols, messages),
     settings,
     shop: new ShopService(cols),
     escrow: new StakeEscrow(cols),
