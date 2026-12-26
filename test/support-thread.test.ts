@@ -359,10 +359,11 @@ describe.skipIf(!MONGO)('the one Support thread: a player writes to the admins a
     // an admin's account can get one too: their 'support' chat has only notices, and can't be written to
     const a = await admin();
     const an = await store.support.notice(new ObjectId(a.id), 'A notice for an admin');
-    expect(await chats(a)).toEqual([{ id: SUPPORT_ID, username: SUPPORT_ID, displayName: SUPPORT_NAME, avatar: null, admin: true, last: an.body, unread: 1, passwordRequestAt: null, open: false }]);
+    expect(await chats(a)).toEqual([{ id: SUPPORT_ID, username: SUPPORT_ID, displayName: SUPPORT_NAME, avatar: null, admin: true, last: an.body, unread: 1, passwordRequestAt: null, open: true }]);
     expect(await unread(a)).toEqual({ total: 1, byFriend: {}, bySupport: { [SUPPORT_ID]: 1 } });
     expect((await thread(a)).messages).toEqual([an.body]);
-    expect((await send(a, SUPPORT_ID, 'hello there')).body).toEqual({ error: 'You can only message friends' });
+    // since 2026-12-26 an admin may write to the other admins like any player
+    expect((await send(a, SUPPORT_ID, 'hello there')).status).toBe(201);
     await users().updateOne({ _id: new ObjectId(a.id) }, { $set: { blocked: true } });
   });
 

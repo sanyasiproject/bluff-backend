@@ -104,7 +104,7 @@ export class SupportService {
         unread,
         passwordRequestAt: passwordAskOf(user, now),
         // now: while some of the day's CONTACT_PER_DAY messages are left
-        open: user.role !== 'admin' && contactLeftOf(user, now) > 0,
+        open: contactLeftOf(user, now) > 0,
       },
     ];
   }

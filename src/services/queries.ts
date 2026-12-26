@@ -70,6 +70,9 @@ const kindOf = (text: string | undefined): ContactKind | null => {
  * Admin → Queries: the ONE inbox all admins share, read from what is stored already. A thread is every message with `sup` = the
  * player's id: what they wrote (a copy per admin, shown once), any admin's answers and the game's own notices
  */
+/** an admin opened their own message in Queries */
+export const QUERY_OWN_TEXT = 'This is your own message. Another admin can answer it';
+
 export class QueryService {
   constructor(
     private readonly cols: Collections,
@@ -151,7 +154,7 @@ export class QueryService {
    * A blocked player can be answered, a deleted account or the admin's own id can't; `live`: the player's apps hear it from 'support'
    */
   async reply(admin: Pick<WithId<UserDoc>, '_id' | 'displayName'>, player: ObjectId, text: string, now = new Date()): Promise<{ message: AdminQueryMessage; live: Live<DirectMessage>[] }> {
-    if (admin._id.equals(player)) throw new ApiError(400, "That's you!");
+    if (admin._id.equals(player)) throw new ApiError(400, QUERY_OWN_TEXT);
     await this.asker(player);
     const [me, them] = [admin._id.toHexString(), player.toHexString()];
     const doc: MessageDoc = { _id: new ObjectId(), pair: pairOf(me, them), from: admin._id, to: player, sup: player, text, at: now, read: false };

@@ -73,7 +73,6 @@ export function messageRoutes(store: Store, deliver: DeliverDm, onRead: DmRead, 
       // the reply box of the Support thread: the player's one message to the admins for now (POST /api/me/contact, kind 'other')
       // now one of the day's CONTACT_PER_DAY
       if (req.params.id === SUPPORT_ID) {
-        if (currentUser(res).role === 'admin') throw new ApiError(403, 'You can only message friends');
         const sent = await store.support.contact(currentUser(res)._id, 'other', parseContactText(text));
         for (const l of sent.live) deliver(l.body, l.to);
         res.status(201).json({ message: sent.message });

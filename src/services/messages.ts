@@ -267,20 +267,23 @@ export class MessageService {
   async sendPasswordRequest(from: ObjectId, text: string, now = new Date()): Promise<{ mine: DirectMessage | null; live: Live<DirectMessage>[] }> {
     const me = from.toHexString();
     const sender = await this.cols.users.findOne({ _id: from }, { projection: { role: 1 } });
-    const player = sender?.role !== 'admin';
+    // since 2026-12-26 an admin who writes is treated like any player: it goes to the other admins and into Queries
+    const player = true;
     const fan = new ObjectId();
     const mine: DirectMessage | null = player ? { id: fan.toHexString(), from: me, to: SUPPORT_ID, text, at: now.toISOString(), read: false } : null;
     const admins = await this.cols.users
       .find({ role: 'admin', blocked: { $ne: true }, deletedAt: { $exists: false }, _id: { $ne: from } }, { projection: { _id: 1 } })
       .toArray();
-    if (admins.length === 0) return { mine, live: [] };
-    const docs: MessageDoc[] = admins.map((a) => ({
+    // the only admin there is: one copy kept with the game itself, so the message still shows in Queries
+    const to = admins.length === 0 && sender?.role === 'admin' ? [{ _id: SYSTEM_ID }] : admins;
+    if (to.length === 0) return { mine, live: [] };
+    const docs: MessageDoc[] = to.map((a) => ({
       _id: new ObjectId(), pair: pairOf(me, a._id.toHexString()), from, to: a._id, text, at: now, read: false, fan, ...(player && { sup: from }),
     }));
     await this.cols.messages.insertMany(docs);
     for (const d of docs) await this.prune(d.pair);
     if (player) this.onQueries();
-    const live: Live<DirectMessage>[] = docs.map((d) => ({ to: d.to.toHexString(), body: messageView(d) }));
+    const live: Live<DirectMessage>[] = docs.filter((d) => !d.to.equals(SYSTEM_ID)).map((d) => ({ to: d.to.toHexString(), body: messageView(d) }));
     // the sender's own apps: a player hears it once, an admin once per chat as before
     if (mine) live.push({ to: me, body: mine });
     else for (const d of docs) live.push({ to: me, body: messageView(d) });

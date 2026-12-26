@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { istDay, nextIstDay } from '../src/days.js';
 import type { MessageDoc } from '../src/db/documents.js';
 import { createBluffServer } from '../src/server.js';
+import { QUERY_OWN_TEXT } from '../src/services/queries.js';
 import { createStore, type Store } from '../src/services/store.js';
 import {
   ADMIN_QUERIES_EVENT,
@@ -356,7 +357,7 @@ describe.skipIf(!MONGO)('five messages a day to the admins, and Admin → Querie
     // what an answer needs
     expect((await reply(boss, p, '   ')).body).toEqual({ error: 'Type a message first' });
     expect((await reply(boss, p, 7)).status).toBe(400);
-    expect((await reply(boss, boss, 'To myself')).body).toEqual({ error: "That's you!" });
+    expect((await reply(boss, boss, 'To myself')).body).toEqual({ error: QUERY_OWN_TEXT });
     expect((await reply(boss, new ObjectId().toHexString(), 'To nobody')).status).toBe(404);
     expect([(await reply(boss, 'not-an-id')).status, (await threadRaw(boss, 'not-an-id')).status, (await threadRaw(boss, new ObjectId().toHexString())).status]).toEqual([404, 404, 404]);
     expect((await listRaw(boss, 'not-a-time')).status).toBe(400);
@@ -465,13 +466,15 @@ describe.skipIf(!MONGO)('five messages a day to the admins, and Admin → Querie
     await pause();
     expect(rings(formerApp)).toHaveLength(steps.length);
     expect([rings(mine), rings(theirs)]).toEqual([[], []]);
-    // an admin writing to the other admins is not a player's thread
+    // an admin may write to the other admins too: it is a thread in Queries like a player's, and the admins hear it
     await contact(helper, 'other', 'Between admins').expect(200);
+    await until(() => rings(bossApp).length === steps.length + 2);
+    expect((await entryOf(boss, helper))).toMatchObject({ waiting: true, kind: 'other', last: { from: 'player', text: `${CONTACT_START.other}Between admins` } });
     // a refused message tells nobody
     await users().updateOne({ _id: new ObjectId(p.id) }, { $set: { contactDay: istDay(), contactCount: CONTACT_PER_DAY } });
     await contact(p, 'other', 'One too many').expect(429);
     await pause();
-    expect(rings(bossApp)).toHaveLength(steps.length + 1);
+    expect(rings(bossApp)).toHaveLength(steps.length + 2);
     expectNoAdmin([mine.heard, theirs.heard], [boss, helper, former]);
   });
 
