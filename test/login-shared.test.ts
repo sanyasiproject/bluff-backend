@@ -28,7 +28,8 @@ describe.skipIf(!MONGO)('one login check for requests that arrive together (Mong
   }
   /** how often the sessions collection was asked while f ran */
   async function checks(f: () => Promise<unknown>): Promise<number> {
-    const spy = vi.spyOn(store.users['cols'].sessions, 'findOne');
+    // the login check is one aggregate on the sessions (with the account joined on)
+    const spy = vi.spyOn(store.users['cols'].sessions, 'aggregate');
     try {
       await f();
       return spy.mock.calls.length;

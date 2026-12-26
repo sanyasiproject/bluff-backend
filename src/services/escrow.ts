@@ -1,6 +1,7 @@
 import { ObjectId } from 'mongodb';
 import type { Collections } from '../db/documents.js';
 import type { StakeHold } from '../models.js';
+import type { AccountChange } from './accountChange.js';
 import { coinLedger } from './coinLedger.js';
 
 /** a held stake whose game isn't live goes back after this long */
@@ -57,6 +58,29 @@ export class StakeEscrow {
   async take(userId: ObjectId, game: string): Promise<number> {
     const before = await this.cols.users.findOneAndUpdate({ _id: userId, 'held.game': game }, { $unset: { held: '' } }, { returnDocument: 'before', projection: { held: 1 } });
     return before?.held?.amount ?? 0;
+  }
+
+  /** refund as a part of the account's one write when its game is saved: guarded on the hold as it was read; returns the coins it gives back */
+  refundInto(change: AccountChange, game: string): number {
+    const amount = this.heldInto(change, game);
+    if (amount === 0) return 0;
+    change.inc('coins', amount);
+    change.onSaved(() => coinLedger.add('stake', amount));
+    return amount;
+  }
+
+  /** take as a part of the account's one write when its game is saved: guarded on the hold as it was read; returns the coins it pays in */
+  takeInto(change: AccountChange, game: string): number {
+    return this.heldInto(change, game);
+  }
+
+  /** the hold for this game leaves the account in its one write, only while it is still the one that was read; 0 if it was already given back or settled */
+  private heldInto(change: AccountChange, game: string): number {
+    const held = change.user.held;
+    if (!held || held.game !== game) return 0;
+    change.need({ 'held.game': game, 'held.amount': held.amount });
+    change.unset('held');
+    return held.amount;
   }
 
   /** held stakes older than HELD_ORPHAN_MS whose game isn't live here go back (at boot); returns how many */

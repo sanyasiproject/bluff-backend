@@ -1,6 +1,6 @@
-import { ObjectId, type AnyBulkWriteOperation } from 'mongodb';
+import { ObjectId } from 'mongodb';
 import { istDay } from '../days.js';
-import type { CatchDoc, Collections, GameDoc, GamePlayerDoc, UserDoc } from '../db/documents.js';
+import type { CatchDoc, Collections, GameDoc, GamePlayerDoc } from '../db/documents.js';
 import { maybeModule } from '../games/registry.js';
 import { HABIT_KEYS, habitsPipeline } from '../habits.js';
 import type { GameRecord, PlayerStats } from '../models.js';
@@ -26,14 +26,15 @@ import {
 } from '../types.js';
 import type { InviteService } from './invites.js';
 import type { LeagueService } from './league.js';
-import type { MissionCounts, MissionDone, MissionService } from './missions.js';
+import { missionsWaitFor, type MissionCounts, type MissionDone, type MissionService } from './missions.js';
 import { rankedSeats, type RankedService } from './ranked.js';
 import type { RivalService } from './rivals.js';
 import type { SeasonPassService } from './seasonPass.js';
+import { ACCOUNT_FIELDS, AccountChange, type LoadedAccount } from './accountChange.js';
 import { coinLedger } from './coinLedger.js';
 import { StakeEscrow } from './escrow.js';
 import { GameFees } from './gameFees.js';
-import { RescueService } from './rescue.js';
+import { RescueService, rescuesLeftOf } from './rescue.js';
 import { boostOf } from './shop.js';
 import { statsOf } from './users.js';
 
@@ -45,6 +46,32 @@ const gameFilter = (game: GameKind | null) => (game === null ? {} : game === 'bl
 
 /** a friendship's key: both user ids sorted and joined, as in services/friends.ts */
 const pairKey = (a: string, b: string) => [a, b].sort().join('_');
+
+/** a seat of the game being saved */
+type Seat = GamePlayerDoc & { memberId: string };
+
+/** a staked game's stakes while its accounts are written one after another */
+interface Stakes {
+  /** the stake moves: the game finished and somebody pays in */
+  on: boolean;
+  /** a stake was held for this account at the start */
+  heldFor: (id: string) => boolean;
+  /** this seat's held stake is paid in; any other held stake goes back */
+  takes: (p: Seat | undefined) => boolean;
+  winners: Seat[];
+  /** what the saved game shows: bots' seats and every stake paid in */
+  pot: number;
+  /** paid in for sure before any winner is written: bots' seats, stakes with no hold, and the held stakes of everyone who didn't win */
+  sure: number;
+  /** each winner's own held stake as first read: every winner's part is worked out from these */
+  own: Map<string, number>;
+}
+
+/** an account's write that lost to another one is worked out and tried again, up to this many tries with every piece and as many without missions and rank */
+const MAX_TRIES = 5;
+
+/** the mission counters that need to know who is friends with whom */
+const FRIEND_COUNTERS = ['friendGames', 'friendWins'] as const;
 
 /** one game's numbers in the shape of lifetime stats */
 const asLifetime = (p: GamePlayerDoc, crazy7 = false): LifetimeStats => ({
@@ -138,7 +165,7 @@ export class GameRecorder {
     // who this game moves rank points for: a game somebody stopped too (they come last)
     const rated = durationSec >= MIN_REWARD_GAME_SEC ? rankedSeats(record) : [];
     const nameOf = new Map(record.players.map((p) => [p.memberId, p.name]));
-    const players: (GamePlayerDoc & { memberId: string })[] = record.players.map((p) => ({
+    const players: Seat[] = record.players.map((p) => ({
       memberId: p.memberId,
       userId: p.userId ? new ObjectId(p.userId) : null,
       name: p.name,
@@ -155,27 +182,137 @@ export class GameRecorder {
       // partners of one shared seat (rivals skip them)
       ...(p.side !== undefined && { side: p.side }),
     }));
+    const now = new Date();
+    const today = istDay(now);
+    const game = record.config.game ?? 'bluff';
+    const seatOf = new Map(players.flatMap((p) => (p.userId ? [[p.userId.toHexString(), p] as const] : [])));
+
+    // every account the game touches is read ONCE, here: each one's pieces all decide from that and go out as one write
+    const accounts = await this.accountsOf([...seatOf.keys(), ...Object.keys(record.held ?? {}), ...Object.keys(record.fees ?? {})]);
+    const userOf = (p: GamePlayerDoc) => (p.userId ? accounts.get(p.userId.toHexString()) : undefined);
 
     // shop boosts running for each account, read once when the game ends; they only touch games that count
-    const boosts = counts ? await this.boostsOf(players) : new Map<string, { xp: number; coins: number }>();
+    const boosts = new Map<string, { xp: number; coins: number }>();
+    for (const p of counts ? players : []) {
+      const u = p.kicked ? undefined : userOf(p);
+      if (u) boosts.set(u._id.toHexString(), { xp: boostOf(u, 'xp', now), coins: boostOf(u, 'coins', now) });
+    }
     const boostOfP = (p: GamePlayerDoc) => (p.userId ? boosts.get(p.userId.toHexString()) : undefined) ?? { xp: 1, coins: 1 };
     const boostCoins = new Map<string, number>();
     const addBoostCoins = (memberId: string, n: number) => n > 0 && boostCoins.set(memberId, (boostCoins.get(memberId) ?? 0) + n);
 
     // coins only move when the game really finished; a stopped game costs nobody anything
-    const pot = finished ? await this.settleStake(players, record.config.stake, record) : 0;
-    // except a staked game a player ended before anyone won: every player's held stake is lost
-    if (!finished && record.stakesLost) await this.loseHeld(players, record);
-    // stakes still held (a stopped game, removed players) go back
-    await this.releaseHeld(record);
-    // what the game itself cost: spent, or back
-    const fees = await this.settleFees(players, record);
-    if (finished) await this.settleBets(players, record.bets);
-    if (counts) await this.payDailyGameRewards(players, (p) => boostOfP(p).coins, addBoostCoins);
+    const stakes = await this.stakesOf(players, record, accounts);
+
+    const feeLines = new Map<string, Pick<CoinResult, 'fee' | 'feeBack'>>();
+    /** the coins a game moves before its bets: stakes paid in or given back, the winners' parts, what the game itself cost */
+    const early = async (change: AccountChange) => {
+      const p = seatOf.get(change.user._id.toHexString());
+      this.settleStake(change, p, stakes, record.gameId);
+      // what the game itself cost: spent, or back
+      await this.settleFee(change, p, record, feeLines);
+    };
+
+    // a secret mission card done pays bonus XP, only in a game that counts for a logged-in player who wasn't removed
+    const secretDone = new Set(record.players.filter((p) => p.secret?.done).map((p) => p.memberId));
+    const secretXpOf = (p: Seat) => (counts && p.userId && !p.kicked && secretDone.has(p.memberId) ? SECRET_XP : 0);
+    // a shop XP boost adds to this game's own XP (not missions or secret cards), in a game that counts
+    const boostXpOf = (p: Seat) => (counts && p.userId && !p.kicked ? Math.round(xpOf(asLifetime(p)) * (boostOfP(p).xp - 1)) : 0);
     // a game few people play gives coins to everyone who played it to the end, win or lose
     const stayed = new Set(record.players.filter((p) => !p.kicked && !p.left).map((p) => p.memberId));
-    const given = counts && record.give ? await this.payGive(players.filter((p) => p.userId && stayed.has(p.memberId)), record.give) : new Set<string>();
-    for (const p of players) if (given.has(p.memberId)) p.give = record.give;
+    const people = players.filter((p) => p.userId && !p.kicked);
+    const ratedIds = new Set(rated.map((s) => s.memberId));
+    // everyone's skill going into the game
+    const skills = this.ranked.ratingsBefore(rated, (id) => accounts.get(id)?.ranked);
+    // friendships are only read when somebody's missions ask for them; a failed lookup only loses this game's friends missions
+    let pairs: Promise<Set<string>> | null = null;
+    const friends = () =>
+      (pairs ??= this.friendPairs(people.map((p) => p.userId!.toHexString())).catch((err: Error) => {
+        console.error('[missions] could not read friends:', err.message);
+        return new Set<string>();
+      }));
+    const missionsDone = new Map<string, MissionDone[]>();
+    const ranks = new Map<string, NonNullable<CoinResult['rank']>>();
+    const passXp = new Map<string, number>();
+
+    /** everything else the game changes on an account: the daily ladder, coins for playing, stats, streak, habits, missions, league, rank and pass */
+    const late = async (change: AccountChange) => {
+      const p = seatOf.get(change.user._id.toHexString());
+      if (!p) return;
+      if (counts && !p.kicked) this.payDailyGameRewards(change, p, today, boostOfP(p).coins, addBoostCoins);
+      if (counts && record.give && stayed.has(p.memberId)) this.payGive(change, p, record.give);
+      if (finished && !p.kicked) {
+        this.addLifetimeStats(change, p, game, secretXpOf(p) + boostXpOf(p));
+        this.updateWinStreak(change, p);
+      }
+      // how each person really plays, for the bots; a stopped game's plays count too
+      if (game === 'bluff') this.addHabits(change, p);
+      if (counts && !p.kicked) {
+        let done: MissionDone[] = [];
+        // missions move only with games that count, like the daily ladder; finished ones are paid as they're saved
+        if (!change.lean) {
+          try {
+            const boost = boostOfP(p).coins;
+            const finishedNow = await this.countMissions(change, p, { config: record.config, counted: people, rated: ratedIds, secretDone, friends, now }, boost);
+            done = finishedNow;
+            change.onSaved(() => {
+              missionsDone.set(p.memberId, finishedNow);
+              // the boost's share of the coins paid
+              addBoostCoins(p.memberId, finishedNow.reduce((sum, d) => sum + d.coins - (missionOf(d.id)?.coins ?? d.coins), 0));
+            });
+          } catch (err) {
+            // a missions hiccup never costs the game's other results
+            console.error('[missions] could not count a game:', (err as Error).message);
+          }
+        }
+        // the weekly friends league counts games of 2+ logged-in people that count; never coins
+        if (people.length >= 2) {
+          const bluff = game === 'bluff';
+          try {
+            this.league.countInto(change, { won: p.won, goodCalls: bluff ? p.stats.goodCalls : 0, cleanBluffs: bluff ? Math.max(0, p.stats.bluffs - p.stats.caught) : 0 }, now);
+          } catch (err) {
+            console.error('[league] could not count a game:', (err as Error).message);
+          }
+        }
+        // season pass XP: games that count, wins and missions finished, for logged-in people who weren't removed
+        if (this.pass) {
+          // a bought hard mission doesn't move the pass: coins can't buy its rewards
+          const xp = PASS_XP.game + (p.won ? PASS_XP.win : 0) + PASS_XP.mission * done.filter((d) => !HARD_MISSIONS.some((h) => h.id === d.id)).length;
+          try {
+            this.pass.addXpInto(change, xp, now);
+            change.onSaved(() => passXp.set(p.memberId, xp));
+          } catch (err) {
+            // a pass hiccup never costs the game's other results
+            console.error('[pass] could not add XP:', (err as Error).message);
+          }
+        }
+      }
+      // every game is ranked: each person's rank points move by where they finished
+      const seat = change.lean ? undefined : rated.find((s) => s.memberId === p.memberId);
+      if (!seat) return;
+      try {
+        const rank = this.ranked.rateInto(change, seat, rated, skills, now);
+        if (rank) change.onSaved(() => ranks.set(p.memberId, rank));
+      } catch (err) {
+        console.error('[ranked] could not rate a game:', (err as Error).message);
+      }
+    };
+
+    // whoever didn't win is written first: a winner's part needs every stake that was paid in
+    const order = [...accounts.keys()].sort((a, b) => Number(stakes.winners.includes(seatOf.get(a)!)) - Number(stakes.winners.includes(seatOf.get(b)!)));
+    if (finished && this.betsMove(players, record.bets)) {
+      // a bet is paid from what its loser holds once the stake and the price have moved, and before the game's rewards: those coins go out first
+      for (const id of order) await this.write(accounts, id, early);
+      await this.settleBets(players, record.bets, accounts);
+      for (const id of order) await this.write(accounts, id, late);
+    } else {
+      for (const id of order) {
+        await this.write(accounts, id, async (change) => {
+          await early(change);
+          await late(change);
+        });
+      }
+    }
 
     const doc: GameDoc = {
       _id: gameOid ?? new ObjectId(),
@@ -186,7 +323,7 @@ export class GameRecorder {
       endedAt: record.endedAt,
       durationSec,
       stake: record.config.stake,
-      pot,
+      pot: stakes.pot,
       players: players.map(({ memberId: _memberId, ...p }) => ({ ...p, stats: savedStats(p.stats) })),
       // who caught whom lying, between logged-in players who weren't removed (for the rivals records)
       catches: finished ? this.catchesOf(players, record.catches) : [],
@@ -207,71 +344,25 @@ export class GameRecorder {
     else await this.cols.games.insertOne(doc);
     if (counts) await this.rivals?.count(doc).catch((err: Error) => console.error('[rivals] could not count a game:', err.message));
 
-    // a secret mission card done pays bonus XP, only in a game that counts for a logged-in player who wasn't removed
-    const secretDone = new Set(record.players.filter((p) => p.secret?.done).map((p) => p.memberId));
-    const secretXpOf = (p: GamePlayerDoc & { memberId: string }) => (counts && p.userId && !p.kicked && secretDone.has(p.memberId) ? SECRET_XP : 0);
-    // a shop XP boost adds to this game's own XP (not missions or secret cards), in a game that counts
-    const boostXpOf = (p: GamePlayerDoc & { memberId: string }) =>
-      counts && p.userId && !p.kicked ? Math.round(xpOf(asLifetime(p)) * (boostOfP(p).xp - 1)) : 0;
-
-    if (finished) await this.addLifetimeStats(players, record.config.game ?? 'bluff', (p) => secretXpOf(p) + boostXpOf(p));
-    if (finished) await this.updateWinStreaks(players);
-    // how each person really plays, for the bots; a stopped game's plays count too
-    if ((record.config.game ?? 'bluff') === 'bluff') await this.addHabits(players);
-    // missions move only with games that count, like the daily ladder; finished ones are paid as they're saved
-    const missionsDone = counts
-      ? await this.countMissions(players, record.config, new Set(rated.map((s) => s.memberId)), secretDone, (p) => boostOfP(p).coins, addBoostCoins)
-      : new Map<string, MissionDone[]>();
-    // the weekly friends league counts games of 2+ logged-in people that count; never coins
-    const people = players.filter((p) => p.userId && !p.kicked);
-    if (counts && people.length >= 2) {
-      const bluff = (record.config.game ?? 'bluff') === 'bluff';
-      await this.league
-        .count(people.map((p) => ({ userId: p.userId!, won: p.won, goodCalls: bluff ? p.stats.goodCalls : 0, cleanBluffs: bluff ? Math.max(0, p.stats.bluffs - p.stats.caught) : 0 })))
-        .catch((err: Error) => console.error('[league] could not count a game:', err.message));
-    }
     // new players who came through a friend's link: their sure coins, and the friend spin for who brought them
     const welcomes =
       counts && people.length >= 2 && this.invites
-        ? await this.invites.count(people.map((p) => p.userId!)).catch((err: Error) => {
+        ? await this.invites.count(people.map((p) => p.userId!), now, people.flatMap((p) => userOf(p) ?? [])).catch((err: Error) => {
             console.error('[invites] could not count a game:', err.message);
             return new Map<string, NonNullable<CoinResult['welcome']>>();
           })
         : new Map<string, NonNullable<CoinResult['welcome']>>();
-    // every game is ranked: each person's rank points move by where they finished
-    const ranks = await this.ranked.rate(rated).catch((err: Error) => {
-      console.error('[ranked] could not rate a game:', err.message);
-      return new Map<string, NonNullable<CoinResult['rank']>>();
-    });
-
-    // season pass XP: games that count, wins and missions finished, for logged-in people who weren't removed
-    const passXp = new Map<string, number>();
-    if (counts && this.pass) {
-      for (const p of people) {
-        // a bought hard mission doesn't move the pass: coins can't buy its rewards
-        const done = (missionsDone.get(p.memberId) ?? []).filter((d) => !HARD_MISSIONS.some((h) => h.id === d.id)).length;
-        const xp = PASS_XP.game + (p.won ? PASS_XP.win : 0) + PASS_XP.mission * done;
-        try {
-          await this.pass.addXp(p.userId!, xp);
-          passXp.set(p.memberId, xp);
-        } catch (err) {
-          // a pass hiccup never costs the game's other results
-          console.error('[pass] could not add XP:', (err as Error).message);
-        }
-      }
+    for (const [id, w] of welcomes) {
+      const u = accounts.get(id);
+      if (u) u.coins += w.coins;
     }
 
-    const today = istDay();
-    const accounts = await this.cols.users
-      .find(
-        { _id: { $in: players.flatMap((p) => (p.userId ? [p.userId] : [])) } },
-        { projection: { coins: 1, stats: 1, gamesToday: 1, gamesTodayDay: 1, winStreak: 1 } },
-      )
-      .toArray();
-    const byId = new Map(accounts.map((u) => [u._id.toHexString(), u]));
     // whoever this game left low gets rescue coins, before anyone sees the result
     const rescued = new Map<string, RescuePaid>();
-    for (const u of accounts.filter((a) => a.coins < RESCUE.below)) {
+    for (const p of players) {
+      const u = userOf(p);
+      // not asked for when the account as saved can't be due: a stake still held, a closed account, or today's are used up
+      if (!u || u.coins >= RESCUE.below || u.held || u.deletedAt || u.blocked === true || rescuesLeftOf(u, today) === 0) continue;
       const r = await this.rescue.pay(u._id, today).catch((err: Error) => {
         console.error('[rescue] could not pay:', err.message);
         return null;
@@ -281,7 +372,7 @@ export class GameRecorder {
       rescued.set(u._id.toHexString(), r.paid);
     }
     return players.map((p) => {
-      const u = p.userId ? byId.get(p.userId.toHexString()) : undefined;
+      const u = userOf(p);
       return {
         playerId: p.memberId,
         change: p.coinChange,
@@ -303,103 +394,182 @@ export class GameRecorder {
         passXp: u ? (passXp.get(p.memberId) ?? 0) : 0,
         ...(u && welcomes.has(u._id.toHexString()) && { welcome: welcomes.get(u._id.toHexString()) }),
         ...(u && rescued.has(u._id.toHexString()) && { rescue: rescued.get(u._id.toHexString()) }),
-        ...fees.get(p.memberId),
+        ...feeLines.get(p.memberId),
         ...(p.give && { give: p.give }),
       };
     });
   }
 
-  /** every logged-in, non-kicked player pays the stake (held at the start, or taken now); the winner gets the whole pot.
+  /** the accounts by id, read in ONE query with everything a game's end decides from */
+  private async accountsOf(ids: string[]): Promise<Map<string, LoadedAccount>> {
+    const oids = [...new Set(ids)].filter((id) => /^[0-9a-f]{24}$/i.test(id)).map((id) => new ObjectId(id));
+    if (oids.length === 0) return new Map();
+    const users = await this.cols.users.find({ _id: { $in: oids } }, { projection: ACCOUNT_FIELDS }).toArray();
+    return new Map(users.map((u) => [u._id.toHexString(), u]));
+  }
+
+  /**
+   * one account's pieces in ONE guarded update, and the account as saved back into the map. When something a piece decided from
+   * changed since the read (another game, a mission swap, a stake given back), nothing is written: the account is read again
+   * and every piece worked out again, so nothing is paid twice and nothing is lost
+   */
+  private async write(accounts: Map<string, LoadedAccount>, id: string, build: (change: AccountChange) => Promise<void>): Promise<void> {
+    for (let tries = 0; tries < 2 * MAX_TRIES; tries++) {
+      const user = accounts.get(id);
+      if (!user) return;
+      // missions and rank kept losing to other writes: the rest of the game is saved without them
+      if (tries === MAX_TRIES) console.error('[games] gave up saving missions and rank with a game after', MAX_TRIES, 'tries');
+      const change = new AccountChange(user, tries >= MAX_TRIES);
+      await build(change);
+      if (change.empty) return;
+      const saved = await this.cols.users.findOneAndUpdate(change.filter(), change.pipeline(), { returnDocument: 'after', projection: ACCOUNT_FIELDS });
+      if (saved) {
+        accounts.set(id, saved);
+        change.saved(saved);
+        return;
+      }
+      const fresh = await this.cols.users.findOne({ _id: user._id }, { projection: ACCOUNT_FIELDS });
+      // the account is gone: there is nothing to save
+      if (!fresh) {
+        accounts.delete(id);
+        return;
+      }
+      accounts.set(id, fresh);
+    }
+    console.error('[games] gave up saving an account after', 2 * MAX_TRIES, 'tries');
+  }
+
+  /** a finished game's stake: every logged-in, non-kicked player pays it (held at the start, or taken now); the winner gets the whole pot.
    * With no winner (only bots were left), whoever walked out or was knocked out still pays; their stake just goes */
-  private async settleStake(players: (GamePlayerDoc & { memberId: string })[], stake: number, record: Pick<GameRecord, 'held' | 'gameId'> = {}): Promise<number> {
-    if (stake <= 0) return 0;
+  private async stakesOf(players: Seat[], record: GameRecord, accounts: Map<string, LoadedAccount>): Promise<Stakes> {
+    const finished = record.status === 'finished';
+    const stake = record.config.stake;
     const anyWinner = players.some((p) => p.won);
     const pays = (p: GamePlayerDoc) => anyWinner || p.loser || (p.place !== null && p.place > 1);
-    // a draw has no winner and no loser: nothing is paid in, so held stakes go back (releaseHeld)
-    if (!players.some((p) => p.userId && !p.kicked && pays(p))) return 0;
+    // a draw has no winner and no loser: nothing is paid in, so held stakes go back
+    const on = finished && stake > 0 && players.some((p) => p.userId && !p.kicked && pays(p));
+    const heldFor = (id: string) => !!record.gameId && !!record.held && Object.hasOwn(record.held, id);
+    const s: Stakes = {
+      on,
+      heldFor,
+      // except a staked game a player ended before anyone won: every player's held stake is lost
+      takes: (p) => !!p && !p.kicked && ((on && pays(p)) || (!finished && !!record.stakesLost)),
+      // one winner takes it all; a winning 2v2 team splits it (any odd coin goes to the first). A bot's share just goes
+      winners: on ? players.filter((p) => p.won) : [],
+      pot: 0,
+      sure: 0,
+      own: new Map(),
+    };
+    if (!on) return s;
     // bots have no coins, but their seats still count: a person who wins takes the stake for every seat
-    let pot = stake * players.filter((p) => p.bot && !p.kicked).length;
-    for (const p of players) {
-      if (!p.userId || p.kicked || !pays(p)) continue;
+    s.sure = stake * players.filter((p) => p.bot && !p.kicked).length;
+    s.sure += await this.takeUnheld(players.filter((p) => p.userId && !p.kicked && pays(p) && !heldFor(p.userId.toHexString())), stake, accounts);
+    s.pot = s.sure;
+    for (const w of s.winners) {
+      const u = w.userId ? accounts.get(w.userId.toHexString()) : undefined;
+      if (u && heldFor(u._id.toHexString())) s.own.set(u._id.toHexString(), u.held && u.held.game === record.gameId ? u.held.amount : 0);
+    }
+    return s;
+  }
+
+  /** one account's part of the stake, in its one write: a held stake is paid in or goes back (guarded on the hold), and a winner takes their part of the pot */
+  private settleStake(change: AccountChange, p: Seat | undefined, s: Stakes, gameId: string | undefined): void {
+    const id = change.user._id.toHexString();
+    /** their own stake that went back since the first read */
+    let short = 0;
+    if (p && gameId && s.heldFor(id) && s.takes(p)) {
       // held at the start: already out of their coins, so it's only paid in (nothing if it was given back)
-      if (record.gameId && record.held && Object.hasOwn(record.held, p.userId.toHexString())) {
-        const paid = await this.escrow.take(p.userId, record.gameId);
+      const paid = this.escrow.takeInto(change, gameId);
+      short = (s.own.get(id) ?? paid) - paid;
+      change.onSaved(() => {
         p.coinChange -= paid;
-        pot += paid;
-        continue;
-      }
+        if (!s.on) return;
+        s.pot += paid;
+        if (!s.own.has(id)) s.sure += paid;
+      });
+    } else if (gameId && s.heldFor(id)) {
+      // stakes still held (a stopped game, removed players) go back
+      this.escrow.refundInto(change, gameId);
+    }
+    const place = p ? s.winners.indexOf(p) : -1;
+    if (!p || place < 0) return;
+    const all = s.sure + [...s.own.values()].reduce((sum, n) => sum + n, 0);
+    const share = Math.floor(all / s.winners.length) + (place === 0 ? all % s.winners.length : 0);
+    // a winner whose own stake went back in between takes that much less, so no coin is made
+    const part = Math.max(0, share - short);
+    if (part === 0) return;
+    change.inc('coins', part);
+    change.onSaved(() => {
+      coinLedger.add('win', part);
+      p.coinChange += part;
+    });
+  }
+
+  /** older staked games with no hold: every logged-in, non-kicked player who pays has the stake taken now, each in its own write (what was really paid is only known then); returns what was paid in */
+  private async takeUnheld(payers: Seat[], stake: number, accounts: Map<string, LoadedAccount>): Promise<number> {
+    let paidIn = 0;
+    for (const p of payers) {
       // never below zero: take the stake, or what's left if an admin removed coins mid-game
       const before = await this.cols.users.findOneAndUpdate(
-        { _id: p.userId },
+        { _id: p.userId! },
         [{ $set: { coins: { $max: [0, { $subtract: ['$coins', stake] }] } } }],
         { returnDocument: 'before', projection: { coins: 1 } },
       );
       const paid = Math.min(before?.coins ?? 0, stake);
       coinLedger.add('stake', -paid);
       p.coinChange -= paid;
-      pot += paid;
+      paidIn += paid;
+      const u = accounts.get(p.userId!.toHexString());
+      if (u) u.coins -= paid;
     }
-    // one winner takes it all; a winning 2v2 team splits it (any odd coin goes to the first). A bot's share just goes
-    const winners = players.filter((p) => p.won);
-    for (const [i, w] of winners.entries()) {
-      const share = Math.floor(pot / winners.length) + (i === 0 ? pot % winners.length : 0);
-      if (share === 0 || !w.userId) continue;
-      await this.cols.users.updateOne({ _id: w.userId! }, { $inc: { coins: share } });
-      coinLedger.add('win', share);
-      w.coinChange += share;
-    }
-    return pot;
+    return paidIn;
   }
 
-  /** a staked game ended before anyone won: each player's held stake is taken and goes to nobody (removed players are left to releaseHeld) */
-  private async loseHeld(players: (GamePlayerDoc & { memberId: string })[], record: GameRecord): Promise<void> {
-    if (!record.gameId || !record.held) return;
-    for (const p of players) {
-      if (!p.userId || p.kicked || !Object.hasOwn(record.held, p.userId.toHexString())) continue;
-      p.coinChange -= await this.escrow.take(p.userId, record.gameId);
-    }
+  /** coins for playing, in the account's one write */
+  private payGive(change: AccountChange, p: Seat, coins: number): void {
+    change.inc('coins', coins);
+    change.onSaved(() => {
+      coinLedger.add('game_give', coins);
+      p.give = coins;
+    });
   }
 
-  /** stakes held for this game and not paid in go back to their accounts */
-  private async releaseHeld(record: GameRecord): Promise<void> {
-    if (!record.gameId || !record.held) return;
-    for (const id of Object.keys(record.held)) if (ObjectId.isValid(id)) await this.escrow.refund(new ObjectId(id), record.gameId);
-  }
-
-  /** coins for playing, in one write; returns who got them. A database hiccup never stops the save */
-  private async payGive(players: (GamePlayerDoc & { memberId: string })[], coins: number): Promise<Set<string>> {
-    if (players.length === 0) return new Set();
-    try {
-      await this.cols.users.updateMany({ _id: { $in: players.map((p) => p.userId!) } }, { $inc: { coins } });
-    } catch (err) {
-      console.error('[gives] could not pay coins for playing:', (err as Error).message);
-      return new Set();
-    }
-    coinLedger.add('game_give', coins * players.length);
-    return new Set(players.map((p) => p.memberId));
-  }
-
-  /** the game's price each person paid at the start: back when the game was stopped early or they were removed, spent otherwise. Returns each member's line.
+  /** the game's price a person paid at the start: back when the game was stopped early or they were removed, spent otherwise; in the account's one write, with the member's line.
    * A database hiccup never stops the save: a price that isn't settled here goes back later (GameFees.refundOrphans) */
-  private async settleFees(players: (GamePlayerDoc & { memberId: string })[], record: GameRecord): Promise<Map<string, Pick<CoinResult, 'fee' | 'feeBack'>>> {
-    const out = new Map<string, Pick<CoinResult, 'fee' | 'feeBack'>>();
+  private async settleFee(change: AccountChange, p: Seat | undefined, record: GameRecord, lines: Map<string, Pick<CoinResult, 'fee' | 'feeBack'>>): Promise<void> {
     const { gameId, fees } = record;
-    if (!gameId || !fees) return out;
-    const settle = async (userId: string, amount: number) => {
-      const p = players.find((x) => x.userId?.toHexString() === userId);
-      const back = record.feeBack === true || p?.kicked === true;
-      const coins = await this.fees.settle(new ObjectId(userId), gameId, amount, back);
-      if (p && coins > 0) out.set(p.memberId, back ? { feeBack: coins } : { fee: coins });
-    };
-    await Promise.all(Object.entries(fees).map(([id, amount]) => settle(id, amount).catch((err: Error) => console.error('[fees] could not settle a game price:', err.message))));
-    return out;
+    const id = change.user._id.toHexString();
+    if (!gameId || !fees || !Object.hasOwn(fees, id)) return;
+    const back = record.feeBack === true || p?.kicked === true;
+    try {
+      const coins = await this.fees.settle(change.user._id, gameId, fees[id], back, change);
+      if (p && coins > 0) change.onSaved(() => lines.set(p.memberId, back ? { feeBack: coins } : { fee: coins }));
+    } catch (err) {
+      console.error('[fees] could not settle a game price:', (err as Error).message);
+    }
   }
 
-  /** each bet's loser pays the winner, never below zero; bets with a removed or guest player don't count.
-   * Bots have no coins: what a person loses to a bot is gone, what they win from one is new */
-  private async settleBets(players: (GamePlayerDoc & { memberId: string })[], bets: GameRecord['bets']): Promise<void> {
+  /** a bet that moves coins: both sides count and at least one is a person with an account */
+  private betsMove(players: Seat[], bets: GameRecord['bets']): boolean {
     const byMember = new Map(players.map((p) => [p.memberId, p]));
     const counts = (p: GamePlayerDoc | undefined): p is GamePlayerDoc => !!p && !p.kicked && (!!p.userId || !!p.bot);
+    return bets.some((bet) => {
+      const from = byMember.get(bet.from);
+      const to = byMember.get(bet.to);
+      return counts(from) && counts(to) && !(from.bot && to.bot);
+    });
+  }
+  /** each bet's loser pays the winner, never below zero; bets with a removed or guest player don't count.
+   * Bots have no coins: what a person loses to a bot is gone, what they win from one is new.
+   * Each bet is its own write: what its loser could really pay is only known then, and its winner gets exactly that */
+  private async settleBets(players: Seat[], bets: GameRecord['bets'], accounts: Map<string, LoadedAccount>): Promise<void> {
+    const byMember = new Map(players.map((p) => [p.memberId, p]));
+    const counts = (p: GamePlayerDoc | undefined): p is GamePlayerDoc => !!p && !p.kicked && (!!p.userId || !!p.bot);
+    /** the balance as last read moves with the bet, for accounts nothing else is written to after it */
+    const moved = (userId: ObjectId, coins: number) => {
+      const u = accounts.get(userId.toHexString());
+      if (u) u.coins += coins;
+    };
     for (const bet of bets) {
       const from = byMember.get(bet.from);
       const to = byMember.get(bet.to);
@@ -415,159 +585,120 @@ export class GameRecorder {
         if (paid === 0) continue;
         coinLedger.add('bet', -paid);
         from.betChange = (from.betChange ?? 0) - paid;
+        moved(from.userId, -paid);
       }
       if (to.userId) {
         await this.cols.users.updateOne({ _id: to.userId }, { $inc: { coins: paid } });
         coinLedger.add('bet', paid);
         to.betChange = (to.betChange ?? 0) + paid;
+        moved(to.userId, paid);
       }
     }
   }
 
-  /** each logged-in player's running shop boosts (1 when none) */
-  private async boostsOf(players: GamePlayerDoc[]): Promise<Map<string, { xp: number; coins: number }>> {
-    const ids = players.flatMap((p) => (p.userId && !p.kicked ? [p.userId] : []));
-    if (ids.length === 0) return new Map();
-    const now = new Date();
-    const users = await this.cols.users.find({ _id: { $in: ids } }, { projection: { shop: 1 } }).toArray();
-    return new Map(users.map((u) => [u._id.toHexString(), { xp: boostOf(u, 'xp', now), coins: boostOf(u, 'coins', now) }]));
-  }
-
-  /** adds one to each player's games today (IST); reaching a DAILY_GAME_REWARDS step pays its coins (more with a coin boost), win or lose */
-  private async payDailyGameRewards<P extends GamePlayerDoc & { memberId: string }>(
-    players: P[],
-    coinBoostOf: (p: P) => number,
-    onBoost: (memberId: string, extra: number) => void,
-  ): Promise<void> {
-    const today = istDay();
-    for (const p of players) {
-      if (!p.userId || p.kicked) continue;
-      // one atomic step: a new day restarts the count, so each count is reached once a day
-      const user = await this.cols.users.findOneAndUpdate(
-        { _id: p.userId },
-        [
-          {
-            $set: {
-              gamesToday: { $cond: [{ $eq: ['$gamesTodayDay', today] }, { $add: [{ $ifNull: ['$gamesToday', 0] }, 1] }, 1] },
-              gamesTodayDay: today,
-            },
-          },
-        ],
-        { returnDocument: 'after', projection: { gamesToday: 1 } },
-      );
-      const base = DAILY_GAME_REWARDS.find((r) => r.games === user?.gamesToday)?.coins ?? 0;
-      const reward = Math.floor(base * coinBoostOf(p));
-      if (reward > 0) {
-        await this.cols.users.updateOne({ _id: p.userId }, { $inc: { coins: reward } });
-        coinLedger.add('daily_games', reward);
-        p.bonus = reward;
-        onBoost(p.memberId, reward - base);
-      }
-    }
+  /** adds one to the player's games today (IST); reaching a DAILY_GAME_REWARDS step pays its coins (more with a coin boost), win or lose */
+  private payDailyGameRewards(change: AccountChange, p: Seat, today: string, coinBoost: number, onBoost: (memberId: string, extra: number) => void): void {
+    const stepAt = (games: number | undefined) => {
+      const base = DAILY_GAME_REWARDS.find((r) => r.games === games)?.coins ?? 0;
+      return { base, reward: Math.floor(base * coinBoost) };
+    };
+    // one atomic step: a new day restarts the count, so each count is reached once a day
+    const games = { $cond: [{ $eq: ['$gamesTodayDay', today] }, { $add: [{ $ifNull: ['$gamesToday', 0] }, 1] }, 1] };
+    change.expr('gamesToday', games);
+    change.set('gamesTodayDay', today);
+    // the step's coins ride in the same write: the database picks them by the count it reaches
+    change.add('coins', { $switch: { branches: DAILY_GAME_REWARDS.map((r) => ({ case: { $eq: [games, r.games] }, then: stepAt(r.games).reward })), default: 0 } });
+    change.onSaved((saved) => {
+      const { base, reward } = stepAt(saved.gamesToday);
+      if (reward <= 0) return;
+      coinLedger.add('daily_games', reward);
+      p.bonus = reward;
+      onBoost(p.memberId, reward - base);
+    });
   }
 
   /** a finished game: a win adds one to the win streak, anything else starts it again (logged-in players who weren't removed) */
-  private async updateWinStreaks(players: GamePlayerDoc[]): Promise<void> {
-    const updates: AnyBulkWriteOperation<UserDoc>[] = players
-      .filter((p) => p.userId && !p.kicked)
-      .map((p) => ({
-        updateOne: { filter: { _id: p.userId! }, update: p.won ? { $inc: { winStreak: 1 } } : { $set: { winStreak: 0 } } },
-      }));
-    if (updates.length > 0) await this.cols.users.bulkWrite(updates);
+  private updateWinStreak(change: AccountChange, p: GamePlayerDoc): void {
+    if (p.won) change.inc('winStreak', 1);
+    else change.set('winStreak', 0);
   }
 
-  /** bonusXpOf: XP from the player's secret mission card this game */
-  private async addLifetimeStats<P extends GamePlayerDoc>(players: P[], game: GameKind, bonusXpOf: (p: P) => number): Promise<void> {
+  /** bonusXp: XP from the player's secret mission card this game */
+  private addLifetimeStats(change: AccountChange, p: GamePlayerDoc, game: GameKind, bonusXp: number): void {
     // plays and chances feed the Bluff lie rate: only Bluff games add them
     const bluff = game === 'bluff';
-    const updates: AnyBulkWriteOperation<UserDoc>[] = players
-      .filter((p) => p.userId && !p.kicked)
-      .map((p) => ({
-        updateOne: {
-          filter: { _id: p.userId! },
-          update: {
-            $inc: {
-              'stats.gamesPlayed': 1,
-              'stats.wins': p.won ? 1 : 0,
-              'stats.losses': p.loser ? 1 : 0,
-              'stats.bluffs': p.stats.bluffs,
-              'stats.bluffsCaught': p.stats.caught,
-              'stats.goodCalls': p.stats.goodCalls,
-              'stats.wrongCalls': p.stats.wrongCalls,
-              'stats.cardsPickedUp': p.stats.pickedUp,
-              'stats.plays': bluff ? (p.stats.plays ?? 0) : 0,
-              'stats.chances': bluff ? (p.stats.chances ?? 0) : 0,
-              'stats.crazy7Games': game === 'crazy7' ? 1 : 0,
-              'stats.rangGames': game === 'rang' ? 1 : 0,
-              'stats.bonusXp': bonusXpOf(p),
-              // every game by kind, with a registry game's own counters
-              ...perGameInc(game, p),
-            },
-            ...(perGameMax(game, p) ? { $max: perGameMax(game, p)! } : {}),
-          },
-        },
-      }));
-    if (updates.length > 0) await this.cols.users.bulkWrite(updates);
+    const inc: Record<string, number> = {
+      'stats.gamesPlayed': 1,
+      'stats.wins': p.won ? 1 : 0,
+      'stats.losses': p.loser ? 1 : 0,
+      'stats.bluffs': p.stats.bluffs,
+      'stats.bluffsCaught': p.stats.caught,
+      'stats.goodCalls': p.stats.goodCalls,
+      'stats.wrongCalls': p.stats.wrongCalls,
+      'stats.cardsPickedUp': p.stats.pickedUp,
+      'stats.plays': bluff ? (p.stats.plays ?? 0) : 0,
+      'stats.chances': bluff ? (p.stats.chances ?? 0) : 0,
+      'stats.crazy7Games': game === 'crazy7' ? 1 : 0,
+      'stats.rangGames': game === 'rang' ? 1 : 0,
+      'stats.bonusXp': bonusXp,
+      // every game by kind, with a registry game's own counters
+      ...perGameInc(game, p),
+    };
+    for (const [path, n] of Object.entries(inc)) change.inc(path, n);
+    for (const [path, n] of Object.entries(perGameMax(game, p) ?? {})) change.max(path, n);
   }
 
-  /** counts a game for each logged-in, non-removed player's missions; returns what each one finished, by member id */
+  /** counts a game for one logged-in, non-removed player's missions, in the account's one write; returns what they finished */
   private async countMissions(
-    players: (GamePlayerDoc & { memberId: string })[],
-    config: GameRecord['config'],
-    /** whose rank points this game moves */
-    rated: Set<string>,
-    secretDone: Set<string>,
-    coinBoostOf: (p: GamePlayerDoc & { memberId: string }) => number,
-    onBoost: (memberId: string, extra: number) => void,
-  ): Promise<Map<string, MissionDone[]>> {
+    change: AccountChange,
+    p: Seat,
+    g: {
+      config: GameRecord['config'];
+      /** the game's logged-in players who weren't removed */
+      counted: Seat[];
+      /** whose rank points this game moves */
+      rated: Set<string>;
+      secretDone: Set<string>;
+      /** pair keys of the accepted friendships among the counted players, read on first use */
+      friends: () => Promise<Set<string>>;
+      now: Date;
+    },
+    coinBoost: number,
+  ): Promise<MissionDone[]> {
+    const { config } = g;
     const crazy7 = config.game === 'crazy7';
     const bluff = (config.game ?? 'bluff') === 'bluff';
-    const counted = players.filter((p) => p.userId && !p.kicked);
-    // a failed friends lookup only loses this game's friends missions
-    const friends = await this.friendPairs(counted.map((p) => p.userId!.toHexString())).catch((err: Error) => {
-      console.error('[missions] could not read friends:', err.message);
-      return new Set<string>();
-    });
-    const done = new Map<string, MissionDone[]>();
-    for (const p of counted) {
-      const me = p.userId!.toHexString();
-      // another logged-in, non-removed player of this game is an accepted friend
-      const withFriend = counted.some((q) => q.userId!.toHexString() !== me && friends.has(pairKey(me, q.userId!.toHexString())));
-      const tally: MissionCounts = {
-        games: 1,
-        wins: p.won ? 1 : 0,
-        goodCalls: bluff ? p.stats.goodCalls : 0,
-        cleanBluffs: bluff ? Math.max(0, p.stats.bluffs - p.stats.caught) : 0,
-        crazy7Games: crazy7 ? 1 : 0,
-        crazy7Wins: crazy7 && p.won ? 1 : 0,
-        rangGames: config.game === 'rang' ? 1 : 0,
-        rangWins: config.game === 'rang' && p.won ? 1 : 0,
-        sevens: crazy7 ? (p.stats.sevens ?? 0) : 0,
-        friendGames: withFriend ? 1 : 0,
-        secrets: secretDone.has(p.memberId) ? 1 : 0,
-        bluffWins: bluff && p.won ? 1 : 0,
-        bluffs: bluff ? p.stats.bluffs : 0,
-        rankedGames: rated.has(p.memberId) ? 1 : 0,
-        rankedWins: rated.has(p.memberId) && p.won ? 1 : 0,
-        teamWins: config.teams && bluff && p.won ? 1 : 0,
-        friendWins: withFriend && p.won ? 1 : 0,
-        lastCalls: crazy7 ? (p.stats.lastCalls ?? 0) : 0,
-        stacks: crazy7 ? (p.stats.stacks ?? 0) : 0,
-        // a registry game's own counters (Ludo: games, wins, kills, gotis home, sixes)
-        ...(maybeModule(config.game)?.missionCounts(p.stats.tallies ?? {}, p.won) ?? {}),
-      };
-      try {
-        const boost = coinBoostOf(p);
-        const finishedNow = await this.missions.count(p.userId!, tally, undefined, boost);
-        done.set(p.memberId, finishedNow);
-        // the boost's share of the coins paid
-        onBoost(p.memberId, finishedNow.reduce((sum, d) => sum + d.coins - (missionOf(d.id)?.coins ?? d.coins), 0));
-      } catch (err) {
-        // a missions hiccup never costs the game's other results
-        console.error('[missions] could not count a game:', (err as Error).message);
-      }
-    }
-    return done;
+    const me = p.userId!.toHexString();
+    const others = g.counted.filter((q) => q.userId!.toHexString() !== me);
+    // friendships matter only while one of their unfinished missions counts games with a friend
+    const asks = others.length > 0 && missionsWaitFor(change.user.missions, me, FRIEND_COUNTERS, g.now);
+    const pairs = asks ? await g.friends() : new Set<string>();
+    // another logged-in, non-removed player of this game is an accepted friend
+    const withFriend = others.some((q) => pairs.has(pairKey(me, q.userId!.toHexString())));
+    const tally: MissionCounts = {
+      games: 1,
+      wins: p.won ? 1 : 0,
+      goodCalls: bluff ? p.stats.goodCalls : 0,
+      cleanBluffs: bluff ? Math.max(0, p.stats.bluffs - p.stats.caught) : 0,
+      crazy7Games: crazy7 ? 1 : 0,
+      crazy7Wins: crazy7 && p.won ? 1 : 0,
+      rangGames: config.game === 'rang' ? 1 : 0,
+      rangWins: config.game === 'rang' && p.won ? 1 : 0,
+      sevens: crazy7 ? (p.stats.sevens ?? 0) : 0,
+      friendGames: withFriend ? 1 : 0,
+      secrets: g.secretDone.has(p.memberId) ? 1 : 0,
+      bluffWins: bluff && p.won ? 1 : 0,
+      bluffs: bluff ? p.stats.bluffs : 0,
+      rankedGames: g.rated.has(p.memberId) ? 1 : 0,
+      rankedWins: g.rated.has(p.memberId) && p.won ? 1 : 0,
+      teamWins: config.teams && bluff && p.won ? 1 : 0,
+      friendWins: withFriend && p.won ? 1 : 0,
+      lastCalls: crazy7 ? (p.stats.lastCalls ?? 0) : 0,
+      stacks: crazy7 ? (p.stats.stacks ?? 0) : 0,
+      // a registry game's own counters (Ludo: games, wins, kills, gotis home, sixes)
+      ...(maybeModule(config.game)?.missionCounts(p.stats.tallies ?? {}, p.won) ?? {}),
+    };
+    return this.missions.countInto(change, tally, g.now, coinBoost);
   }
 
   /** catches between logged-in players who weren't removed, by user id; older records have none */
@@ -589,15 +720,12 @@ export class GameRecorder {
     return new Set(links.map((f) => f.pair));
   }
 
-  /** adds this game's true plays to each account's habits, older games fading (server only; the bots read them at the next join or deal) */
-  private async addHabits(players: GamePlayerDoc[]): Promise<void> {
-    const updates: AnyBulkWriteOperation<UserDoc>[] = players.flatMap((p) => {
-      const h = p.stats.habits;
-      // a game with nothing to learn from (Seedhi, no turns) leaves the old ones as they were
-      if (!p.userId || !h || !HABIT_KEYS.some((k) => h[k] > 0)) return [];
-      return [{ updateOne: { filter: { _id: p.userId }, update: habitsPipeline(h) } }];
-    });
-    if (updates.length > 0) await this.cols.users.bulkWrite(updates);
+  /** adds this game's true plays to the account's habits, older games fading (server only; the bots read them at the next join or deal) */
+  private addHabits(change: AccountChange, p: GamePlayerDoc): void {
+    const h = p.stats.habits;
+    // a game with nothing to learn from (Seedhi, no turns) leaves the old ones as they were
+    if (!h || !HABIT_KEYS.some((k) => h[k] > 0)) return;
+    change.stages(habitsPipeline(h));
   }
 
   /** drops the replay of games older than REPLAY_KEEP_DAYS (the result stays); walks only games still holding one, oldest first */

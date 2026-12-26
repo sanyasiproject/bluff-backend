@@ -2,6 +2,7 @@ import type { AnyBulkWriteOperation, Document, ObjectId, WithId } from 'mongodb'
 import { istWeek, nextIstWeek } from '../days.js';
 import type { Collections, LeagueDoc, LeagueWeekDoc, UserDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
+import type { AccountChange } from './accountChange.js';
 import { LEAGUE_CROWNS, LEAGUE_POINTS, levelOf, type LeagueBoard, type LeagueResponse, type LeagueRow, type LeagueStats } from '../types.js';
 import { avatarOf, statsOf } from './users.js';
 
@@ -62,28 +63,27 @@ export function boardOf(week: string, entries: LeagueEntry[]): LeagueBoard {
 
 /** the update that adds one game to an account's week, starting a new week when the stored one has passed */
 function countUpdate(g: LeagueGame, week: string, lastWeek: string): Document[] {
+  return [{ $set: { league: countedWeek(g, week, lastWeek) } }];
+}
+
+/** an account's week with one more game in it, worked out by the database from the week stored at the write */
+function countedWeek(g: Omit<LeagueGame, 'userId'>, week: string, lastWeek: string): Document {
   const add: LeagueStats = { points: leaguePointsOf(g), games: 1, wins: g.won ? 1 : 0, goodCalls: whole(g.goodCalls), cleanBluffs: whole(g.cleanBluffs) };
   const stored = (k: keyof LeagueStats) => ({ $ifNull: [`$league.${k}`, 0] });
   const sum = Object.fromEntries(STAT_KEYS.map((k) => [k, { $add: [stored(k), add[k]] }]));
   const old = Object.fromEntries(STAT_KEYS.map((k) => [k, stored(k)]));
-  return [
-    {
-      $set: {
-        league: {
-          $switch: {
-            branches: [
-              // a later week is already there (the clock went back): leave it alone
-              { case: { $gt: ['$league.week', week] }, then: '$league' },
-              // the same week: add this game
-              { case: { $eq: ['$league.week', week] }, then: { week, ...sum, prev: { $ifNull: ['$league.prev', null] } } },
-            ],
-            // a new week starts from this game; the old one is kept only if it was last week
-            default: { week, ...add, prev: { $cond: [{ $eq: ['$league.week', lastWeek] }, { week: lastWeek, ...old }, null] } },
-          },
-        },
-      },
+  return {
+    $switch: {
+      branches: [
+        // a later week is already there (the clock went back): leave it alone
+        { case: { $gt: ['$league.week', week] }, then: '$league' },
+        // the same week: add this game
+        { case: { $eq: ['$league.week', week] }, then: { week, ...sum, prev: { $ifNull: ['$league.prev', null] } } },
+      ],
+      // a new week starts from this game; the old one is kept only if it was last week
+      default: { week, ...add, prev: { $cond: [{ $eq: ['$league.week', lastWeek] }, { week: lastWeek, ...old }, null] } },
     },
-  ];
+  };
 }
 
 /** who a row is about */
@@ -105,6 +105,11 @@ export class LeagueService {
       updateOne: { filter: { _id: g.userId }, update: countUpdate(g, week, lastWeek) },
     }));
     await this.cols.users.bulkWrite(ops, { ordered: false });
+  }
+
+  /** count for one player as a part of the account's one write when a game is saved; atomic like count, so games saved at the same time all count */
+  countInto(into: AccountChange, g: Omit<LeagueGame, 'userId'>, now = new Date()): void {
+    into.expr('league', countedWeek(g, istWeek(now), lastIstWeek(now)));
   }
 
   /** my board this week, and last week's final one */

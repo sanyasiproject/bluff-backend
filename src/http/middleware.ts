@@ -24,10 +24,15 @@ export function requireUser(store: Store): RequestHandler {
     if (!token) throw new ApiError(401, 'Log in first');
     // requests that only read share one login check when they arrive together (an app opening sends a dozen at once);
     // the account's own page (GET /api/me) and every request that changes something read it fresh
-    const reads = req.method === 'GET' && !(req.baseUrl === '/api/me' && req.path === '/');
-    const user = reads ? await store.users.userForTokenShared(token) : await store.users.userForToken(token);
+    const page = req.method === 'GET' && req.baseUrl === '/api/me' && req.path === '/';
+    const reads = req.method === 'GET' && !page;
+    // the page's check also counts its friend requests, in the same one call
+    const mine = page ? await store.users.userForTokenPage(token) : null;
+    if (mine) res.locals.friendRequests = mine.friendRequests;
+    const user = page ? (mine?.user ?? null) : reads ? await store.users.userForTokenShared(token) : await store.users.userForToken(token);
     if (!user) throw new ApiError(401, 'Session expired, log in again');
-    if (!reads) {
+    // the page drops the shared check itself, and only when it changed the account (routes/me.ts)
+    if (!reads && !page) {
       // and what it changes is seen by the next request, whoever sends it
       store.users.forgetUser(user._id);
       res.once('finish', () => store.users.forgetUser(user._id));
@@ -45,6 +50,9 @@ export function requireAdmin(store: Store): RequestHandler[] {
 }
 
 export const currentUser = (res: Response) => res.locals.user as WithId<UserDoc>;
+
+/** friend requests waiting for the account, counted by the login check of GET /api/me (undefined on every other route) */
+export const friendRequestsOf = (res: Response) => res.locals.friendRequests as number | undefined;
 
 /** fixed window per logged-in user (use after requireUser), for features a script could spam */
 export function userRateLimit(max: number, windowMs: number, message = 'Too many requests, try again in a minute'): RequestHandler {

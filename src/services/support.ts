@@ -90,9 +90,16 @@ export class SupportService {
 
   /** the Support chat in my list: none while the thread is empty. A player may write when their last message is PASSWORD_REQUEST_EVERY_H hours old; an admin's holds notices only */
   async chats(user: WithId<UserDoc>, now = new Date()): Promise<SupportChat[]> {
-    const last = await this.cols.messages.find({ sup: user._id }).sort({ at: -1, _id: -1 }).limit(1).next();
-    if (!last) return [];
-    const unread = await this.cols.messages.countDocuments({ sup: user._id, to: user._id, read: false });
+    // one call along the thread's index: its newest message, and how many of those sent to me are unread
+    const [thread] = await this.cols.messages
+      .aggregate<{ last: MessageDoc; unread: number }>([
+        { $match: { sup: user._id } },
+        { $sort: { at: -1, _id: -1 } },
+        { $group: { _id: null, last: { $first: '$$ROOT' }, unread: { $sum: { $cond: [{ $and: [{ $eq: ['$to', user._id] }, { $eq: ['$read', false] }] }, 1, 0] } } } },
+      ])
+      .toArray();
+    if (!thread) return [];
+    const { last, unread } = thread;
     return [
       {
         id: SUPPORT_ID,

@@ -16,6 +16,7 @@ import {
   type SeasonResult,
 } from '../types.js';
 import { ApiError } from '../http/errors.js';
+import type { AccountChange } from './accountChange.js';
 import { rankedSeasonDates, rankedSeasonNow, type SettingsService } from './settings.js';
 
 /** rank points for each point of hidden skill (mu) won or lost */
@@ -254,6 +255,30 @@ export function nextStanding(
   return { doc, result: { before: points0, after: points, division: shownDivision(points, doc.floor).id, held }, shielded };
 }
 
+/** one player's new standing from what was read of the account, and what must still be so when it is written; null when nothing moves */
+function standingStep(
+  seat: RankedSeat,
+  /** their skill after this game, from what it is right now */
+  afterFrom: (mine: Rating) => Rating | null,
+  stored: RankedDoc | undefined,
+  shields: number,
+  day: string,
+  season: number,
+): { guard: Filter<UserDoc>; doc: RankedDoc; result: RankResult; shielded: boolean; history: SeasonResult | null } | null {
+  // a new season started since this game was read: it belongs to the old one, which is over
+  if (stored && stored.season > season) return null;
+  const prev = standingIn(stored, season);
+  // my rating as it is now; everyone else's as it was going into this game
+  const mine = ratingOf(prev);
+  const after = afterFrom(mine);
+  if (!after) return null;
+  const { doc, result, shielded } = nextStanding(prev, season, mine, after, seat.won, day, shields > 0);
+  const guard: Filter<UserDoc> = stored ? { 'ranked.season': stored.season, 'ranked.games': stored.games } : { ranked: { $exists: false } };
+  // a shield is used up in the same write, and only if it's still there
+  if (shielded) guard['shop.shields'] = { $gte: 1 };
+  return { guard, doc, result, shielded, history: stored && stored.season < season && stored.games > 0 ? resultOf(stored) : null };
+}
+
 /** rank: every game moves it by finishing place. A hidden skill rating per season, shown as rank points with divisions and their 50-point protection */
 export class RankedService {
   constructor(
@@ -278,6 +303,28 @@ export class RankedService {
       if (result) out.set(seat.memberId, result);
     }
     return out;
+  }
+
+  /** everyone's skill going into a game, by member id, from their accounts as the game's end read them */
+  ratingsBefore(seats: RankedSeat[], rankedOf: (userId: string) => RankedDoc | undefined): Map<string, Rating> {
+    const season = this.settings.rankedSeason;
+    return new Map(seats.map((s) => [s.memberId, ratingOf(standingIn(rankedOf(s.userId), season))]));
+  }
+
+  /** one player's part of rate as a part of the account's one write when a game is saved: guarded by what was read, like save; null when nothing moves */
+  rateInto(into: AccountChange, seat: RankedSeat, seats: RankedSeat[], before: Map<string, Rating>, now = new Date()): RankResult | null {
+    if (seats.length < 2) return null;
+    const user = into.user;
+    const step = standingStep(seat, (mine) => ratingAfter(seat, seats, before, mine), user.ranked, user.shop?.shields ?? 0, istDay(now), this.settings.rankedSeason);
+    if (!step) return null;
+    into.need(step.guard);
+    into.set('ranked', step.doc);
+    if (step.shielded) {
+      into.inc('shop.shields', -1);
+      into.inc('shop.rev', 1);
+    }
+    if (step.history) into.push('rankHistory', step.history);
+    return step.result;
   }
 
   /**
@@ -348,23 +395,13 @@ export class RankedService {
     let shields = firstShields;
     const _id = new ObjectId(seat.userId);
     for (let tries = 0; tries < MAX_TRIES; tries++) {
-      // a new season started since this game was read: it belongs to the old one, which is over
-      if (stored && stored.season > season) return null;
-      const prev = standingIn(stored, season);
-      // my rating as it is now; everyone else's as it was going into this game
-      const mine = ratingOf(prev);
-      const after = afterFrom(mine);
-      if (!after) return null;
-      const { doc, result, shielded } = nextStanding(prev, season, mine, after, seat.won, day, shields > 0);
-      const guard: Filter<UserDoc> = stored
-        ? { _id, 'ranked.season': stored.season, 'ranked.games': stored.games }
-        : { _id, ranked: { $exists: false } };
-      // a shield is used up in the same write, and only if it's still there
-      if (shielded) guard['shop.shields'] = { $gte: 1 };
+      const step = standingStep(seat, afterFrom, stored, shields, day, season);
+      if (!step) return null;
+      const { doc, result, shielded, history } = step;
       const update: UpdateFilter<UserDoc> = shielded ? { $set: { ranked: doc }, $inc: { 'shop.shields': -1, 'shop.rev': 1 } } : { $set: { ranked: doc } };
       // a standing from an earlier season moves into this one: that season goes into the history
-      if (stored && stored.season < season && stored.games > 0) update.$push = { rankHistory: resultOf(stored) };
-      if ((await this.cols.users.updateOne(guard, update)).matchedCount === 1) return result;
+      if (history) update.$push = { rankHistory: history };
+      if ((await this.cols.users.updateOne({ _id, ...step.guard }, update)).matchedCount === 1) return result;
       const user = await this.cols.users.findOne({ _id }, { projection: { ranked: 1, 'shop.shields': 1 } });
       if (!user) return null;
       stored = user.ranked;

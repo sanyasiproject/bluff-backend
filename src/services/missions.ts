@@ -15,12 +15,14 @@ import {
   missionOf,
   type HardMissionResponse,
   type HardMissionView,
+  type MissionCounter,
   type MissionDef,
   type MissionPeriod,
   type MissionsResponse,
   type MissionView,
 } from '../types.js';
 import { mulberry32 } from '../rand.js';
+import type { AccountChange } from './accountChange.js';
 import { STAKED_GAME_TEXT } from './escrow.js';
 import type { SettingsService } from './settings.js';
 
@@ -118,6 +120,43 @@ interface Change<T> {
   result: T;
 }
 
+/** one game's numbers added to a set of missions: a mission that reaches its goal is done, with what it pays */
+function countStep(m: MissionsDoc, counts: MissionCounts, now: Date, coinBoost: number): Change<MissionDone[]> {
+  const done: MissionDone[] = [];
+  let moved = false;
+  const bump = <M extends MissionDoc>(x: M): M => {
+    const def = missionOf(x.id);
+    const n = def ? (counts[def.counter] ?? 0) : 0;
+    if (!def || x.done || !(n > 0)) return x;
+    moved = true;
+    const progress = Math.min(def.goal, x.progress + n);
+    if (progress < def.goal) return { ...x, progress };
+    // a shop coin boost raises the coins paid
+    done.push({ id: def.id, coins: Math.floor(def.coins * coinBoost), xp: def.xp });
+    return { ...x, progress, done: true };
+  };
+  const next: MissionsDoc = { ...m, daily: m.daily.map(bump), weekly: m.weekly.map(bump) };
+  const hard = runningHard(m, now);
+  if (hard) next.hard = bump(hard);
+  return {
+    missions: moved ? next : m,
+    coins: done.reduce((sum, d) => sum + d.coins, 0),
+    xp: done.reduce((sum, d) => sum + d.xp, 0),
+    hardDone: hard && !hard.done && next.hard?.done ? 1 : 0,
+    result: done,
+  };
+}
+
+/** an unfinished mission of the account (a set from an earlier day or week dealt afresh) counts one of these */
+export function missionsWaitFor(stored: MissionsDoc | undefined, userId: string, counters: readonly MissionCounter[], now = new Date()): boolean {
+  const m = freshMissions(stored, userId, now);
+  const hard = runningHard(m, now);
+  return [...m.daily, ...m.weekly, ...(hard ? [hard] : [])].some((x) => {
+    const def = missionOf(x.id);
+    return !x.done && !!def && counters.includes(def.counter);
+  });
+}
+
 /** daily and weekly missions: dealt per account, counted from games, paid the moment they're done; one free swap a day. And the week's hard mission, bought with coins */
 export class MissionService {
   constructor(
@@ -131,40 +170,35 @@ export class MissionService {
   }
 
   /** today's and this week's missions; a new day or week deals a fresh set */
-  async get(userId: ObjectId, now = new Date()): Promise<MissionsResponse> {
-    const out = await this.change(userId, now, (m) => ({ missions: m, result: null }));
+  /** loaded: the account the request's login check just read, so the screen needs no read of its own (a new set is still written under its guard) */
+  async get(userId: ObjectId, now = new Date(), loaded?: Pick<UserDoc, 'missions' | 'coins' | 'held'>): Promise<MissionsResponse> {
+    const out = await this.change(userId, now, (m) => ({ missions: m, result: null }), loaded);
     if (!out) throw new ApiError(404, 'User not found');
     return responseOf(out.missions, this.hardPrice(), now);
   }
 
   /** adds one game's numbers; a mission that reaches its goal is done and pays its coins and XP in the same write */
   async count(userId: ObjectId, counts: MissionCounts, now = new Date(), coinBoost = 1): Promise<MissionDone[]> {
-    const out = await this.change(userId, now, (m) => {
-      const done: MissionDone[] = [];
-      let moved = false;
-      const bump = <M extends MissionDoc>(x: M): M => {
-        const def = missionOf(x.id);
-        const n = def ? (counts[def.counter] ?? 0) : 0;
-        if (!def || x.done || !(n > 0)) return x;
-        moved = true;
-        const progress = Math.min(def.goal, x.progress + n);
-        if (progress < def.goal) return { ...x, progress };
-        // a shop coin boost raises the coins paid
-        done.push({ id: def.id, coins: Math.floor(def.coins * coinBoost), xp: def.xp });
-        return { ...x, progress, done: true };
-      };
-      const next: MissionsDoc = { ...m, daily: m.daily.map(bump), weekly: m.weekly.map(bump) };
-      const hard = runningHard(m, now);
-      if (hard) next.hard = bump(hard);
-      return {
-        missions: moved ? next : m,
-        coins: done.reduce((sum, d) => sum + d.coins, 0),
-        xp: done.reduce((sum, d) => sum + d.xp, 0),
-        hardDone: hard && !hard.done && next.hard?.done ? 1 : 0,
-        result: done,
-      };
-    });
+    const out = await this.change(userId, now, (m) => countStep(m, counts, now, coinBoost));
     return out?.result ?? [];
+  }
+
+  /** count as a part of the account's one write when a game is saved: guarded by rev like every missions write, so nothing pays twice; returns what the game finishes */
+  countInto(into: AccountChange, counts: MissionCounts, now = new Date(), coinBoost = 1): MissionDone[] {
+    const user = into.user;
+    const { missions, coins = 0, xp = 0, hardDone = 0, result } = countStep(freshMissions(user.missions, user._id.toHexString(), now), counts, now, coinBoost);
+    if (missions === user.missions) return result;
+    const rev = user.missions?.rev ?? 0;
+    // only when nobody wrote since the read; coins and XP ride in the same update, so they're paid exactly once
+    into.need(user.missions ? { 'missions.rev': rev } : { missions: { $exists: false } });
+    into.set('missions', { ...missions, rev: rev + 1 } satisfies MissionsDoc);
+    if (coins > 0 || xp > 0) {
+      into.inc('coins', coins);
+      into.inc('stats.bonusXp', xp);
+      if (hardDone > 0) into.inc('stats.hardMissions', hardDone);
+    }
+    into.onSaved(() => coinLedger.add('missions', coins));
+    return result;
   }
 
   /** today's free swap: an unfinished mission for another of the same period not in that set, starting at 0; never a social one, so it's a way out of playing with friends */
@@ -205,9 +239,15 @@ export class MissionService {
   }
 
   /** reads, refreshes and changes an account's missions, then saves them guarded by rev, trying again when another write got in first; null: no such account */
-  private async change<T>(userId: ObjectId, now: Date, step: (m: MissionsDoc, coins: number, staked: boolean) => Change<T>): Promise<{ missions: MissionsDoc; coins: number; result: T } | null> {
+  private async change<T>(
+    userId: ObjectId,
+    now: Date,
+    step: (m: MissionsDoc, coins: number, staked: boolean) => Change<T>,
+    loaded?: Pick<UserDoc, 'missions' | 'coins' | 'held'>,
+  ): Promise<{ missions: MissionsDoc; coins: number; result: T } | null> {
     for (let i = 0; i < MAX_TRIES; i++) {
-      const user = await this.cols.users.findOne({ _id: userId }, { projection: { missions: 1, coins: 1, held: 1 } });
+      // the first try may use an account read a moment ago: the rev guard below refuses a write made on an old one
+      const user = i === 0 && loaded ? loaded : await this.cols.users.findOne({ _id: userId }, { projection: { missions: 1, coins: 1, held: 1 } });
       if (!user) return null;
       const { missions, coins = 0, xp = 0, hardDone = 0, cost = 0, result } = step(freshMissions(user.missions, userId.toHexString(), now), user.coins, !!user.held);
       if (missions === user.missions) return { missions, coins: user.coins, result };

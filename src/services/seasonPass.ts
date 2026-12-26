@@ -1,5 +1,5 @@
 import { coinLedger } from './coinLedger.js';
-import { type ObjectId, type Filter, type UpdateFilter, type WithId } from 'mongodb';
+import { type Document, type ObjectId, type Filter, type UpdateFilter, type WithId } from 'mongodb';
 import type { Collections, PassDoc, UserDoc } from '../db/documents.js';
 import { ApiError } from '../http/errors.js';
 import {
@@ -14,6 +14,7 @@ import {
   type PassResponse,
   type PassReward,
 } from '../types.js';
+import type { AccountChange } from './accountChange.js';
 import { rankedSeasonDates, type SettingsService } from './settings.js';
 import { toPublicUser } from './users.js';
 
@@ -74,8 +75,9 @@ export class SeasonPassService {
     private readonly settings: SettingsService,
   ) {}
 
-  async get(userId: ObjectId, now = new Date()): Promise<PassResponse> {
-    const user = await this.cols.users.findOne({ _id: userId }, { projection: { pass: 1 } });
+  /** loaded: the account the request's login check just read, so the screen needs no read of its own */
+  async get(userId: ObjectId, now = new Date(), loaded?: Pick<UserDoc, 'pass'>): Promise<PassResponse> {
+    const user = loaded ?? (await this.cols.users.findOne({ _id: userId }, { projection: { pass: 1 } }));
     if (!user) throw new ApiError(404, 'User not found');
     return passViewOf(user.pass, this.on(now));
   }
@@ -83,18 +85,20 @@ export class SeasonPassService {
   /** adds pass XP in one atomic write; a pass from another season or cycle starts again from this XP */
   async addXp(userId: ObjectId, xp: number, now = new Date()): Promise<void> {
     if (!(xp > 0)) return;
+    await this.cols.users.updateOne({ _id: userId }, [{ $set: { pass: this.passWith(xp, now) } }]);
+  }
+
+  /** addXp as a part of the account's one write when a game is saved; atomic like addXp */
+  addXpInto(into: AccountChange, xp: number, now = new Date()): void {
+    if (xp > 0) into.expr('pass', this.passWith(xp, now));
+  }
+
+  /** the pass with this XP added, worked out by the database from the pass stored at the write */
+  private passWith(xp: number, now: Date): Document {
     const on = this.on(now);
     const key = keyOf(on);
     const same = { $and: [{ $eq: [{ $ifNull: ['$pass.season', null] }, on.season] }, { $eq: [{ $ifNull: ['$pass.cycle', 0] }, on.cycle] }] };
-    await this.cols.users.updateOne({ _id: userId }, [
-      {
-        $set: {
-          pass: {
-            $cond: [same, { ...key, xp: { $add: [{ $ifNull: ['$pass.xp', 0] }, xp] }, claimed: { $ifNull: ['$pass.claimed', []] } }, { ...key, xp, claimed: [] }],
-          },
-        },
-      },
-    ]);
+    return { $cond: [same, { ...key, xp: { $add: [{ $ifNull: ['$pass.xp', 0] }, xp] }, claimed: { $ifNull: ['$pass.claimed', []] } }, { ...key, xp, claimed: [] }] };
   }
 
   /** pays one reached, unclaimed tier; the checks are in the write itself, so two taps can't claim it twice */

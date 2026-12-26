@@ -152,19 +152,25 @@ export class MessageService {
 
   /** unread counts from people who are still friends, and from support chats (one side an admin) */
   // my own Support thread (admins' messages to me as a player, the game's notices) counts as one: bySupport.support
-  async unread(me: string): Promise<DmUnreadResponse> {
+  // admin: what the login check just read of my role; left out, it is looked up
+  async unread(me: string, admin?: boolean): Promise<DmUnreadResponse> {
     const meId = new ObjectId(me);
+    const mine = meId.toHexString();
     const rows = await this.cols.messages
-      .aggregate<{ _id: ObjectId; n: number }>([
+      .aggregate<{ _id: ObjectId; n: number; friend: boolean }>([
         { $match: { to: meId, read: false } },
         { $group: { _id: { $cond: [{ $eq: ['$sup', meId] }, SYSTEM_ID, '$from'] }, n: { $sum: 1 } } },
+        // in the same call: is each sender my friend (our link, by the pair's key: the two ids in order)
+        { $set: { pair: { $let: { vars: { a: { $toString: '$_id' } }, in: { $cond: [{ $lt: ['$$a', mine] }, { $concat: ['$$a', '_', mine] }, { $concat: [mine, '_', '$$a'] }] } } } } },
+        { $lookup: { from: this.cols.friends.collectionName, localField: 'pair', foreignField: 'pair', as: 'link' } },
+        { $project: { n: 1, friend: { $in: ['accepted', '$link.status'] } } },
       ])
       .toArray();
     if (rows.length === 0) return { total: 0, byFriend: {}, bySupport: {} };
-    const friends = new Set(await this.friends.friendIdsOf(me));
+    const friends = new Set(rows.filter((r) => r.friend).map((r) => r._id.toHexString()));
     const others = rows.filter((r) => !friends.has(r._id.toHexString()) && !r._id.equals(SYSTEM_ID));
     // only an admin has chats with people who aren't friends; a player's are all in the Support thread
-    const meAdmin = others.length > 0 && (await this.cols.users.countDocuments({ _id: meId, role: 'admin' }, { limit: 1 })) > 0;
+    const meAdmin = others.length > 0 && (admin ?? (await this.cols.users.countDocuments({ _id: meId, role: 'admin' }, { limit: 1 })) > 0);
     const byFriend: Record<string, number> = {};
     const bySupport: Record<string, number> = {};
     let total = 0;

@@ -2015,7 +2015,8 @@ export class CupRunner {
   async myCups(userId: string): Promise<MyCupsResponse> {
     const docs = await this.deps.store.mine(userId, new Date(Date.now() - MY_CUPS_DAYS * 86_400_000), MY_CUPS_MAX);
     const cups = docs.map((x) => cardOf(this.doc(x._id) ?? x, userId));
-    const [trophies, prizesToday, friends] = await Promise.all([this.deps.store.trophiesOf(userId), this.deps.store.prizesToday(userId), this.friendCups(userId)]);
+    // trophies and today's prizes come in one read of the account
+    const [{ trophies, prizesToday }, friends] = await Promise.all([this.deps.store.shelfOf(userId), this.friendCups(userId)]);
     return { cups, trophies, prizesToday, friends };
   }
 

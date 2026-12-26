@@ -16,14 +16,18 @@ export class FriendService {
 
   /** online and inRoom are filled in by the caller from live presence and rooms */
   async list(me: ObjectId): Promise<{ friends: FriendView[]; incoming: FriendView[]; outgoing: FriendView[] }> {
-    const links = await this.cols.friends.find({ $or: [{ requester: me }, { recipient: me }] }).toArray();
-    const otherOf = (f: FriendDoc) => (f.requester.equals(me) ? f.recipient : f.requester);
-    const users = await this.cols.users
-      .find({ _id: { $in: links.map(otherOf) }, blocked: { $ne: true } }, { projection: { username: 1, displayName: 1, stats: 1, avatar: 1, lastSeenAt: 1, lastLoginAt: 1 } })
+    // one call: my links, each with the other account joined on (along the accounts' _id)
+    const links = await this.cols.friends
+      .aggregate<FriendDoc & { u: Pick<WithId<UserDoc>, '_id' | 'username' | 'displayName' | 'stats' | 'avatar' | 'lastSeenAt' | 'lastLoginAt' | 'blocked'>[] }>([
+        { $match: { $or: [{ requester: me }, { recipient: me }] } },
+        { $set: { other: { $cond: [{ $eq: ['$requester', me] }, '$recipient', '$requester'] } } },
+        { $lookup: { from: this.cols.users.collectionName, localField: 'other', foreignField: '_id', as: 'u' } },
+        { $project: { requester: 1, recipient: 1, status: 1, favBy: 1, 'u._id': 1, 'u.username': 1, 'u.displayName': 1, 'u.stats': 1, 'u.avatar': 1, 'u.lastSeenAt': 1, 'u.lastLoginAt': 1, 'u.blocked': 1 } },
+      ])
       .toArray();
-    const byId = new Map(users.map((u) => [u._id.toHexString(), u]));
-    const view = (f: FriendDoc): FriendView[] => {
-      const u = byId.get(otherOf(f).toHexString());
+    const view = (f: (typeof links)[number]): FriendView[] => {
+      // blocked accounts are left out
+      const u = f.u[0]?.blocked === true ? undefined : f.u[0];
       return u
         ? [
             {

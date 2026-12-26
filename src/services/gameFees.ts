@@ -1,6 +1,7 @@
 import { ObjectId } from 'mongodb';
 import type { Collections, UserDoc } from '../db/documents.js';
 import type { StakeHold } from '../models.js';
+import type { AccountChange } from './accountChange.js';
 import { coinLedger } from './coinLedger.js';
 import { HELD_ORPHAN_MS, type LiveGameOf } from './escrow.js';
 
@@ -29,13 +30,26 @@ export class GameFees {
   }
 
   /** the game is over: its fee leaves the account's list, once, and back also gives the coins; returns the coins, 0 when it was settled before */
-  async settle(userId: ObjectId, game: string, amount: number, back: boolean): Promise<number> {
+  async settle(userId: ObjectId, game: string, amount: number, back: boolean, into?: AccountChange): Promise<number> {
+    // when the game is saved it rides in the account's one write, guarded on the fee as it was read
+    if (into) return this.settleInto(into, game, amount, back);
     const r = await this.cols.users.updateOne(
       { _id: userId, gameFees: { $elemMatch: { game, amount } } },
       { $pull: { gameFees: { game } }, ...(back && { $inc: { coins: amount } }) },
     );
     if (r.modifiedCount !== 1) return 0;
     if (back) coinLedger.add('game_fee', amount);
+    return amount;
+  }
+
+  /** settle as a part of the account's one write: nothing is written here; 0 when the account as read holds no such fee */
+  private settleInto(into: AccountChange, game: string, amount: number, back: boolean): number {
+    if (!(into.user.gameFees ?? []).some((f) => f.game === game && f.amount === amount)) return 0;
+    into.need({ gameFees: { $elemMatch: { game, amount } } });
+    into.expr('gameFees', { $filter: { input: '$gameFees', cond: { $ne: ['$$this.game', { $literal: game }] } } });
+    if (!back) return amount;
+    into.inc('coins', amount);
+    into.onSaved(() => coinLedger.add('game_fee', amount));
     return amount;
   }
 

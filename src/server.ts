@@ -217,6 +217,8 @@ export function createBluffServer(deps: ServerDeps = {}) {
   healthTimer.unref();
 
   const rooms = new RoomManager({ ...DEFAULT_ROOM_LIMITS, ...deps.limits });
+  // coins, rank, missions and pass change at a table without a request: those accounts' shared login check is dropped once the write is over
+  const fresh = <T>(work: Promise<T>, userIds: Iterable<string | null | undefined>): Promise<T> => work.finally(() => store?.users.forgetUsers(userIds));
   const handlers = registerHandlers(
     io,
     rooms,
@@ -232,17 +234,17 @@ export function createBluffServer(deps: ServerDeps = {}) {
           isAdmin: async (token) => (await store.users.userForToken(token))?.role === 'admin',
           getAccounts: (userIds) => store.users.getAccounts(userIds),
           // staked games: the stake leaves each account at the start (escrow)
-          holdStakes: (hold) => store.escrow.hold(hold, (code) => rooms.liveGameOf(code)),
-          releaseStakes: (hold) => store.escrow.release(hold),
+          holdStakes: (hold) => fresh(store.escrow.hold(hold, (code) => rooms.liveGameOf(code)), hold.userIds),
+          releaseStakes: (hold) => fresh(store.escrow.release(hold), hold.userIds),
           // games and messages that cost coins: the price leaves the account right away
-          takeFees: (fee) => store.gameFees.take(fee),
-          returnFees: (fee) => store.gameFees.giveBack(fee),
-          payTalk: (userId, coins, why) => store.users.payTalk(userId, coins, why),
-          returnTalk: (userId, coins, why) => store.users.returnTalk(userId, coins, why),
+          takeFees: (fee) => fresh(store.gameFees.take(fee), fee.userIds),
+          returnFees: (fee) => fresh(store.gameFees.giveBack(fee), fee.userIds),
+          payTalk: (userId, coins, why) => fresh(store.users.payTalk(userId, coins, why), [userId]),
+          returnTalk: (userId, coins, why) => fresh(store.users.returnTalk(userId, coins, why), [userId]),
           // the socket layer runs this in the background; a DB hiccup must never break the game
-          onGameEnd: (record) => store.games.save(record),
+          onGameEnd: (record) => fresh(store.games.save(record), record.players.map((p) => p.userId)),
           chessBadges: (userIds, perf) => store.chess.badges(userIds, perf),
-          onChessEnd: (finish) => store.chess.settle(finish),
+          onChessEnd: (finish) => fresh(store.chess.settle(finish), Object.values(finish.players).map((p) => p.userId)),
           areFriends: (a, b) => store.friends.areFriends(a, b),
           markSeen: (userId) => store.users.markSeen(userId),
           friendIdsOf: (userId) => store.friends.friendIdsOf(userId),
@@ -256,7 +258,7 @@ export function createBluffServer(deps: ServerDeps = {}) {
           },
           giftCoins: async (fromId, toId, amount) => {
             try {
-              const { from, to } = await store.users.giftCoins(fromId, toId, amount);
+              const { from, to } = await fresh(store.users.giftCoins(fromId, toId, amount), [fromId, toId]);
               return { fromCoins: from.coins, giftLeft: giftLeftOf(from), toCoins: to.coins };
             } catch (err) {
               throw err instanceof ApiError ? new GameError(err.message) : err;

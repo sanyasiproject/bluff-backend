@@ -31,7 +31,8 @@ export function messageRoutes(store: Store, deliver: DeliverDm, onRead: DmRead, 
   r.get(
     '/unread',
     ah(async (_req, res) => {
-      res.json(await store.messages.unread(currentUser(res)._id.toHexString()));
+      const me = currentUser(res);
+      res.json(await store.messages.unread(me._id.toHexString(), me.role === 'admin'));
     }),
   );
 

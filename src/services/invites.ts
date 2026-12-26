@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
-import { ObjectId } from 'mongodb';
-import type { Collections, InviteDoc } from '../db/documents.js';
+import { ObjectId, type WithId } from 'mongodb';
+import type { Collections, InviteDoc, UserDoc } from '../db/documents.js';
 import { istDay } from '../days.js';
 import { ApiError } from '../http/errors.js';
 import { FRIEND_REWARD, FRIEND_SPIN_PRIZES, type FriendSpinEvent, type FriendSpinResponse, type MyInvitesResponse } from '../types.js';
@@ -32,12 +32,14 @@ export class InviteService {
   }
 
   /** one real game (finished, long enough, 2+ logged-in people): pays new players their sure coins and counts them on; returns who was paid what */
-  async count(people: ObjectId[], now = new Date()): Promise<Map<string, { coins: number; from: string }>> {
+  async count(people: ObjectId[], now = new Date(), loaded?: Pick<WithId<UserDoc>, '_id' | 'invite' | 'displayName'>[]): Promise<Map<string, { coins: number; from: string }>> {
     const paid = new Map<string, { coins: number; from: string }>();
-    // only accounts that came through a link and aren't finished with it
-    const fresh = await this.cols.users
-      .find({ _id: { $in: people }, 'invite.by': { $exists: true }, 'invite.done': { $exists: false } }, { projection: { invite: 1, displayName: 1 } })
-      .toArray();
+    // only accounts that came through a link and aren't finished with it; loaded: the accounts as the game's end read them, so nothing is read again
+    const fresh = loaded
+      ? loaded.filter((u) => people.some((id) => id.equals(u._id)) && u.invite?.by !== undefined && u.invite.done === undefined)
+      : await this.cols.users
+          .find({ _id: { $in: people }, 'invite.by': { $exists: true }, 'invite.done': { $exists: false } }, { projection: { invite: 1, displayName: 1 } })
+          .toArray();
     for (const u of fresh) {
       const invite = u.invite!;
       if (!invite.welcome && (await this.payWelcome(u._id, now))) paid.set(u._id.toHexString(), { coins: FRIEND_REWARD.welcome, from: invite.from });

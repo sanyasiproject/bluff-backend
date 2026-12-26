@@ -314,8 +314,31 @@ export class UserService {
   }
 
   async userForToken(token: string): Promise<WithId<UserDoc> | null> {
-    const session = await this.cols.sessions.findOne({ tokenHash: hashToken(token), expiresAt: { $gt: new Date() } });
-    return session ? this.cols.users.findOne({ _id: session.userId, blocked: { $ne: true } }) : null;
+    return (await this.checkToken(token, false))?.user ?? null;
+  }
+
+  /** the login check in ONE database call: the session with its account joined on (and, when asked, the friend requests waiting for it) */
+  private async checkToken(token: string, requests: boolean): Promise<{ user: WithId<UserDoc>; friendRequests: number } | null> {
+    const rows = await this.cols.sessions
+      .aggregate<{ user: WithId<UserDoc>; friendRequests?: number }>([
+        // along the unique tokenHash index
+        { $match: { tokenHash: hashToken(token), expiresAt: { $gt: new Date() } } },
+        { $limit: 1 },
+        // along the accounts' _id
+        { $lookup: { from: this.cols.users.collectionName, localField: 'userId', foreignField: '_id', as: 'user' } },
+        { $unwind: '$user' },
+        { $match: { 'user.blocked': { $ne: true } } },
+        ...(requests
+          ? [
+              // along the friends' recipient index
+              { $lookup: { from: this.cols.friends.collectionName, localField: 'userId', foreignField: 'recipient', as: 'asked' } },
+              { $set: { friendRequests: { $size: { $filter: { input: '$asked', cond: { $eq: ['$$this.status', 'pending'] } } } } } },
+            ]
+          : []),
+        { $project: { _id: 0, user: 1, friendRequests: 1 } },
+      ])
+      .toArray();
+    return rows[0] ? { user: rows[0].user, friendRequests: rows[0].friendRequests ?? 0 } : null;
   }
 
   /** login checks of the last SEEN_MS, by token hash: an app that opens sends a dozen requests at once, and they share one */
@@ -329,21 +352,45 @@ export class UserService {
     const key = hashToken(token);
     const hit = this.seen.get(key);
     if (hit && now - hit.at < SEEN_MS) return hit.user.then((u) => (u ? { ...u } : null));
+    return this.share(key, now, this.userForToken(token)).then((u) => (u ? { ...u } : null));
+  }
+
+  /** keeps a login check just made for the reads of the next SEEN_MS */
+  private share(key: string, now: number, user: Promise<WithId<UserDoc> | null>): Promise<WithId<UserDoc> | null> {
     if (this.seen.size >= SEEN_MAX) for (const [k, v] of this.seen) if (now - v.at >= SEEN_MS || this.seen.size >= SEEN_MAX) this.seen.delete(k);
-    const entry = { at: now, userId: null as string | null, user: this.userForToken(token) };
+    const entry = { at: now, userId: null as string | null, user };
     this.seen.set(key, entry);
     entry.user.then(
       (u) => (entry.userId = u?._id.toHexString() ?? null),
       // a failed look is never shared
       () => this.seen.get(key) === entry && this.seen.delete(key),
     );
-    return entry.user.then((u) => (u ? { ...u } : null));
+    return entry.user;
+  }
+
+  /**
+   * the account's own page (GET /api/me): always a fresh login check, with the friend requests waiting, in the same one call.
+   * The reads that come with it (an app opening) share this check; the page calls forgetUser when it changed the account
+   */
+  async userForTokenPage(token: string, now = Date.now()): Promise<{ user: WithId<UserDoc>; friendRequests: number } | null> {
+    const page = this.checkToken(token, true);
+    await this.share(hashToken(token), now, page.then((p) => p?.user ?? null));
+    const got = await page;
+    return got ? { user: { ...got.user }, friendRequests: got.friendRequests } : null;
   }
 
   /** this account just changed (its own request, a block, a new password): the next request reads it fresh */
   forgetUser(userId: ObjectId | string): void {
     const id = typeof userId === 'string' ? userId : userId.toHexString();
     for (const [k, v] of this.seen) if (v.userId === id || v.userId === null) this.seen.delete(k);
+  }
+
+  /** the same for several accounts at once (a game ended, coins moved at a table); guests (null) are skipped */
+  forgetUsers(userIds: Iterable<string | null | undefined>): void {
+    const ids = new Set<string>();
+    for (const id of userIds) if (id) ids.add(id);
+    if (ids.size === 0) return;
+    for (const [k, v] of this.seen) if (v.userId === null || ids.has(v.userId)) this.seen.delete(k);
   }
 
   /** admins' list: accounts online now first, then the most recently seen (or signed in), then the newest */
@@ -662,6 +709,8 @@ export class UserService {
       throw exists ? new ApiError(400, 'User does not have that many coins') : new ApiError(404, 'User not found');
     }
     coinLedger.add('admin', amount);
+    // the player's next read shows the new balance
+    this.forgetUser(_id);
     await this.cols.audit.insertOne({
       _id: new ObjectId(),
       action: 'coins',

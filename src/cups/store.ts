@@ -186,6 +186,14 @@ export class CupStore {
     return n;
   }
 
+  /** an account's trophies and its top-three prizes paid today (IST), in one read (the My Cups page) */
+  async shelfOf(userId: string, now = new Date()): Promise<{ trophies: CupTrophy[]; prizesToday: number }> {
+    if (!isAccount(userId)) return { trophies: [], prizesToday: 0 };
+    const u = await this.cols.users.findOne({ _id: new ObjectId(userId) }, { projection: { trophies: 1, cupPrizes: 1 } });
+    const day = istDay(now);
+    return { trophies: u?.trophies ?? [], prizesToday: u?.cupPrizes?.filter((p) => p.day === day && !p.finish).length ?? 0 };
+  }
+
   async trophiesOf(userId: string): Promise<CupTrophy[]> {
     if (!isAccount(userId)) return [];
     const u = await this.cols.users.findOne({ _id: new ObjectId(userId) }, { projection: { trophies: 1 } });

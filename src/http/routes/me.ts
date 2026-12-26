@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import type { PlayerLook } from '../../models.js';
 import type { Store } from '../../services/store.js';
-import { SHOP_LOOK_KINDS, shopWearOf } from '../../services/shop.js';
+import { SHOP_LOOK_KINDS, shopResponseOf, shopWearOf } from '../../services/shop.js';
 import { toPublicUser } from '../../services/users.js';
 import {
   BLOCKED_NAME_TEXT,
@@ -27,7 +27,7 @@ import {
 import { asPayload, parseContactKind, parseContactText, parseFlag, parseGameFilter, parseName, parsePassword, parseQueryInt } from '../../validate.js';
 import { ApiError } from '../errors.js';
 import { STAKED_GAME_TEXT } from '../../services/escrow.js';
-import { ah, currentUser, requireUser, userRateLimit } from '../middleware.js';
+import { ah, currentUser, friendRequestsOf, requireUser, userRateLimit } from '../middleware.js';
 import type { DeliverDm } from './messages.js';
 import { addPresetRoutes } from './presets.js';
 
@@ -71,18 +71,30 @@ export function meRoutes(
       // a stake held for a game that's long gone comes back first, and what a game that never got saved cost
       const before = currentUser(res);
       const liveGame = stakes.liveGameOf ?? (() => null);
-      const back = (await store.escrow.refundOrphanOf(before._id, liveGame)) + (await store.gameFees.refundOrphanOf(before._id, liveGame));
-      const daily = await store.users.claimLoginBonus(back > 0 ? { ...before, coins: before.coins + back, held: undefined } : before);
-      // a new ranked season since last time: last season goes into the history and the rank drops a little
-      const rolled = await store.ranked.rollover(daily.user);
-      // admin gifts waiting for this account are paid now, once (shown as one popup)
-      const { user: gifted, paid } = await store.gifts.claim(rolled);
-      // still low after all of that: rescue coins, and a room they sit in shows the new balance
-      const rescue = gifted.coins < RESCUE.below ? await store.rescue.pay(gifted._id) : null;
-      const user = rescue?.user ?? gifted;
-      if (rescue) stakes.coinsChanged?.(user._id.toHexString(), user.coins);
-      const friendRequests = await store.friends.incomingCount(user._id);
-      res.json({ user: toPublicUser(user), bonus: daily.bonus, friendRequests, ...(paid.length > 0 ? { gifts: paid } : {}), ...(rescue && { rescue: rescue.paid }) });
+      // the account was read a moment ago: with no stake held and no game price kept on it, there is nothing to look for
+      let back = 0;
+      // true until the visit ends knowing it changed nothing (a failure half-way counts as a change)
+      let changed = true;
+      try {
+        if (before.held) back += await store.escrow.refundOrphanOf(before._id, liveGame);
+        if (before.gameFees?.length) back += await store.gameFees.refundOrphanOf(before._id, liveGame);
+        const daily = await store.users.claimLoginBonus(back > 0 ? { ...before, coins: before.coins + back, held: undefined } : before);
+        // a new ranked season since last time: last season goes into the history and the rank drops a little
+        const rolled = await store.ranked.rollover(daily.user);
+        // admin gifts waiting for this account are paid now, once (shown as one popup)
+        const { user: gifted, paid } = await store.gifts.claim(rolled);
+        // still low after all of that: rescue coins, and a room they sit in shows the new balance
+        const rescue = gifted.coins < RESCUE.below ? await store.rescue.pay(gifted._id) : null;
+        const user = rescue?.user ?? gifted;
+        if (rescue) stakes.coinsChanged?.(user._id.toHexString(), user.coins);
+        // counted with the login check; asked for here only when that didn't
+        const friendRequests = friendRequestsOf(res) ?? (await store.friends.incomingCount(user._id));
+        changed = back > 0 || user !== before;
+        res.json({ user: toPublicUser(user), bonus: daily.bonus, friendRequests, ...(paid.length > 0 ? { gifts: paid } : {}), ...(rescue && { rescue: rescue.paid }) });
+      } finally {
+        // whatever this visit paid or gave back is seen by the next request, whoever sends it
+        if (changed) store.users.forgetUser(before._id);
+      }
     }),
   );
 
@@ -154,7 +166,8 @@ export function meRoutes(
   r.get(
     '/missions',
     ah(async (_req, res) => {
-      const body: MissionsResponse = await store.missions.get(currentUser(res)._id);
+      const me = currentUser(res);
+      const body: MissionsResponse = await store.missions.get(me._id, new Date(), me);
       res.json(body);
     }),
   );
@@ -183,7 +196,8 @@ export function meRoutes(
   r.get(
     '/pass',
     ah(async (_req, res) => {
-      const body: PassResponse = await store.pass.get(currentUser(res)._id);
+      const me = currentUser(res);
+      const body: PassResponse = await store.pass.get(me._id, new Date(), me);
       res.json(body);
     }),
   );
@@ -304,7 +318,8 @@ export function meRoutes(
   r.get(
     '/shop',
     ah(async (_req, res) => {
-      const body: ShopResponse = await store.shop.get(currentUser(res)._id);
+      // from the account the login check just read (dropped at once by a buy, a game's end and coins moving at a table)
+      const body: ShopResponse = shopResponseOf(currentUser(res));
       res.json(body);
     }),
   );
