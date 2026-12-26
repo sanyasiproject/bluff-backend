@@ -22,8 +22,16 @@ export function requireUser(store: Store): RequestHandler {
   return ah(async (req, res, next) => {
     const token = bearerToken(req);
     if (!token) throw new ApiError(401, 'Log in first');
-    const user = await store.users.userForToken(token);
+    // requests that only read share one login check when they arrive together (an app opening sends a dozen at once);
+    // the account's own page (GET /api/me) and every request that changes something read it fresh
+    const reads = req.method === 'GET' && !(req.baseUrl === '/api/me' && req.path === '/');
+    const user = reads ? await store.users.userForTokenShared(token) : await store.users.userForToken(token);
     if (!user) throw new ApiError(401, 'Session expired, log in again');
+    if (!reads) {
+      // and what it changes is seen by the next request, whoever sends it
+      store.users.forgetUser(user._id);
+      res.once('finish', () => store.users.forgetUser(user._id));
+    }
     res.locals.user = user;
     res.locals.token = token;
     next();

@@ -183,6 +183,10 @@ function objectId(id: string): ObjectId {
   return new ObjectId(id);
 }
 
+/** how long requests that only read share one login check, and how many are kept */
+export const SEEN_MS = 1_000;
+const SEEN_MAX = 5_000;
+
 /** accounts, login sessions, coins and admin role */
 /** a display name for player search: the whole name and each word, lower case ("Asha Rani" → "asha rani", "asha", "rani") */
 export function nameWordsOf(name: string): string[] {
@@ -305,12 +309,41 @@ export class UserService {
   }
 
   async logout(token: string): Promise<void> {
+    this.seen.delete(hashToken(token));
     await this.cols.sessions.deleteOne({ tokenHash: hashToken(token) });
   }
 
   async userForToken(token: string): Promise<WithId<UserDoc> | null> {
     const session = await this.cols.sessions.findOne({ tokenHash: hashToken(token), expiresAt: { $gt: new Date() } });
     return session ? this.cols.users.findOne({ _id: session.userId, blocked: { $ne: true } }) : null;
+  }
+
+  /** login checks of the last SEEN_MS, by token hash: an app that opens sends a dozen requests at once, and they share one */
+  private seen = new Map<string, { at: number; userId: string | null; user: Promise<WithId<UserDoc> | null> }>();
+
+  /**
+   * userForToken for requests that only read: ones that arrive together (within SEEN_MS) share one look at the database.
+   * Each caller gets a copy of its own; forgetUser and logout drop it at once
+   */
+  userForTokenShared(token: string, now = Date.now()): Promise<WithId<UserDoc> | null> {
+    const key = hashToken(token);
+    const hit = this.seen.get(key);
+    if (hit && now - hit.at < SEEN_MS) return hit.user.then((u) => (u ? { ...u } : null));
+    if (this.seen.size >= SEEN_MAX) for (const [k, v] of this.seen) if (now - v.at >= SEEN_MS || this.seen.size >= SEEN_MAX) this.seen.delete(k);
+    const entry = { at: now, userId: null as string | null, user: this.userForToken(token) };
+    this.seen.set(key, entry);
+    entry.user.then(
+      (u) => (entry.userId = u?._id.toHexString() ?? null),
+      // a failed look is never shared
+      () => this.seen.get(key) === entry && this.seen.delete(key),
+    );
+    return entry.user.then((u) => (u ? { ...u } : null));
+  }
+
+  /** this account just changed (its own request, a block, a new password): the next request reads it fresh */
+  forgetUser(userId: ObjectId | string): void {
+    const id = typeof userId === 'string' ? userId : userId.toHexString();
+    for (const [k, v] of this.seen) if (v.userId === id || v.userId === null) this.seen.delete(k);
   }
 
   /** admins' list: accounts online now first, then the most recently seen (or signed in), then the newest */
@@ -437,6 +470,8 @@ export class UserService {
       throw err;
     }
     if (!updated) throw new ApiError(404, 'User not found');
+    // a new name, role or block shows at once
+    this.forgetUser(_id);
     if (set.blocked) await this.cols.sessions.deleteMany({ userId: _id });
     await this.audit(_id, 'update', by, { detail: notes.join(' · ') });
     return toAdminUser(updated);
@@ -447,6 +482,7 @@ export class UserService {
     const _id = objectId(userId);
     const res = await this.cols.users.updateOne({ _id }, { $set: { passwordHash: await hashPassword(password) } });
     if (res.matchedCount === 0) throw new ApiError(404, 'User not found');
+    this.forgetUser(_id);
     await this.cols.sessions.deleteMany({ userId: _id });
     await this.audit(_id, 'password', by, { detail: 'Password reset, logged out everywhere' });
   }
@@ -520,6 +556,7 @@ export class UserService {
       { returnDocument: 'after' },
     );
     if (!done) throw new ApiError(400, RESET_TEXT.wrong);
+    this.forgetUser(user._id);
     await this.cols.sessions.deleteMany({ userId: user._id });
     await this.cols.audit.insertOne({ _id: new ObjectId(), action: 'password', targetUserId: user._id, byUserId: user._id, via: 'player', detail: RESET_TEXT.audit, createdAt: now });
     const daily = await this.claimLoginBonus(done);
@@ -571,6 +608,7 @@ export class UserService {
       updated = await this.cols.users.findOneAndUpdate({ _id, role: { $ne: 'admin' } }, erase(`deleted_${hex}`), { returnDocument: 'after' });
     }
     if (!updated) throw new ApiError(400, DELETE_TEXT.admin);
+    this.forgetUser(_id);
     await Promise.all([
       this.cols.sessions.deleteMany({ userId: _id }),
       this.cols.friends.deleteMany({ $or: [{ requester: _id }, { recipient: _id }] }),
@@ -819,6 +857,7 @@ export class UserService {
 
   async makeAdmin(username: string, by: Actor): Promise<PublicUser> {
     const user = await this.cols.users.findOneAndUpdate({ username }, { $set: { role: 'admin' } }, { returnDocument: 'after' });
+    if (user) this.forgetUser(user._id);
     if (!user) throw new ApiError(404, 'User not found');
     await this.cols.audit.insertOne({
       _id: new ObjectId(),
