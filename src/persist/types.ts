@@ -34,6 +34,8 @@ export interface LiveRoomsCollection {
 export interface PersistTimes {
   /** saves after a change wait this long, so a burst of moves is one write */
   debounceMs: number;
+  /** while a game runs, a room is saved at most this often: half of all database writes were one save per move (2026-12-26) */
+  playMs: number;
   /** a saved room nobody comes back to (or a loaded one nobody reconnects to) is deleted after this long */
   abandonMs: number;
   /** saved rooms older than this are never loaded */

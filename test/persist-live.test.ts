@@ -47,7 +47,7 @@ class FakeCollection implements LiveRoomsCollection {
   }
 }
 
-const TIMES: PersistTimes = { debounceMs: 20, abandonMs: 60_000, maxAgeMs: 60 * 60_000, sweepMs: 60_000, resumeGraceMs: 0 };
+const TIMES: PersistTimes = { debounceMs: 20, playMs: 20, abandonMs: 60_000, maxAgeMs: 60 * 60_000, sweepMs: 60_000, resumeGraceMs: 0 };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const live: LivePersist[] = [];
 afterEach(() => live.splice(0).forEach((p) => p.stop()));
@@ -80,6 +80,32 @@ describe('saving live rooms', () => {
     await persist.settled();
     expect(col.writes).toBe(1);
     expect(col.docs.get(room.code)!.phase).toBe('playing');
+  });
+
+  it('moves in a running game are saved at most every playMs; a change that matters (the game ending) is saved soon', async () => {
+    const col = new FakeCollection();
+    const { manager, persist } = server(col, { debounceMs: 20, playMs: 300 });
+    const { room } = game(manager);
+    persist.changed(room);
+    await wait(80);
+    const first = col.writes;
+    expect(first).toBe(1);
+    // ten moves over 200 ms: nothing new is written yet
+    for (let i = 0; i < 10; i++) {
+      persist.changed(room);
+      await wait(20);
+    }
+    expect(col.writes).toBe(first);
+    // its turn comes playMs after the last save: one write for all of them
+    await wait(200);
+    expect(col.writes).toBe(first + 1);
+    // the game is over: that is saved after the short wait, not the long one
+    persist.changed(room);
+    room.backToLobby(room.hostId);
+    persist.changed(room);
+    await wait(80);
+    expect(col.writes).toBe(first + 2);
+    expect(col.docs.get(room.code)?.phase).toBe('lobby');
   });
 
   it('snapshotAll saves every room now and removes closed ones', async () => {

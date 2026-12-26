@@ -12,7 +12,7 @@ describe.skipIf(!MONGO)('a restart in the middle', () => {
   let s: CoinServer;
   const back: Person[] = [];
   beforeAll(async () => {
-    s = await coinServer('coin_restart', { persistRooms: { debounceMs: 20 } });
+    s = await coinServer('coin_restart', { persistRooms: { debounceMs: 20, playMs: 20 } });
     await s.settings({ coins: { fixed: { gomoku: 200 } } });
   }, 60_000);
   afterAll(async () => {

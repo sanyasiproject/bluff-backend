@@ -44,7 +44,7 @@ describe.skipIf(!MONGO)('a restart mid-game (MongoDB)', () => {
   });
 
   async function boot(): Promise<{ server: Server; url: string }> {
-    const server = createBluffServer({ store, limits: { createsPerIp: 10_000, liveRoomsPerIp: 10_000 }, botSpeed: 0.004, persistRooms: { debounceMs: 20 } });
+    const server = createBluffServer({ store, limits: { createsPerIp: 10_000, liveRoomsPerIp: 10_000 }, botSpeed: 0.004, persistRooms: { debounceMs: 20, playMs: 20 } });
     servers.push(server);
     await new Promise<void>((resolve) => server.httpServer.listen(0, resolve));
     return { server, url: `http://localhost:${(server.httpServer.address() as AddressInfo).port}` };

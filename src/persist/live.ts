@@ -7,6 +7,7 @@ import type { LiveRoomDoc, LiveRoomsCollection, PersistTimes } from './types.js'
 
 export const PERSIST_TIMES: PersistTimes = {
   debounceMs: 1_000,
+  playMs: 5_000,
   abandonMs: 10 * 60_000,
   maxAgeMs: 60 * 60_000,
   sweepMs: 30_000,
@@ -63,10 +64,15 @@ export function roomFromDoc(doc: LiveRoomDoc, now = Date.now()): Room {
   return room;
 }
 
+/** people in the room, bots apart */
+const peopleOf = (room: Room): number => room.members.filter((m) => !m.bot).length;
+
 export class LivePersist {
   /** rooms this server saves, by code */
   private rooms = new Map<string, Room>();
-  private dirty = new Map<Room, ReturnType<typeof setTimeout>>();
+  private dirty = new Map<Room, { timer: ReturnType<typeof setTimeout>; due: number }>();
+  /** what each room looked like when it was last saved, to tell a move from a change that matters */
+  private last = new WeakMap<Room, { at: number; phase: Room['phase']; people: number; gameId: string | null }>();
   /** codes with a document written by this server */
   private saved = new Set<string>();
   private paused = new Map<Room, Paused>();
@@ -100,18 +106,26 @@ export class LivePersist {
         console.error(`[persist] room ${room.code} could not resume its clocks:`, err);
       }
     }
-    if (this.dirty.has(room)) return;
-    const t = setTimeout(() => {
+    // a move in a running game waits for the room's turn (playMs since its last save); a start, an end, a lobby change
+    // or someone coming or going is saved soon, as before. A shutdown saves everything at once (snapshotAll)
+    const now = Date.now();
+    const was = this.last.get(room);
+    const matters = !was || room.phase !== 'playing' || was.phase !== room.phase || was.people !== peopleOf(room) || was.gameId !== (room.gameId ?? null);
+    const due = matters ? now + this.times.debounceMs : Math.max(now + this.times.debounceMs, was.at + this.times.playMs);
+    const waiting = this.dirty.get(room);
+    if (waiting && waiting.due <= due) return;
+    if (waiting) clearTimeout(waiting.timer);
+    const timer = setTimeout(() => {
       this.dirty.delete(room);
       this.save(room);
-    }, this.times.debounceMs);
-    t.unref?.();
-    this.dirty.set(room, t);
+    }, due - now);
+    timer.unref?.();
+    this.dirty.set(room, { timer, due });
   }
 
   /** every saved room now (shutdown): waits for the writes */
   async snapshotAll(): Promise<void> {
-    for (const t of this.dirty.values()) clearTimeout(t);
+    for (const t of this.dirty.values()) clearTimeout(t.timer);
     this.dirty.clear();
     for (const room of this.rooms.values()) this.save(room);
     for (const code of this.saved) if (!this.rooms.has(code)) this.drop(code);
@@ -170,7 +184,7 @@ export class LivePersist {
   stop(): void {
     this.stopped = true;
     clearInterval(this.sweepTimer);
-    for (const t of this.dirty.values()) clearTimeout(t);
+    for (const t of this.dirty.values()) clearTimeout(t.timer);
     this.dirty.clear();
   }
 
@@ -229,6 +243,7 @@ export class LivePersist {
       return;
     }
     if (!doc) return;
+    this.last.set(room, { at: Date.now(), phase: room.phase, people: peopleOf(room), gameId: room.gameId ?? null });
     this.saved.add(room.code);
     // a newer save (another server's) is never overwritten: the guarded upsert fails with a duplicate key instead
     this.queue(room.code, () =>
@@ -288,7 +303,7 @@ export class LivePersist {
   private forgetRoom(room: Room): void {
     this.paused.delete(room);
     const t = this.dirty.get(room);
-    if (t) clearTimeout(t);
+    if (t) clearTimeout(t.timer);
     this.dirty.delete(room);
     if (this.rooms.get(room.code) === room) this.rooms.delete(room.code);
     this.manager.remove(room);
