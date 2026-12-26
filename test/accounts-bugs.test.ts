@@ -195,6 +195,8 @@ describe.skipIf(!MONGO)('accounts, push and social fixes (MongoDB)', () => {
     expect(await list()).toEqual([good.user.id, bad.user.id].sort());
     expect(await count()).toBe(2);
     await cols().users.updateOne({ _id: new ObjectId(bad.user.id) }, { $set: { blocked: true } });
+    // written straight into the database, past the server: its copies are told (a real block goes through users.update, which does this)
+    store.users.forgetUser(bad.user.id);
     expect(await list()).toEqual([good.user.id]);
     expect(await count()).toBe(1);
   });

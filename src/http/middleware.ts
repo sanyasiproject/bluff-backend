@@ -2,6 +2,7 @@ import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type { WithId } from 'mongodb';
 import type { UserDoc } from '../db/documents.js';
 import type { Store } from '../services/store.js';
+import { KNOWN_MS, SEEN_MS } from '../services/users.js';
 import { clientIpOf } from '../clientIp.js';
 import { ApiError } from './errors.js';
 
@@ -29,7 +30,9 @@ export function requireUser(store: Store): RequestHandler {
     // the page's check also counts its friend requests, in the same one call
     const mine = page ? await store.users.userForTokenPage(token) : null;
     if (mine) res.locals.friendRequests = mine.friendRequests;
-    const user = page ? (mine?.user ?? null) : reads ? await store.users.userForTokenShared(token) : await store.users.userForToken(token);
+    // the friends list (the apps ask every 20 s to show who is online) needs only who is asking: a check made in the last minute will do
+    const poll = req.method === 'GET' && req.baseUrl === '/api/friends' && req.path === '/';
+    const user = page ? (mine?.user ?? null) : reads ? await store.users.userForTokenShared(token, Date.now(), poll ? KNOWN_MS : SEEN_MS) : await store.users.userForToken(token);
     if (!user) throw new ApiError(401, 'Session expired, log in again');
     // the page drops the shared check itself, and only when it changed the account (routes/me.ts)
     if (!reads && !page) {

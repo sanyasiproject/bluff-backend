@@ -80,7 +80,8 @@ const shutdown = async () => {
   })().catch((err) => console.error('[shutdown] could not save rooms:', err));
   await Promise.race([work, cap]);
   close();
-  await Promise.race([store?.close(), new Promise((r) => setTimeout(r, 1_000).unref())]).catch(() => {});
+  // the day's counters are written here: a slow database gets a little longer before the exit
+  await Promise.race([store?.close(), new Promise((r) => setTimeout(r, 3_000).unref())]).catch(() => {});
   process.exit(0);
 };
 process.on('SIGTERM', () => void shutdown());

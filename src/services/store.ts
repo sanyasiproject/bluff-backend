@@ -103,6 +103,8 @@ export async function createStore(uri: string, names: DbNames, opts: UserService
   const friends = new FriendService(cols);
   const rivals = new RivalService(cols);
   const users = new UserService(cols, opts);
+  // an account that changes is dropped from every friends list that shows it
+  users.onChanged = (id) => friends.forget(id);
   const invites = new InviteService(cols);
   const messages = new MessageService(cols, friends);
   const support = new SupportService(cols, friends, messages);

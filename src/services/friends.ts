@@ -6,6 +6,11 @@ import { levelOf, type AdminFriend, type AdminFriendsResponse, type FriendView, 
 import { rankBadgeOf, seasonsPlayed } from './ranked.js';
 import { avatarOf, escapeRegex, lastSeenOf, statsOf } from './users.js';
 import { featuredCupsOf } from '../cups/featured.js';
+import { TtlCache } from '../cache.js';
+
+/** how long a friends list read from the database is reused; the apps ask for it every 20 s to show who is online */
+export const FRIEND_LIST_MS = 60_000;
+type FriendLists = { friends: FriendView[]; incoming: FriendView[]; outgoing: FriendView[] };
 
 /** one key for a pair of accounts, the same either way round */
 export const pairOf = (a: ObjectId, b: ObjectId) => [a.toHexString(), b.toHexString()].sort().join('_');
@@ -14,8 +19,44 @@ export const pairOf = (a: ObjectId, b: ObjectId) => [a.toHexString(), b.toHexStr
 export class FriendService {
   constructor(private readonly cols: Collections) {}
 
-  /** online and inRoom are filled in by the caller from live presence and rooms */
-  async list(me: ObjectId): Promise<{ friends: FriendView[]; incoming: FriendView[]; outgoing: FriendView[] }> {
+  /** each account's lists as last read (src/cache.ts: copies only), and for every account shown in one, whose lists show it */
+  private lists = new TtlCache<FriendLists>(FRIEND_LIST_MS);
+  private shownIn = new Map<string, Set<string>>();
+
+  /**
+   * online and inRoom are filled in by the caller from live presence and rooms.
+   * Reused for FRIEND_LIST_MS; forget() drops it the moment a friendship or one of the accounts in it changes
+   */
+  list(me: ObjectId): Promise<FriendLists> {
+    const key = me.toHexString();
+    const load = this.lists.get(key, () => this.readList(me));
+    void load.then(
+      (l) => {
+        // dropped while it was read: nothing is remembered about it
+        if (!this.lists.holds(key, load)) return;
+        if (this.shownIn.size > 20_000) this.shownIn.clear();
+        for (const f of [...l.friends, ...l.incoming, ...l.outgoing]) {
+          const owners = this.shownIn.get(f.id) ?? new Set<string>();
+          owners.add(key);
+          this.shownIn.set(f.id, owners);
+        }
+      },
+      () => {},
+    );
+    return load;
+  }
+
+  /** these accounts' friendships changed, or the accounts themselves did (name, avatar, level, last seen, deleted): their lists, and every list that shows them, are read fresh next time */
+  forget(...ids: (ObjectId | string)[]): void {
+    for (const raw of ids) {
+      const id = typeof raw === 'string' ? raw : raw.toHexString();
+      this.lists.drop(id);
+      for (const owner of this.shownIn.get(id) ?? []) this.lists.drop(owner);
+      this.shownIn.delete(id);
+    }
+  }
+
+  private async readList(me: ObjectId): Promise<FriendLists> {
     // one call: my links, each with the other account joined on (along the accounts' _id)
     const links = await this.cols.friends
       .aggregate<FriendDoc & { u: Pick<WithId<UserDoc>, '_id' | 'username' | 'displayName' | 'stats' | 'avatar' | 'lastSeenAt' | 'lastLoginAt' | 'blocked'>[] }>([
@@ -67,6 +108,7 @@ export class FriendService {
     if (existing?.requester.equals(other._id)) {
       await this.assertAllowed(me._id, other._id);
       await this.cols.friends.updateOne({ _id: existing._id }, { $set: { status: 'accepted', acceptedAt: new Date() } });
+      this.forget(me._id, other._id);
       return { result: 'accepted', otherId: other._id };
     }
     if (existing) throw new ApiError(409, 'Request already sent');
@@ -83,6 +125,8 @@ export class FriendService {
     } catch (err) {
       if (err instanceof MongoServerError && err.code === 11000) throw new ApiError(409, 'Request already sent');
       throw err;
+    } finally {
+      this.forget(me._id, other._id);
     }
     return { result: 'sent', otherId: other._id };
   }
@@ -93,6 +137,7 @@ export class FriendService {
       { pair: pairOf(me, otherId), recipient: me, status: 'pending' },
       { $set: { status: 'accepted', acceptedAt: new Date() } },
     );
+    this.forget(me, otherId);
     if (res.matchedCount === 0) throw new ApiError(404, 'No friend request from that player');
   }
 
@@ -102,12 +147,14 @@ export class FriendService {
       { pair: pairOf(me, otherId), status: 'accepted' },
       on ? { $addToSet: { favBy: me } } : { $pull: { favBy: me } },
     );
+    this.forget(me, otherId);
     if (res.matchedCount === 0) throw new ApiError(404, 'That player is not your friend');
   }
 
   /** declines, cancels or unfriends, whichever applies */
   async remove(me: ObjectId, otherId: ObjectId): Promise<void> {
     await this.cols.friends.deleteOne({ pair: pairOf(me, otherId) });
+    this.forget(me, otherId);
   }
 
   /** an admin's friend bans: either account banned from friends, or this pair blocked */
@@ -151,6 +198,7 @@ export class FriendService {
   /** admin: removes a friendship or a request between two accounts; false when there was none */
   async adminRemove(userId: ObjectId, otherId: ObjectId): Promise<boolean> {
     const res = await this.cols.friends.deleteOne({ pair: pairOf(userId, otherId) });
+    this.forget(userId, otherId);
     return res.deletedCount > 0;
   }
 
@@ -161,7 +209,9 @@ export class FriendService {
     if (!on) return [];
     const open = await this.cols.friends.find({ status: 'pending', $or: [{ requester: userId }, { recipient: userId }] }).toArray();
     if (open.length > 0) await this.cols.friends.deleteMany({ _id: { $in: open.map((f) => f._id) } });
-    return open.map((f) => (f.requester.equals(userId) ? f.recipient : f.requester));
+    const others = open.map((f) => (f.requester.equals(userId) ? f.recipient : f.requester));
+    this.forget(userId, ...others);
+    return others;
   }
 
   /** admin: these two can never be friends (kept on both accounts), or allowed again; blocking ends their friendship or request */

@@ -185,6 +185,8 @@ function objectId(id: string): ObjectId {
 
 /** how long requests that only read share one login check, and how many are kept */
 export const SEEN_MS = 1_000;
+/** how long a login check is good for a read that needs only who is asking (the friends list poll); every logout, block, new password and deleted account drops it at once */
+export const KNOWN_MS = 60_000;
 const SEEN_MAX = 5_000;
 
 /** accounts, login sessions, coins and admin role */
@@ -348,16 +350,17 @@ export class UserService {
    * userForToken for requests that only read: ones that arrive together (within SEEN_MS) share one look at the database.
    * Each caller gets a copy of its own; forgetUser and logout drop it at once
    */
-  userForTokenShared(token: string, now = Date.now()): Promise<WithId<UserDoc> | null> {
+  userForTokenShared(token: string, now = Date.now(), maxAgeMs = SEEN_MS): Promise<WithId<UserDoc> | null> {
     const key = hashToken(token);
     const hit = this.seen.get(key);
-    if (hit && now - hit.at < SEEN_MS) return hit.user.then((u) => (u ? { ...u } : null));
+    // maxAgeMs above SEEN_MS: only for a read that uses nothing of the account but its id (the friends list the apps poll)
+    if (hit && now - hit.at < maxAgeMs) return hit.user.then((u) => (u ? { ...u } : null));
     return this.share(key, now, this.userForToken(token)).then((u) => (u ? { ...u } : null));
   }
 
   /** keeps a login check just made for the reads of the next SEEN_MS */
   private share(key: string, now: number, user: Promise<WithId<UserDoc> | null>): Promise<WithId<UserDoc> | null> {
-    if (this.seen.size >= SEEN_MAX) for (const [k, v] of this.seen) if (now - v.at >= SEEN_MS || this.seen.size >= SEEN_MAX) this.seen.delete(k);
+    if (this.seen.size >= SEEN_MAX) for (const [k, v] of this.seen) if (now - v.at >= KNOWN_MS || this.seen.size >= SEEN_MAX) this.seen.delete(k);
     const entry = { at: now, userId: null as string | null, user };
     this.seen.set(key, entry);
     entry.user.then(
@@ -383,7 +386,11 @@ export class UserService {
   forgetUser(userId: ObjectId | string): void {
     const id = typeof userId === 'string' ? userId : userId.toHexString();
     for (const [k, v] of this.seen) if (v.userId === id || v.userId === null) this.seen.delete(k);
+    this.onChanged?.(id);
   }
+
+  /** told about every account that changed, so other copies that show it (friends lists) drop it too; set by the store */
+  onChanged: ((userId: string) => void) | null = null;
 
   /** the same for several accounts at once (a game ended, coins moved at a table); guests (null) are skipped */
   forgetUsers(userIds: Iterable<string | null | undefined>): void {
@@ -391,6 +398,7 @@ export class UserService {
     for (const id of userIds) if (id) ids.add(id);
     if (ids.size === 0) return;
     for (const [k, v] of this.seen) if (v.userId === null || ids.has(v.userId)) this.seen.delete(k);
+    for (const id of ids) this.onChanged?.(id);
   }
 
   /** admins' list: accounts online now first, then the most recently seen (or signed in), then the newest */
@@ -877,11 +885,15 @@ export class UserService {
   /** the app opened or closed on this account: kept as their last online time; returns the time it replaced */
   async markSeen(userId: string): Promise<Date | null> {
     if (!/^[a-f0-9]{24}$/i.test(userId)) return null;
+    // dropped before the write too: a copy kept through it would show the time before this one
+    this.onChanged?.(userId);
     const before = await this.cols.users.findOneAndUpdate(
       { _id: new ObjectId(userId) },
       { $set: { lastSeenAt: new Date() } },
       { returnDocument: 'before', projection: { lastSeenAt: 1 } },
     );
+    // friends who show this account's last seen time read it fresh
+    this.onChanged?.(userId);
     return before?.lastSeenAt ?? null;
   }
 
